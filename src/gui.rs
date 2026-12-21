@@ -19,6 +19,7 @@ use crate::firefox::{self, ImportStats};
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
 pub(crate) enum DbMode {
+    Unopened,
     Plain {
         conn: Connection,
     },
@@ -37,6 +38,7 @@ pub(crate) struct DbSession {
 impl DbSession {
     pub(crate) fn conn_mut(&mut self) -> Result<&mut Connection, String> {
         match &mut self.mode {
+            DbMode::Unopened => Err("No database is open.".to_string()),
             DbMode::Plain { conn } | DbMode::EncryptedUnlocked { conn, .. } => Ok(conn),
             DbMode::EncryptedLocked => Err("Database is locked.".to_string()),
         }
@@ -51,19 +53,25 @@ impl DbSession {
     }
 
     pub(crate) fn info(&self) -> DbInfo {
-        let name = Path::new(&self.path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&self.path)
-            .to_string();
-        let (encrypted, locked) = match &self.mode {
-            DbMode::Plain { .. } => (false, false),
-            DbMode::EncryptedUnlocked { .. } => (true, false),
-            DbMode::EncryptedLocked => (true, true),
+        let name = if matches!(self.mode, DbMode::Unopened) {
+            "No database".to_string()
+        } else {
+            Path::new(&self.path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&self.path)
+                .to_string()
+        };
+        let (opened, encrypted, locked) = match &self.mode {
+            DbMode::Unopened => (false, false, false),
+            DbMode::Plain { .. } => (true, false, false),
+            DbMode::EncryptedUnlocked { .. } => (true, true, false),
+            DbMode::EncryptedLocked => (true, true, true),
         };
         DbInfo {
             path: self.path.clone(),
             name,
+            opened,
             encrypted,
             locked,
         }
@@ -80,6 +88,7 @@ struct AppState {
 pub(crate) struct DbInfo {
     path: String,
     name: String,
+    opened: bool,
     encrypted: bool,
     locked: bool,
 }
@@ -102,6 +111,11 @@ fn get_bridge_info(state: State<'_, AppState>) -> BridgeInfo {
 fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
     if crypto::is_encrypted_file(path).map_err(|e| e.to_string())? {
         return Ok(DbMode::EncryptedLocked);
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
     }
     let conn = Connection::open(path).map_err(|e| format!("failed to open database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
@@ -130,6 +144,15 @@ struct OverviewData {
 fn get_db_info(state: State<'_, AppState>) -> Result<DbInfo, String> {
     let session = state.session.lock().map_err(|_| "database lock poisoned")?;
     Ok(session.info())
+}
+
+#[tauri::command]
+fn open_database_path(state: State<'_, AppState>, path: String) -> Result<DbInfo, String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err("Database file no longer exists.".to_string());
+    }
+    open_and_swap(&state, p)
 }
 
 #[tauri::command]
@@ -214,8 +237,8 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
     let plaintext = {
         let conn = match &mut session.mode {
             DbMode::Plain { conn } => conn,
-            DbMode::EncryptedUnlocked { .. } | DbMode::EncryptedLocked => {
-                return Err("Database is already encrypted.".to_string());
+            DbMode::Unopened | DbMode::EncryptedUnlocked { .. } | DbMode::EncryptedLocked => {
+                return Err("Open a plain database before encrypting.".to_string());
             }
         };
         crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
@@ -251,7 +274,7 @@ fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
             let raw = fs::read(&path).map_err(|e| e.to_string())?;
             crypto::decrypt_bytes(&raw, &passphrase).map_err(|e| e.to_string())?
         }
-        DbMode::Plain { .. } => {
+        DbMode::Unopened | DbMode::Plain { .. } => {
             return Err("Database is not encrypted.".to_string());
         }
     };
@@ -495,12 +518,15 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn launch_gui(db_path: String) {
-    let mode = open_path_into_mode(Path::new(&db_path)).expect("failed to open database");
-    let session = Arc::new(Mutex::new(DbSession {
-        path: db_path,
-        mode,
-    }));
+pub fn launch_gui(db_path: Option<String>) {
+    let (path, mode) = match db_path {
+        Some(p) => {
+            let m = open_path_into_mode(Path::new(&p)).expect("failed to open database");
+            (p, m)
+        }
+        None => (String::new(), DbMode::Unopened),
+    };
+    let session = Arc::new(Mutex::new(DbSession { path, mode }));
     let bridge_token = bridge::load_or_create_token();
     let session_for_bridge = Arc::clone(&session);
     let token_for_bridge = bridge_token.clone();
@@ -518,6 +544,7 @@ pub fn launch_gui(db_path: String) {
         })
         .invoke_handler(tauri::generate_handler![
             get_db_info,
+            open_database_path,
             get_bridge_info,
             pick_and_open_database,
             pick_and_create_database,

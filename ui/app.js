@@ -106,6 +106,13 @@ const els = {
   btnAuthOpenOther: document.getElementById("btn-auth-open-other"),
   btnAuthCancel: document.getElementById("btn-auth-cancel"),
   btnAuthSubmit: document.getElementById("btn-auth-submit"),
+  welcomeOverlay: document.getElementById("welcome-overlay"),
+  welcomeError: document.getElementById("welcome-error"),
+  btnWelcomeOpen: document.getElementById("btn-welcome-open"),
+  btnWelcomeNew: document.getElementById("btn-welcome-new"),
+  welcomeRecents: document.getElementById("welcome-recents"),
+  btnClearRecents: document.getElementById("btn-clear-recents"),
+  recentDbList: document.getElementById("recent-db-list"),
   btnExtToken: document.getElementById("btn-ext-token"),
   btnTheme: document.getElementById("btn-theme"),
   statusBar: document.getElementById("status-bar"),
@@ -1607,11 +1614,12 @@ function renderDbInfo(info) {
   dbInfo = info;
   if (!info || !els.dbName) return;
   els.dbName.textContent = info.name;
-  els.dbName.title = info.path;
-  els.dbLockBadge.textContent = info.encrypted ? (info.locked ? "🔒" : "🔐") : "";
-  els.btnDbEncrypt.classList.toggle("hidden", info.encrypted);
-  els.btnDbLock.classList.toggle("hidden", !info.encrypted || info.locked);
-  els.btnDbDecrypt.classList.toggle("hidden", !info.encrypted);
+  els.dbName.title = info.path || "";
+  els.dbLockBadge.textContent =
+    info.opened && info.encrypted ? (info.locked ? "🔒" : "🔐") : "";
+  els.btnDbEncrypt.classList.toggle("hidden", !info.opened || info.encrypted);
+  els.btnDbLock.classList.toggle("hidden", !info.opened || !info.encrypted || info.locked);
+  els.btnDbDecrypt.classList.toggle("hidden", !info.opened || !info.encrypted);
 }
 
 function clearUiForLock() {
@@ -1667,7 +1675,94 @@ function closeAuthDialog() {
   els.authPassConfirm.value = "";
 }
 
+const RECENT_DBS_KEY = "bookmarks.recentDbs";
+const MAX_RECENT_DBS = 6;
+
+function loadRecentDbs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_DBS_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((r) => r && r.path && r.name) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentDbs(list) {
+  localStorage.setItem(RECENT_DBS_KEY, JSON.stringify(list.slice(0, MAX_RECENT_DBS)));
+}
+
+function recordRecentDb(info) {
+  if (!info || !info.opened || !info.path) return;
+  const existing = loadRecentDbs().filter((r) => r.path !== info.path);
+  existing.unshift({ name: info.name, path: info.path });
+  saveRecentDbs(existing);
+}
+
+function removeRecentDb(path) {
+  saveRecentDbs(loadRecentDbs().filter((r) => r.path !== path));
+  renderRecentDbs();
+}
+
+function renderRecentDbs() {
+  const recents = loadRecentDbs();
+  if (!els.welcomeRecents || !els.recentDbList) return;
+  if (recents.length === 0) {
+    els.welcomeRecents.classList.add("hidden");
+    return;
+  }
+  els.welcomeRecents.classList.remove("hidden");
+  els.recentDbList.innerHTML = "";
+  for (const item of recents) {
+    const row = document.createElement("div");
+    row.className = "recent-db-row";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+
+    const meta = document.createElement("div");
+    meta.className = "recent-db-meta";
+    const name = document.createElement("span");
+    name.className = "recent-db-name";
+    name.textContent = item.name;
+    const pathEl = document.createElement("span");
+    pathEl.className = "recent-db-path";
+    pathEl.textContent = item.path;
+    pathEl.title = item.path;
+    meta.append(name, pathEl);
+
+    const rmBtn = document.createElement("button");
+    rmBtn.type = "button";
+    rmBtn.className = "btn-link";
+    rmBtn.title = "Remove from recents";
+    rmBtn.setAttribute("aria-label", `Remove ${item.name} from recents`);
+    rmBtn.textContent = "×";
+    rmBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      removeRecentDb(item.path);
+    });
+
+    const openItem = async () => {
+      els.welcomeError.classList.add("hidden");
+      try {
+        const info = await invoke("open_database_path", { path: item.path });
+        els.welcomeOverlay.classList.add("hidden");
+        await onDatabaseSwitched(info, "Opened");
+      } catch (err) {
+        els.welcomeError.textContent = String(err);
+        els.welcomeError.classList.remove("hidden");
+      }
+    };
+    row.addEventListener("click", openItem);
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") openItem();
+    });
+
+    row.append(meta, rmBtn);
+    els.recentDbList.appendChild(row);
+  }
+}
+
 async function onDatabaseSwitched(info, verb) {
+  recordRecentDb(info);
   state.filter = { collection: { type: "all" }, query: "", tags: [], domain: null };
   els.searchInput.value = "";
   state.expandedFolders.clear();
@@ -1814,10 +1909,51 @@ if (window.__TAURI__.event?.listen) {
   });
 }
 
+if (els.btnWelcomeOpen) {
+  els.btnWelcomeOpen.addEventListener("click", async () => {
+    try {
+      const info = await invoke("pick_and_open_database");
+      if (info) {
+        els.welcomeOverlay.classList.add("hidden");
+        await onDatabaseSwitched(info, "Opened");
+      }
+    } catch (err) {
+      els.welcomeError.textContent = String(err);
+      els.welcomeError.classList.remove("hidden");
+    }
+  });
+}
+
+if (els.btnWelcomeNew) {
+  els.btnWelcomeNew.addEventListener("click", async () => {
+    try {
+      const info = await invoke("pick_and_create_database");
+      if (info) {
+        els.welcomeOverlay.classList.add("hidden");
+        await onDatabaseSwitched(info, "Created");
+      }
+    } catch (err) {
+      els.welcomeError.textContent = String(err);
+      els.welcomeError.classList.remove("hidden");
+    }
+  });
+}
+
+if (els.btnClearRecents) {
+  els.btnClearRecents.addEventListener("click", () => {
+    localStorage.removeItem(RECENT_DBS_KEY);
+    renderRecentDbs();
+  });
+}
+
 async function initApp() {
   const info = await invoke("get_db_info");
   renderDbInfo(info);
-  if (info.locked) {
+  if (!info.opened) {
+    clearUiForLock();
+    renderRecentDbs();
+    els.welcomeOverlay.classList.remove("hidden");
+  } else if (info.locked) {
     clearUiForLock();
     openAuthDialog("unlock");
   } else {

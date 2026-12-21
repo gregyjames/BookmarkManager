@@ -262,6 +262,25 @@
       <div class="drop-card">Drop Firefox JSON export to import</div>
     </div>
 
+    <div id="welcome-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <div class="auth-card">
+        <h2 id="welcome-title" class="auth-title">Bookmarks</h2>
+        <p class="auth-desc">Open an existing bookmark database or choose where to create a new one.</p>
+        <div id="welcome-error" class="field-error hidden" role="alert"></div>
+        <div class="auth-actions">
+          <button id="btn-welcome-open" class="btn btn-ghost" type="button">Open database…</button>
+          <button id="btn-welcome-new" class="btn btn-primary" type="button">Create new database…</button>
+        </div>
+        <div id="welcome-recents" class="welcome-recents hidden">
+          <div class="welcome-recents-header">
+            <span class="field-label">RECENT</span>
+            <button id="btn-clear-recents" class="btn-link" type="button">Clear</button>
+          </div>
+          <div id="recent-db-list" class="recent-db-list"></div>
+        </div>
+      </div>
+    </div>
+
     <div id="auth-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
       <form id="auth-form" class="auth-card">
         <h2 id="auth-title" class="auth-title">Unlock database</h2>

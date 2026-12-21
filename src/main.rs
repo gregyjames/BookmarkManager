@@ -16,7 +16,7 @@ use crate::error::AppError;
 const DEFAULT_DB_PATH: &str = "bookmarks.db";
 
 enum Command {
-    Gui { db_path: String },
+    Gui { db_path: Option<String> },
     Import { input_path: String, db_path: String },
     Help,
 }
@@ -32,10 +32,13 @@ fn print_usage() {
 }
 
 fn parse_args(args: Vec<String>) -> Result<Command, AppError> {
+    let args: Vec<String> = args
+        .into_iter()
+        .filter(|a| !a.starts_with("-psn_"))
+        .collect();
+
     if args.is_empty() {
-        return Ok(Command::Gui {
-            db_path: DEFAULT_DB_PATH.to_string(),
-        });
+        return Ok(Command::Gui { db_path: None });
     }
 
     if matches!(args[0].as_str(), "-h" | "--help") {
@@ -83,7 +86,7 @@ fn parse_args(args: Vec<String>) -> Result<Command, AppError> {
     }
 
     // GUI mode with optional --db <path>
-    let mut db_path = DEFAULT_DB_PATH.to_string();
+    let mut db_path: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -93,7 +96,7 @@ fn parse_args(args: Vec<String>) -> Result<Command, AppError> {
                 let Some(val) = args.get(i) else {
                     return Err(AppError::InvalidInput("--db requires a path".to_string()));
                 };
-                db_path = val.clone();
+                db_path = Some(val.clone());
             }
             arg => {
                 return Err(AppError::InvalidInput(format!("unknown argument '{arg}'")));
@@ -154,6 +157,26 @@ fn main() -> ExitCode {
             eprintln!();
             print_usage();
             ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_args_ignores_macos_psn_and_supports_db_flag() {
+        let cmd = parse_args(vec!["-psn_0_12345".to_string()]).unwrap();
+        match cmd {
+            Command::Gui { db_path } => assert_eq!(db_path, None),
+            _ => panic!("expected Gui command"),
+        }
+
+        let cmd = parse_args(vec!["--db".to_string(), "custom.db".to_string()]).unwrap();
+        match cmd {
+            Command::Gui { db_path } => assert_eq!(db_path.as_deref(), Some("custom.db")),
+            _ => panic!("expected Gui command"),
         }
     }
 }
