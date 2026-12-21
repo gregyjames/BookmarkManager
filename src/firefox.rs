@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(icon_count, 1); // fake-favicon-uri ignored
 
         let icon_uri: String = conn
-            .query_row("SELECT uri FROM icons LIMIT 1", [], |r| r.get(0))
+            .query_row("SELECT url FROM icons LIMIT 1", [], |r| r.get(0))
             .unwrap();
         assert_eq!(icon_uri, "https://www.rust-lang.org/favicon.ico");
     }

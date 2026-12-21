@@ -3,9 +3,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::error::AppError;
+use crate::favicon;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
@@ -102,13 +104,73 @@ pub struct BookmarkInput<'a> {
     pub last_modified: Option<i64>,
 }
 
+fn hash_icon_blob(mime: &str, data: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"blob:");
+    hasher.update(mime.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(data);
+    hasher.finalize().into()
+}
+
+fn hash_url_key(prefix: &[u8], uri: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(prefix);
+    hasher.update(uri.as_bytes());
+    hasher.finalize().into()
+}
+
+fn decode_icon_row(
+    mime: Option<String>,
+    data: Option<Vec<u8>>,
+    url: Option<String>,
+) -> Option<String> {
+    match (mime, data) {
+        (Some(m), Some(d)) => Some(favicon::format_data_uri(&m, &d)),
+        _ => url,
+    }
+}
+
+fn prepare_icon_record(raw: &str) -> Option<([u8; 32], Option<String>, Option<Vec<u8>>, Option<String>)> {
+    let uri = normalize_icon_uri(raw)?;
+    if uri.starts_with("data:")
+        && let Some((mime, bytes)) = favicon::parse_data_uri(&uri)
+    {
+        let (opt_mime, opt_bytes) = favicon::optimize_icon_bytes(&bytes, &mime);
+        let sha = hash_icon_blob(&opt_mime, &opt_bytes);
+        return Some((sha, Some(opt_mime), Some(opt_bytes), None));
+    }
+    let sha = hash_url_key(b"url:", &uri);
+    Some((sha, None, None, Some(uri)))
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, AppError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut out = Vec::new();
+    for col in cols {
+        out.push(col?);
+    }
+    Ok(out)
+}
+
 pub fn init_db(conn: &Connection) -> Result<(), AppError> {
     conn.execute_batch(
-        "PRAGMA foreign_keys = ON;
+        "PRAGMA auto_vacuum = INCREMENTAL;
+        PRAGMA foreign_keys = ON;
 
         CREATE TABLE IF NOT EXISTS icons (
-            id  INTEGER PRIMARY KEY,
-            uri TEXT NOT NULL UNIQUE
+            id      INTEGER PRIMARY KEY,
+            sha256  BLOB NOT NULL UNIQUE,
+            mime    TEXT,
+            data    BLOB,
+            url     TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS thumbnails (
+            id      INTEGER PRIMARY KEY,
+            sha256  BLOB NOT NULL UNIQUE,
+            uri     TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS folders (
@@ -129,7 +191,7 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             title         TEXT NOT NULL DEFAULT '',
             url           TEXT NOT NULL,
             icon_id       INTEGER REFERENCES icons(id) ON DELETE SET NULL,
-            thumbnail_uri TEXT,
+            thumbnail_id  INTEGER REFERENCES thumbnails(id) ON DELETE SET NULL,
             source_guid   TEXT UNIQUE,
             position      INTEGER NOT NULL DEFAULT 0,
             date_added    INTEGER,
@@ -145,23 +207,28 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
             tag_id      INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
             PRIMARY KEY (bookmark_id, tag_id)
-        );
+        ) WITHOUT ROWID;
 
         CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
-        CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_id ON bookmarks(folder_id);
-        CREATE INDEX IF NOT EXISTS idx_bookmarks_url ON bookmarks(url);",
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_id ON bookmarks(folder_id);",
     )?;
 
-    // Migrate existing databases: add user_renamed / user_moved columns if missing
-    let folder_cols: Vec<String> = {
-        let mut stmt = conn.prepare("PRAGMA table_info(folders)")?;
-        let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
-        let mut out = Vec::new();
-        for col in cols {
-            out.push(col?);
-        }
-        out
-    };
+    let mut migrated = false;
+
+    // 1. Drop redundant non-unique bookmarks(url) index if present
+    let has_dup_url_index: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_bookmarks_url')",
+            [],
+            |row| row.get(0),
+        )?;
+    if has_dup_url_index {
+        conn.execute("DROP INDEX IF EXISTS idx_bookmarks_url", [])?;
+        migrated = true;
+    }
+
+    // 2. Migrate existing folders table: add user_renamed / user_moved columns if missing
+    let folder_cols = table_columns(conn, "folders")?;
     if !folder_cols.iter().any(|c| c == "user_renamed") {
         conn.execute(
             "ALTER TABLE folders ADD COLUMN user_renamed INTEGER NOT NULL DEFAULT 0",
@@ -175,20 +242,143 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
-    let has_thumbnail_uri: bool = {
-        let mut stmt = conn.prepare("PRAGMA table_info(bookmarks)")?;
-        let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
-        let mut found = false;
-        for col in cols {
-            if col? == "thumbnail_uri" {
-                found = true;
-                break;
+    // 3. Migrate legacy icons(id, uri) to icons(id, sha256, mime, data, url)
+    let icon_cols = table_columns(conn, "icons")?;
+    if !icon_cols.iter().any(|c| c == "sha256") {
+        let old_icons: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare("SELECT id, uri FROM icons")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            out
+        };
+
+        conn.execute_batch("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;")?;
+        let res = (|| -> Result<(), AppError> {
+            conn.execute_batch(
+                "CREATE TABLE icons_new (
+                    id      INTEGER PRIMARY KEY,
+                    sha256  BLOB NOT NULL UNIQUE,
+                    mime    TEXT,
+                    data    BLOB,
+                    url     TEXT
+                );",
+            )?;
+            for (old_id, raw_uri) in old_icons {
+                let Some((sha, mime, data, url)) = prepare_icon_record(&raw_uri) else {
+                    conn.execute(
+                        "UPDATE bookmarks SET icon_id = NULL WHERE icon_id = ?1",
+                        [old_id],
+                    )?;
+                    continue;
+                };
+                let existing: Option<i64> = conn
+                    .query_row(
+                        "SELECT id FROM icons_new WHERE sha256 = ?1",
+                        [&sha[..]],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(keep_id) = existing {
+                    conn.execute(
+                        "UPDATE bookmarks SET icon_id = ?1 WHERE icon_id = ?2",
+                        params![keep_id, old_id],
+                    )?;
+                } else {
+                    conn.execute(
+                        "INSERT INTO icons_new (id, sha256, mime, data, url)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![old_id, &sha[..], mime, data, url],
+                    )?;
+                }
+            }
+            conn.execute_batch(
+                "DROP TABLE icons;
+                ALTER TABLE icons_new RENAME TO icons;",
+            )?;
+            Ok(())
+        })();
+        if res.is_ok() {
+            conn.execute_batch("COMMIT; PRAGMA foreign_keys = ON;")?;
+            migrated = true;
+        } else {
+            let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+            return res;
+        }
+    }
+
+    // 4. Migrate legacy bookmarks.thumbnail_uri to thumbnails table + thumbnail_id
+    let bm_cols = table_columns(conn, "bookmarks")?;
+    let has_thumbnail_id = bm_cols.iter().any(|c| c == "thumbnail_id");
+    let has_thumbnail_uri = bm_cols.iter().any(|c| c == "thumbnail_uri");
+    if !has_thumbnail_id {
+        conn.execute(
+            "ALTER TABLE bookmarks ADD COLUMN thumbnail_id INTEGER REFERENCES thumbnails(id) ON DELETE SET NULL",
+            [],
+        )?;
+        migrated = true;
+    }
+    if has_thumbnail_uri {
+        let thumbs: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, thumbnail_uri FROM bookmarks
+                 WHERE thumbnail_uri IS NOT NULL AND TRIM(thumbnail_uri) != ''",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            out
+        };
+        for (bid, uri) in thumbs {
+            if let Some(tid) = get_or_insert_thumbnail(conn, &uri)? {
+                conn.execute(
+                    "UPDATE bookmarks SET thumbnail_id = ?1 WHERE id = ?2",
+                    params![tid, bid],
+                )?;
             }
         }
-        found
-    };
-    if !has_thumbnail_uri {
-        conn.execute("ALTER TABLE bookmarks ADD COLUMN thumbnail_uri TEXT", [])?;
+        conn.execute("ALTER TABLE bookmarks DROP COLUMN thumbnail_uri", [])?;
+        migrated = true;
+    }
+
+    // 5. Migrate legacy bookmark_tags to WITHOUT ROWID
+    let bt_sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bookmark_tags'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(sql) = bt_sql
+        && !sql.to_ascii_uppercase().contains("WITHOUT ROWID")
+    {
+        conn.execute_batch("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;")?;
+        let res = conn.execute_batch(
+            "CREATE TABLE bookmark_tags_new (
+                bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+                tag_id      INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                PRIMARY KEY (bookmark_id, tag_id)
+            ) WITHOUT ROWID;
+            INSERT OR IGNORE INTO bookmark_tags_new (bookmark_id, tag_id)
+            SELECT bookmark_id, tag_id FROM bookmark_tags;
+            DROP TABLE bookmark_tags;
+            ALTER TABLE bookmark_tags_new RENAME TO bookmark_tags;",
+        );
+        if res.is_ok() {
+            conn.execute_batch("COMMIT; PRAGMA foreign_keys = ON;")?;
+            migrated = true;
+        } else {
+            let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+            return res.map_err(AppError::from);
+        }
     }
 
     // Deduplicate any pre-existing duplicate URLs (merge tags into lowest id, delete extras)
@@ -220,12 +410,18 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             params![keep_id, dup_id],
         )?;
         conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
+        migrated = true;
     }
 
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_bookmarks_url_unique ON bookmarks(url)",
         [],
     )?;
+
+    if migrated {
+        prune_orphans(conn)?;
+        conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")?;
+    }
     Ok(())
 }
 
@@ -249,14 +445,57 @@ pub fn normalize_icon_uri(raw: &str) -> Option<String> {
 }
 
 pub fn get_or_insert_icon(conn: &Connection, raw: &str) -> Result<Option<i64>, AppError> {
-    let Some(uri) = normalize_icon_uri(raw) else {
+    let Some((sha, mime, data, url)) = prepare_icon_record(raw) else {
         return Ok(None);
     };
-    conn.execute("INSERT OR IGNORE INTO icons (uri) VALUES (?1)", [&uri])?;
-    let id = conn.query_row("SELECT id FROM icons WHERE uri = ?1", [&uri], |row| {
+    conn.execute(
+        "INSERT OR IGNORE INTO icons (sha256, mime, data, url) VALUES (?1, ?2, ?3, ?4)",
+        params![&sha[..], mime, data, url],
+    )?;
+    let id = conn.query_row("SELECT id FROM icons WHERE sha256 = ?1", [&sha[..]], |row| {
         row.get(0)
     })?;
     Ok(Some(id))
+}
+
+pub fn get_or_insert_thumbnail(conn: &Connection, raw: &str) -> Result<Option<i64>, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let sha = hash_url_key(b"thumb:", trimmed);
+    conn.execute(
+        "INSERT OR IGNORE INTO thumbnails (sha256, uri) VALUES (?1, ?2)",
+        params![&sha[..], trimmed],
+    )?;
+    let id = conn.query_row(
+        "SELECT id FROM thumbnails WHERE sha256 = ?1",
+        [&sha[..]],
+        |row| row.get(0),
+    )?;
+    Ok(Some(id))
+}
+
+pub fn prune_orphans(conn: &Connection) -> Result<(usize, usize, usize), AppError> {
+    let icons = conn.execute(
+        "DELETE FROM icons WHERE id NOT IN (SELECT icon_id FROM bookmarks WHERE icon_id IS NOT NULL)",
+        [],
+    )?;
+    let thumbs = conn.execute(
+        "DELETE FROM thumbnails WHERE id NOT IN (SELECT thumbnail_id FROM bookmarks WHERE thumbnail_id IS NOT NULL)",
+        [],
+    )?;
+    let tags = conn.execute(
+        "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM bookmark_tags)",
+        [],
+    )?;
+    Ok((icons, thumbs, tags))
+}
+
+pub fn compact_db(conn: &Connection) -> Result<(), AppError> {
+    prune_orphans(conn)?;
+    conn.execute_batch("VACUUM; PRAGMA optimize;")?;
+    Ok(())
 }
 
 pub fn upsert_folder(conn: &Connection, input: &FolderInput<'_>) -> Result<(i64, bool), AppError> {
@@ -542,30 +781,34 @@ pub fn query_bookmarks(
 
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
         }
         CollectionFilter::Unfiled => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.folder_id IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
              ORDER BY b.position ASC, b.id ASC"
         }
         _ => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              ORDER BY b.position ASC, b.id ASC"
         }
     };
@@ -619,10 +862,13 @@ pub fn query_bookmarks(
         let folder_id: Option<i64> = row.get(1)?;
         let title: String = row.get(2)?;
         let url: String = row.get(3)?;
-        let icon_uri: Option<String> = row.get(4)?;
-        let thumbnail_uri: Option<String> = row.get(5)?;
-        let date_added: Option<i64> = row.get(6)?;
-        let last_modified: Option<i64> = row.get(7)?;
+        let icon_mime: Option<String> = row.get(4)?;
+        let icon_data: Option<Vec<u8>> = row.get(5)?;
+        let icon_url: Option<String> = row.get(6)?;
+        let thumbnail_uri: Option<String> = row.get(7)?;
+        let date_added: Option<i64> = row.get(8)?;
+        let last_modified: Option<i64> = row.get(9)?;
+        let icon_uri = decode_icon_row(icon_mime, icon_data, icon_url);
         Ok((id, folder_id, title, url, icon_uri, thumbnail_uri, date_added, last_modified))
     })?;
 
@@ -731,6 +977,8 @@ pub fn remove_tag_from_bookmark(
            AND tag_id IN (SELECT id FROM tags WHERE name = ?2)",
         params![bookmark_id, tag],
     )?;
+    prune_orphans(conn)?;
+    let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
     Ok(())
 }
 
@@ -808,22 +1056,26 @@ pub fn update_bookmark(
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
     };
-    let thumbnail_uri = input
+    let thumbnail_id = match input
         .thumbnail_uri
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+    {
+        Some(uri) => get_or_insert_thumbnail(conn, uri)?,
+        None => None,
+    };
     let now = now_micros();
     conn.execute(
         "UPDATE bookmarks
-         SET title = ?1, url = ?2, folder_id = ?3, icon_id = ?4, thumbnail_uri = ?5, last_modified = ?6
+         SET title = ?1, url = ?2, folder_id = ?3, icon_id = ?4, thumbnail_id = ?5, last_modified = ?6
          WHERE id = ?7",
         params![
             input.title.trim(),
             valid_url,
             input.folder_id,
             icon_id,
-            thumbnail_uri,
+            thumbnail_id,
             now,
             id
         ],
@@ -832,6 +1084,8 @@ pub fn update_bookmark(
         Some(iid) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
         None => 0,
     };
+    prune_orphans(conn)?;
+    let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
     Ok(propagated)
 }
 
@@ -875,11 +1129,15 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => find_host_icon_id(conn, &valid_url)?,
     };
-    let thumbnail_uri = input
+    let thumbnail_id = match input
         .thumbnail_uri
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+    {
+        Some(uri) => get_or_insert_thumbnail(conn, uri)?,
+        None => None,
+    };
     let now = now_micros();
     let title = if input.title.trim().is_empty() {
         extract_domain(&valid_url)
@@ -887,9 +1145,9 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
         input.title.trim().to_string()
     };
     conn.execute(
-        "INSERT INTO bookmarks (folder_id, title, url, icon_id, thumbnail_uri, position, date_added, last_modified)
+        "INSERT INTO bookmarks (folder_id, title, url, icon_id, thumbnail_id, position, date_added, last_modified)
          VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
-        params![input.folder_id, title, valid_url, icon_id, thumbnail_uri, now, now],
+        params![input.folder_id, title, valid_url, icon_id, thumbnail_id, now, now],
     )?;
     let id = conn.last_insert_rowid();
     for tag in &input.tags {
@@ -903,6 +1161,8 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
 
 pub fn delete_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {
     conn.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+    prune_orphans(conn)?;
+    let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
     Ok(())
 }
 
@@ -989,6 +1249,8 @@ pub fn delete_folder(
             deleted += conn.execute("DELETE FROM bookmarks WHERE folder_id = ?1", [fid])?;
         }
         conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+        prune_orphans(conn)?;
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
         Ok(deleted)
     } else {
         conn.execute(
@@ -1673,5 +1935,198 @@ mod tests {
         .unwrap();
         assert_eq!(unfiled.len(), 1);
         assert_eq!(unfiled[0].id, unfiled_id);
+    }
+
+    #[test]
+    fn migrates_legacy_schema_losslessly() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+            CREATE TABLE icons (
+                id  INTEGER PRIMARY KEY,
+                uri TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE folders (
+                id            INTEGER PRIMARY KEY,
+                parent_id     INTEGER REFERENCES folders(id) ON DELETE CASCADE,
+                name          TEXT NOT NULL,
+                source_guid   TEXT UNIQUE,
+                position      INTEGER NOT NULL DEFAULT 0,
+                date_added    INTEGER,
+                last_modified INTEGER
+            );
+            CREATE TABLE bookmarks (
+                id            INTEGER PRIMARY KEY,
+                folder_id     INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+                title         TEXT NOT NULL DEFAULT '',
+                url           TEXT NOT NULL,
+                icon_id       INTEGER REFERENCES icons(id) ON DELETE SET NULL,
+                thumbnail_uri TEXT,
+                source_guid   TEXT UNIQUE,
+                position      INTEGER NOT NULL DEFAULT 0,
+                date_added    INTEGER,
+                last_modified INTEGER
+            );
+            CREATE TABLE tags (
+                id   INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
+            CREATE TABLE bookmark_tags (
+                bookmark_id INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+                tag_id      INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                PRIMARY KEY (bookmark_id, tag_id)
+            );
+            CREATE INDEX idx_bookmarks_url ON bookmarks(url);",
+        )
+        .unwrap();
+
+        let png_bytes = b"\x89PNG\r\n\x1a\nfake";
+        let data_uri = favicon::format_data_uri("image/png", png_bytes);
+        conn.execute("INSERT INTO icons (id, uri) VALUES (1, ?1)", [&data_uri])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO icons (id, uri) VALUES (2, 'https://example.com/favicon.ico')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmarks (id, title, url, icon_id, thumbnail_uri)
+             VALUES (1, 'One', 'https://one.example.com/', 1, 'https://cdn.example.com/cover.jpg')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmarks (id, title, url, icon_id, thumbnail_uri)
+             VALUES (2, 'Two', 'https://two.example.com/', 2, 'https://cdn.example.com/cover.jpg')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO tags (id, name) VALUES (1, 'alpha')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO bookmark_tags (bookmark_id, tag_id) VALUES (1, 1)",
+            [],
+        )
+        .unwrap();
+
+        init_db(&conn).unwrap();
+
+        // Redundant index dropped, unique index kept
+        let has_old_idx: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_bookmarks_url')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let has_unique_idx: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_bookmarks_url_unique')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!has_old_idx);
+        assert!(has_unique_idx);
+
+        // bookmark_tags is WITHOUT ROWID
+        let bt_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bookmark_tags'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(bt_sql.to_ascii_uppercase().contains("WITHOUT ROWID"));
+
+        // icons stores raw binary BLOB + sha256
+        let (mime, raw_data): (String, Vec<u8>) = conn
+            .query_row(
+                "SELECT mime, data FROM icons WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(raw_data, png_bytes);
+
+        // Shared thumbnail URL deduplicated into a single row
+        let thumb_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM thumbnails", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(thumb_count, 1);
+
+        // Query returns intact data
+        let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
+        assert_eq!(rows.len(), 2);
+        let one = rows.iter().find(|r| r.id == 1).unwrap();
+        let two = rows.iter().find(|r| r.id == 2).unwrap();
+        assert_eq!(one.icon_uri.as_deref(), Some(data_uri.as_str()));
+        assert_eq!(
+            one.thumbnail_uri.as_deref(),
+            Some("https://cdn.example.com/cover.jpg")
+        );
+        assert_eq!(one.tags, vec!["alpha"]);
+        assert_eq!(
+            two.icon_uri.as_deref(),
+            Some("https://example.com/favicon.ico")
+        );
+        assert_eq!(
+            two.thumbnail_uri.as_deref(),
+            Some("https://cdn.example.com/cover.jpg")
+        );
+    }
+
+    #[test]
+    fn prunes_orphaned_icons_thumbnails_and_tags() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Temp".to_string(),
+                url: "https://temp.example.com/".to_string(),
+                folder_id: None,
+                icon_uri: Some("data:image/png;base64,iVBORw0KGgo=".to_string()),
+                thumbnail_uri: Some("https://cdn.example.com/temp.jpg".to_string()),
+                tags: vec!["ephemeral".to_string()],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM icons", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM thumbnails", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+
+        delete_bookmark(&conn, id).unwrap();
+
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM icons", [], |r| r.get(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM thumbnails", [], |r| r.get(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
+                .unwrap(),
+            0
+        );
     }
 }
