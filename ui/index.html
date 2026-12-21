@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bookmarks</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Collections, folders, and tags">
+        <div class="sidebar-group">
+          <button class="nav-row active" data-collection="all" type="button">
+            <span class="nav-label">All Bookmarks</span>
+            <span class="nav-count" id="count-all">0</span>
+          </button>
+          <button class="nav-row" data-collection="untagged" type="button">
+            <span class="nav-label">Untagged</span>
+            <span class="nav-count" id="count-untagged">0</span>
+          </button>
+          <button class="nav-row" data-collection="recent" type="button">
+            <span class="nav-label">Recent</span>
+            <span class="nav-count" id="count-recent">0</span>
+          </button>
+        </div>
+
+        <section class="sidebar-section">
+          <h2 class="section-heading">FOLDERS</h2>
+          <div class="nav-list" id="folder-list"></div>
+        </section>
+
+        <section class="sidebar-section sidebar-section-grow">
+          <h2 class="section-heading">TAGS</h2>
+          <div class="nav-list" id="tag-list"></div>
+        </section>
+      </aside>
+
+      <main class="stage-wrap">
+        <div class="stage">
+          <header class="omnibar">
+            <div class="search-wrap">
+              <span class="kbd-hint" aria-hidden="true">⌘K</span>
+              <input
+                id="search-input"
+                type="search"
+                placeholder="Filter title, #tag, or site:domain…"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Filter bookmarks"
+              />
+            </div>
+            <button id="btn-inspect" class="btn btn-ghost" type="button" aria-pressed="false">
+              Inspect
+            </button>
+            <button id="btn-new" class="btn btn-ghost" type="button">+ New</button>
+            <button id="btn-import" class="btn btn-primary" type="button">Import…</button>
+          </header>
+
+          <div id="lens-bar" class="lens-bar hidden" aria-label="Active filters">
+            <div id="lens-chips" class="lens-chips"></div>
+            <button id="btn-clear-filters" class="btn-link" type="button">Clear all</button>
+          </div>
+
+          <div class="stage-body">
+            <section
+              id="list-container"
+              class="bookmark-list"
+              role="listbox"
+              aria-label="Bookmarks"
+            ></section>
+
+            <aside id="inspector" class="inspector hidden" aria-label="Bookmark inspector">
+              <div class="inspector-header">
+                <span id="inspector-heading" class="section-heading">INSPECTOR</span>
+                <button
+                  id="btn-close-inspector"
+                  class="btn-link"
+                  type="button"
+                  aria-label="Close inspector"
+                >
+                  ×
+                </button>
+              </div>
+
+              <div class="inspector-identity">
+                <button
+                  id="icon-swatch"
+                  class="icon-swatch"
+                  type="button"
+                  title="Change icon"
+                  aria-label="Change bookmark icon"
+                  aria-expanded="false"
+                >
+                  <img id="icon-swatch-img" class="icon-swatch-img hidden" alt="" />
+                  <span id="icon-swatch-mono" class="icon-swatch-mono">•</span>
+                </button>
+                <div class="inspector-identity-text">
+                  <input
+                    id="insp-title"
+                    class="insp-title-input"
+                    type="text"
+                    placeholder="Bookmark title"
+                    aria-label="Bookmark title"
+                  />
+                  <div id="insp-domain" class="insp-domain"></div>
+                </div>
+              </div>
+
+              <div id="icon-popover" class="icon-popover hidden" aria-label="Icon options">
+                <label class="field-label" for="icon-url-input">Icon URL</label>
+                <div class="icon-url-row">
+                  <input
+                    id="icon-url-input"
+                    class="field-input field-mono"
+                    type="text"
+                    placeholder="https://… or data:image/…"
+                    spellcheck="false"
+                  />
+                  <button id="btn-icon-apply" class="btn btn-ghost" type="button">Apply</button>
+                </div>
+                <div class="icon-popover-actions">
+                  <button id="btn-icon-file" class="btn btn-ghost" type="button">
+                    Choose image…
+                  </button>
+                  <button id="btn-icon-reset" class="btn-link" type="button">Use monogram</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="insp-url">URL</label>
+                <input
+                  id="insp-url"
+                  class="field-input field-mono"
+                  type="url"
+                  placeholder="https://example.com"
+                  spellcheck="false"
+                />
+                <div id="insp-url-error" class="field-error hidden" role="alert"></div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="insp-folder">FOLDER</label>
+                <select id="insp-folder" class="field-input"></select>
+              </div>
+
+              <div class="field-group">
+                <span class="field-label">TAGS</span>
+                <div id="insp-tags" class="peek-tags"></div>
+                <div class="tag-input-wrap">
+                  <input
+                    id="insp-tag-input"
+                    class="field-input field-mono"
+                    type="text"
+                    placeholder="+ Add tag…"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Add tag"
+                  />
+                  <div id="tag-suggestions" class="tag-suggestions hidden" role="listbox"></div>
+                </div>
+              </div>
+
+              <div class="inspector-footer">
+                <div id="insp-timestamps" class="insp-timestamps"></div>
+                <div id="insp-edit-actions" class="insp-actions">
+                  <button id="btn-delete" class="btn-link btn-danger" type="button">Delete</button>
+                  <div class="insp-actions-right">
+                    <button id="btn-copy" class="btn btn-ghost" type="button">Copy ⌘C</button>
+                    <button id="btn-open" class="btn btn-primary" type="button">Open ↩</button>
+                  </div>
+                </div>
+                <div id="insp-create-actions" class="insp-actions hidden">
+                  <button id="btn-cancel-create" class="btn btn-ghost" type="button">Cancel</button>
+                  <button id="btn-save-create" class="btn btn-primary" type="button">
+                    Save bookmark
+                  </button>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <footer id="status-bar" class="status-bar hidden" role="status" aria-live="polite"></footer>
+        </div>
+      </main>
+    </div>
+
+    <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+      <div class="drop-card">Drop Firefox JSON export to import</div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

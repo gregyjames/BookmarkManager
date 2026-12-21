@@ -1,0 +1,156 @@
+mod db;
+mod error;
+mod firefox;
+mod gui;
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use rusqlite::Connection;
+
+use crate::error::AppError;
+
+const DEFAULT_DB_PATH: &str = "bookmarks.db";
+
+enum Command {
+    Gui { db_path: String },
+    Import { input_path: String, db_path: String },
+    Help,
+}
+
+fn print_usage() {
+    eprintln!("Usage:");
+    eprintln!("  bookmarks [--db <db-path>]                              Launch desktop GUI");
+    eprintln!("  bookmarks import <firefox-json-path> [--db <db-path>]   Import Firefox JSON");
+    eprintln!();
+    eprintln!("Options:");
+    eprintln!("  --db <path>   Path to SQLite database (default: {DEFAULT_DB_PATH})");
+    eprintln!("  -h, --help    Show this help message");
+}
+
+fn parse_args(args: Vec<String>) -> Result<Command, AppError> {
+    if args.is_empty() {
+        return Ok(Command::Gui {
+            db_path: DEFAULT_DB_PATH.to_string(),
+        });
+    }
+
+    if matches!(args[0].as_str(), "-h" | "--help") {
+        return Ok(Command::Help);
+    }
+
+    if args[0] == "import" {
+        let mut input_path: Option<String> = None;
+        let mut db_path = DEFAULT_DB_PATH.to_string();
+        let mut i = 1;
+
+        while i < args.len() {
+            match args[i].as_str() {
+                "-h" | "--help" => return Ok(Command::Help),
+                "--db" => {
+                    i += 1;
+                    let Some(val) = args.get(i) else {
+                        return Err(AppError::InvalidInput("--db requires a path".to_string()));
+                    };
+                    db_path = val.clone();
+                }
+                arg if arg.starts_with('-') => {
+                    return Err(AppError::InvalidInput(format!("unknown option '{arg}'")));
+                }
+                arg => {
+                    if input_path.is_some() {
+                        return Err(AppError::InvalidInput(format!("unexpected argument '{arg}'")));
+                    }
+                    input_path = Some(arg.to_string());
+                }
+            }
+            i += 1;
+        }
+
+        let Some(input_path) = input_path else {
+            return Err(AppError::InvalidInput(
+                "missing <firefox-json-path>".to_string(),
+            ));
+        };
+
+        return Ok(Command::Import {
+            input_path,
+            db_path,
+        });
+    }
+
+    // GUI mode with optional --db <path>
+    let mut db_path = DEFAULT_DB_PATH.to_string();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--db" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    return Err(AppError::InvalidInput("--db requires a path".to_string()));
+                };
+                db_path = val.clone();
+            }
+            arg => {
+                return Err(AppError::InvalidInput(format!("unknown argument '{arg}'")));
+            }
+        }
+        i += 1;
+    }
+
+    Ok(Command::Gui { db_path })
+}
+
+fn run_import(input_path: &str, db_path: &str) -> Result<(), AppError> {
+    let mut conn = Connection::open(db_path)?;
+    db::init_db(&conn)?;
+    let stats = firefox::import_firefox_json_file(&mut conn, Path::new(input_path))?;
+
+    println!(
+        "Imported from {input_path} into {db_path}:\n\
+         - folders: {} inserted, {} updated\n\
+         - bookmarks: {} inserted, {} updated\n\
+         - tags linked: {}\n\
+         - skipped: {} separators, {} other",
+        stats.folders_inserted,
+        stats.folders_updated,
+        stats.bookmarks_inserted,
+        stats.bookmarks_updated,
+        stats.tags_linked,
+        stats.skipped_separators,
+        stats.skipped_other
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    match parse_args(args) {
+        Ok(Command::Help) => {
+            print_usage();
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Gui { db_path }) => {
+            gui::launch_gui(db_path);
+            ExitCode::SUCCESS
+        }
+        Ok(Command::Import {
+            input_path,
+            db_path,
+        }) => match run_import(&input_path, &db_path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Error: {err}");
+                ExitCode::from(1)
+            }
+        },
+        Err(err) => {
+            eprintln!("Error: {err}");
+            eprintln!();
+            print_usage();
+            ExitCode::from(2)
+        }
+    }
+}
