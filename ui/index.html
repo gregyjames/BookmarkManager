@@ -313,26 +313,61 @@
       <div class="drop-card">Drop Firefox JSON export to import</div>
     </div>
 
-    <div id="welcome-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
-      <div class="auth-card">
-        <div class="auth-emblem" aria-hidden="true">
-          <svg class="ico ico-lg"><use href="#ic-bookmark" /></svg>
+    <div id="welcome-overlay" class="welcome-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <div
+        id="welcome-scene-host"
+        class="threeui-background sylva-living-world-scene welcome-bg"
+        role="img"
+        aria-label="Sylva Living World with ferns, flowers, pollen, and a butterfly"
+        data-variant="living-green"
+        data-state="loading"
+      ></div>
+      <header class="welcome-topbar" data-tauri-drag-region>
+        <div class="welcome-brand">
+          <svg class="ico ico-sm" aria-hidden="true"><use href="#ic-bookmark" /></svg>
+          <span class="title-4">Bookmarks</span>
         </div>
-        <h2 id="welcome-title" class="auth-title">Bookmarks</h2>
-        <p class="auth-desc">Open an existing bookmark database or choose where to create a new one.</p>
-        <div id="welcome-error" class="field-error hidden" role="alert"></div>
-        <div class="auth-actions">
-          <button id="btn-welcome-open" class="btn btn-ghost" type="button">Open database…</button>
-          <button id="btn-welcome-new" class="btn btn-primary" type="button">Create new database…</button>
+      </header>
+
+      <main class="welcome-main">
+        <div class="welcome-container">
+          <section class="welcome-hero">
+            <h1 id="welcome-title" class="heading-2 welcome-hero-title">Your bookmarks,<br />private and local.</h1>
+            <p class="body-3 welcome-hero-sub">Open an existing SQLite archive or choose where to create a new library on your Mac.</p>
+            <div class="welcome-cta-row">
+              <button id="btn-welcome-open" class="welcome-btn-primary button-md" type="button">Open database</button>
+              <button id="btn-welcome-new" class="welcome-btn-secondary button-md" type="button">Create new database</button>
+            </div>
+            <div id="welcome-error" class="field-error hidden" role="alert"></div>
+          </section>
+
+          <section class="welcome-grid" aria-label="Recent libraries and details">
+            <div id="welcome-recents" class="welcome-card welcome-recents-card">
+              <div class="welcome-recents-header">
+                <span class="title-4">Recent libraries</span>
+                <button id="btn-clear-recents" class="welcome-clear-btn caption-4 hidden" type="button">Clear</button>
+              </div>
+              <div id="recent-db-list" class="welcome-recent-list"></div>
+              <div id="welcome-recents-empty" class="welcome-recents-empty caption-2">Libraries you open appear here for one click access.</div>
+            </div>
+
+            <div class="welcome-card welcome-pillars-card">
+              <div class="welcome-pillar">
+                <div class="title-4 welcome-pillar-title">Local SQLite storage</div>
+                <p class="caption-2 welcome-pillar-desc">Every bookmark, folder, and tag lives in a single file you own.</p>
+              </div>
+              <div class="welcome-pillar">
+                <div class="title-4 welcome-pillar-title">Optional encryption</div>
+                <p class="caption-2 welcome-pillar-desc">Lock any library in memory with Argon2id and XChaCha20.</p>
+              </div>
+              <div class="welcome-pillar">
+                <div class="title-4 welcome-pillar-title">Firefox ready</div>
+                <p class="caption-2 welcome-pillar-desc">Import JSON backups or clip active tabs with the local extension.</p>
+              </div>
+            </div>
+          </section>
         </div>
-        <div id="welcome-recents" class="welcome-recents hidden">
-          <div class="welcome-recents-header">
-            <span class="field-label">RECENT</span>
-            <button id="btn-clear-recents" class="btn-link" type="button">Clear</button>
-          </div>
-          <div id="recent-db-list" class="recent-db-list"></div>
-        </div>
-      </div>
+      </main>
     </div>
 
     <div id="auth-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">

@@ -109,10 +109,12 @@ const els = {
   btnAuthCancel: document.getElementById("btn-auth-cancel"),
   btnAuthSubmit: document.getElementById("btn-auth-submit"),
   welcomeOverlay: document.getElementById("welcome-overlay"),
+  welcomeSceneHost: document.getElementById("welcome-scene-host"),
   welcomeError: document.getElementById("welcome-error"),
   btnWelcomeOpen: document.getElementById("btn-welcome-open"),
   btnWelcomeNew: document.getElementById("btn-welcome-new"),
   welcomeRecents: document.getElementById("welcome-recents"),
+  welcomeRecentsEmpty: document.getElementById("welcome-recents-empty"),
   btnClearRecents: document.getElementById("btn-clear-recents"),
   recentDbList: document.getElementById("recent-db-list"),
   btnExtToken: document.getElementById("btn-ext-token"),
@@ -1785,38 +1787,72 @@ function removeRecentDb(path) {
   renderRecentDbs();
 }
 
+function mountWelcomeScene() {
+  const host = els.welcomeSceneHost;
+  if (!host || document.hidden || els.welcomeOverlay.classList.contains("hidden")) return;
+  if (host.querySelector("iframe")) return;
+  host.dataset.state = "loading";
+  const frame = document.createElement("iframe");
+  frame.title = "Sylva Living World";
+  frame.src = "shaders/sylva-living-world/living-green.html";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.loading = "eager";
+  frame.addEventListener("load", () => {
+    host.dataset.state = "ready";
+    frame.classList.add("is-ready");
+  });
+  host.appendChild(frame);
+}
+
+function unmountWelcomeScene() {
+  const host = els.welcomeSceneHost;
+  if (!host) return;
+  host.innerHTML = "";
+  host.dataset.state = "idle";
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    unmountWelcomeScene();
+  } else if (!els.welcomeOverlay.classList.contains("hidden")) {
+    mountWelcomeScene();
+  }
+});
+
 function renderRecentDbs() {
   const recents = loadRecentDbs();
-  if (!els.welcomeRecents || !els.recentDbList) return;
+  if (!els.recentDbList) return;
+  els.recentDbList.innerHTML = "";
   if (recents.length === 0) {
-    els.welcomeRecents.classList.add("hidden");
+    if (els.welcomeRecentsEmpty) els.welcomeRecentsEmpty.classList.remove("hidden");
+    if (els.btnClearRecents) els.btnClearRecents.classList.add("hidden");
     return;
   }
-  els.welcomeRecents.classList.remove("hidden");
-  els.recentDbList.innerHTML = "";
+  if (els.welcomeRecentsEmpty) els.welcomeRecentsEmpty.classList.add("hidden");
+  if (els.btnClearRecents) els.btnClearRecents.classList.remove("hidden");
   for (const item of recents) {
     const row = document.createElement("div");
-    row.className = "recent-db-row";
+    row.className = "welcome-recent-row";
     row.setAttribute("role", "button");
     row.tabIndex = 0;
 
     const meta = document.createElement("div");
-    meta.className = "recent-db-meta";
+    meta.className = "welcome-recent-meta";
     const name = document.createElement("span");
-    name.className = "recent-db-name";
+    name.className = "welcome-recent-name title-4";
     name.textContent = item.name;
     const pathEl = document.createElement("span");
-    pathEl.className = "recent-db-path";
+    pathEl.className = "welcome-recent-path caption-5";
     pathEl.textContent = item.path;
     pathEl.title = item.path;
     meta.append(name, pathEl);
 
     const rmBtn = document.createElement("button");
     rmBtn.type = "button";
-    rmBtn.className = "btn-link";
+    rmBtn.className = "welcome-recent-remove";
     rmBtn.title = "Remove from recents";
     rmBtn.setAttribute("aria-label", `Remove ${item.name} from recents`);
-    rmBtn.textContent = "×";
+    rmBtn.appendChild(svgIcon("ic-x", "ico ico-xs"));
     rmBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       removeRecentDb(item.path);
@@ -1827,6 +1863,7 @@ function renderRecentDbs() {
       try {
         const info = await invoke("open_database_path", { path: item.path });
         els.welcomeOverlay.classList.add("hidden");
+        unmountWelcomeScene();
         await onDatabaseSwitched(info, "Opened");
       } catch (err) {
         els.welcomeError.textContent = String(err);
@@ -1997,6 +2034,7 @@ if (els.btnWelcomeOpen) {
       const info = await invoke("pick_and_open_database");
       if (info) {
         els.welcomeOverlay.classList.add("hidden");
+        unmountWelcomeScene();
         await onDatabaseSwitched(info, "Opened");
       }
     } catch (err) {
@@ -2012,6 +2050,7 @@ if (els.btnWelcomeNew) {
       const info = await invoke("pick_and_create_database");
       if (info) {
         els.welcomeOverlay.classList.add("hidden");
+        unmountWelcomeScene();
         await onDatabaseSwitched(info, "Created");
       }
     } catch (err) {
@@ -2035,6 +2074,7 @@ async function initApp() {
     clearUiForLock();
     renderRecentDbs();
     els.welcomeOverlay.classList.remove("hidden");
+    mountWelcomeScene();
   } else if (info.locked) {
     clearUiForLock();
     openAuthDialog("unlock");
