@@ -1,5 +1,6 @@
 mod db;
 mod error;
+mod favicon;
 mod firefox;
 mod gui;
 

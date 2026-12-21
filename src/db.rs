@@ -653,11 +653,45 @@ fn validate_bookmark_url(raw: &str) -> Result<String, AppError> {
     }
 }
 
+fn propagate_icon_to_host_missing(
+    conn: &Connection,
+    host_url: &str,
+    icon_id: i64,
+) -> Result<usize, AppError> {
+    let target_domain = extract_domain(host_url);
+    if target_domain.is_empty() {
+        return Ok(0);
+    }
+
+    let mut matching_ids = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT id, url FROM bookmarks WHERE icon_id IS NULL")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, url) = row?;
+            if extract_domain(&url).eq_ignore_ascii_case(&target_domain) {
+                matching_ids.push(id);
+            }
+        }
+    }
+
+    for id in &matching_ids {
+        conn.execute(
+            "UPDATE bookmarks SET icon_id = ?1 WHERE id = ?2",
+            params![icon_id, id],
+        )?;
+    }
+
+    Ok(matching_ids.len())
+}
+
 pub fn update_bookmark(
     conn: &Connection,
     id: i64,
     input: &UpdateBookmarkInput,
-) -> Result<(), AppError> {
+) -> Result<usize, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
     let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(uri) => get_or_insert_icon(conn, uri)?,
@@ -670,7 +704,11 @@ pub fn update_bookmark(
          WHERE id = ?6",
         params![input.title.trim(), valid_url, input.folder_id, icon_id, now, id],
     )?;
-    Ok(())
+    let propagated = match icon_id {
+        Some(iid) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
+        None => 0,
+    };
+    Ok(propagated)
 }
 
 pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result<i64, AppError> {
@@ -693,6 +731,9 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
     let id = conn.last_insert_rowid();
     for tag in &input.tags {
         add_tag_to_bookmark(conn, id, tag)?;
+    }
+    if let Some(iid) = icon_id {
+        let _ = propagate_icon_to_host_missing(conn, &valid_url, iid)?;
     }
     Ok(id)
 }
@@ -878,5 +919,88 @@ mod tests {
 
         delete_bookmark(&conn, bm2).unwrap();
         assert_eq!(count_bookmarks(&conn).unwrap(), (2, 0));
+    }
+
+    #[test]
+    fn update_bookmark_propagates_icon_to_missing_same_host_only() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let (a, _) = upsert_bookmark(
+            &conn,
+            &BookmarkInput {
+                folder_id: None,
+                title: "A",
+                url: "https://example.com/a",
+                icon_uri: None,
+                source_guid: Some("a"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let (b, _) = upsert_bookmark(
+            &conn,
+            &BookmarkInput {
+                folder_id: None,
+                title: "B (www, missing icon)",
+                url: "https://www.example.com/b",
+                icon_uri: None,
+                source_guid: Some("b"),
+                position: 1,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let (c, _) = upsert_bookmark(
+            &conn,
+            &BookmarkInput {
+                folder_id: None,
+                title: "C (existing custom icon)",
+                url: "https://example.com/c",
+                icon_uri: Some("data:image/png;base64,custom"),
+                source_guid: Some("c"),
+                position: 2,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let (d, _) = upsert_bookmark(
+            &conn,
+            &BookmarkInput {
+                folder_id: None,
+                title: "D (other host)",
+                url: "https://other.org/d",
+                icon_uri: None,
+                source_guid: Some("d"),
+                position: 3,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+
+        let propagated = update_bookmark(
+            &conn,
+            a,
+            &UpdateBookmarkInput {
+                title: "A".to_string(),
+                url: "https://example.com/a".to_string(),
+                folder_id: None,
+                icon_uri: Some("data:image/png;base64,shared".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(propagated, 1);
+
+        let all = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
+        let icon_of = |id: i64| all.iter().find(|r| r.id == id).unwrap().icon_uri.clone();
+        assert_eq!(icon_of(a).as_deref(), Some("data:image/png;base64,shared"));
+        assert_eq!(icon_of(b).as_deref(), Some("data:image/png;base64,shared"));
+        assert_eq!(icon_of(c).as_deref(), Some("data:image/png;base64,custom"));
+        assert_eq!(icon_of(d), None);
     }
 }

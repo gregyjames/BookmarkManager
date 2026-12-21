@@ -120,31 +120,17 @@ async fn pick_icon_file(app: tauri::AppHandle) -> Result<Option<String>, String>
         "gif" => "image/gif",
         _ => "application/octet-stream",
     };
-    Ok(Some(format!("data:{mime};base64,{}", base64_encode(&bytes))))
+    Ok(Some(format!(
+        "data:{mime};base64,{}",
+        crate::favicon::base64_encode(&bytes)
+    )))
 }
 
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+#[tauri::command]
+async fn fetch_icon_for_url(url: String) -> Result<String, String> {
+    crate::favicon::fetch_favicon_data_uri(&url)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -164,7 +150,7 @@ fn update_bookmark(
     state: State<'_, AppState>,
     bookmark_id: i64,
     input: UpdateBookmarkInput,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
     db::update_bookmark(&conn, bookmark_id, &input).map_err(|e| e.to_string())
 }
@@ -207,6 +193,7 @@ pub fn launch_gui(db_path: String) {
             pick_and_import_firefox_json,
             import_firefox_json_content,
             pick_icon_file,
+            fetch_icon_for_url,
             add_tag,
             remove_tag,
             update_bookmark,

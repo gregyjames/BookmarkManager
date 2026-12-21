@@ -51,6 +51,7 @@ const els = {
   iconPopover: document.getElementById("icon-popover"),
   iconUrlInput: document.getElementById("icon-url-input"),
   btnIconApply: document.getElementById("btn-icon-apply"),
+  btnIconFetch: document.getElementById("btn-icon-fetch"),
   btnIconFile: document.getElementById("btn-icon-file"),
   btnIconReset: document.getElementById("btn-icon-reset"),
   inspTitle: document.getElementById("insp-title"),
@@ -577,7 +578,7 @@ function renderInspector() {
   renderTagSuggestions();
 }
 
-async function saveEditPatch(overrides = {}) {
+async function saveEditPatch(overrides = {}, statusPrefix = "Saved") {
   if (state.inspectorMode !== "edit") return;
   const bm = selectedBookmark();
   if (!bm) return;
@@ -595,9 +596,14 @@ async function saveEditPatch(overrides = {}) {
   };
 
   try {
-    await invoke("update_bookmark", { bookmarkId: bm.id, input });
+    const propagated = await invoke("update_bookmark", { bookmarkId: bm.id, input });
     els.inspUrlError.classList.add("hidden");
-    setStatus("Saved");
+    const host = domainFromUrl(input.url) || "same host";
+    setStatus(
+      propagated > 0
+        ? `${statusPrefix} (also updated ${propagated} on ${host})`
+        : statusPrefix
+    );
     await reloadAll();
   } catch (err) {
     els.inspUrlError.textContent = String(err);
@@ -769,6 +775,32 @@ els.btnIconApply.addEventListener("click", async () => {
     renderInspector();
   } else {
     await saveEditPatch({ iconUri: uri });
+  }
+});
+
+els.btnIconFetch.addEventListener("click", async () => {
+  const url = els.inspUrl.value.trim();
+  if (!url) {
+    setStatus("Enter a URL first");
+    return;
+  }
+  els.btnIconFetch.disabled = true;
+  els.btnIconFetch.textContent = "Fetching…";
+  try {
+    const dataUri = await invoke("fetch_icon_for_url", { url });
+    state.iconPopoverOpen = false;
+    if (state.inspectorMode === "create") {
+      state.draft.iconUri = dataUri;
+      renderInspector();
+      setStatus("Fetched icon");
+    } else {
+      await saveEditPatch({ iconUri: dataUri }, "Fetched icon");
+    }
+  } catch (err) {
+    setStatus(`Icon fetch failed: ${err}`);
+  } finally {
+    els.btnIconFetch.disabled = false;
+    els.btnIconFetch.textContent = "Fetch icon";
   }
 });
 
