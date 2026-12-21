@@ -723,6 +723,7 @@ body {
 body {
   position: relative !important;
   background: #4a4d44 !important;
+  transition: background-color 600ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .hero {
@@ -2503,9 +2504,9 @@ window.__seek   = v => { clock = v; drawn = null; };
        front is wobbled by a couple of long sines so it never reads as a
        clean circle sweeping the screen. */
     'uniform vec3 uScanO;',
-    'uniform float uScanR, uScanOn;',
+    'uniform float uScanR, uScanOn, uScanHide;',
     'bool unscanned(vec3 w, float lag){',
-    '  if (uScanOn < 0.5) return false;',
+    '  if (uScanOn < 0.5 || uScanHide < 0.5) return false;',
     '  float wob = sin(w.y * 0.011 + w.x * 0.007) * 36.0 + sin(w.z * 0.021 + w.y * 0.013) * 17.0;',
     '  return distance(w, uScanO) > uScanR - lag + wob;',
     '}',
@@ -2905,7 +2906,7 @@ window.__seek   = v => { clock = v; drawn = null; };
 
   function wireMaterial() {
     return new THREE.ShaderMaterial({
-      uniforms: { uScanO: uScanO, uScanR: uScanR, uWire: uWire, uTime: uTime },
+      uniforms: { uScanO: uScanO, uScanR: uScanR, uWire: uWire, uTime: uTime, uScanColA: uScanColA, uScanColB: uScanColB },
       transparent: true, depthWrite: false, depthTest: false,
       blending: THREE.AdditiveBlending,
       vertexShader: [
@@ -2918,7 +2919,7 @@ window.__seek   = v => { clock = v; drawn = null; };
       ].join('\n'),
       fragmentShader: [
         'precision highp float;',
-        'uniform vec3 uScanO;',
+        'uniform vec3 uScanO, uScanColA, uScanColB;',
         'uniform float uScanR, uWire, uTime;',
         'varying vec3 vW;',
         'void main(){',
@@ -2931,7 +2932,7 @@ window.__seek   = v => { clock = v; drawn = null; };
         '  if (a < 0.004) discard;',
         /* survey ticks running out along the beam */
         '  a *= 0.66 + 0.34 * sin(d * 0.045 - uTime * 7.0);',
-        '  vec3 col = mix(vec3(0.30, 0.72, 0.46), vec3(0.86, 1.00, 0.90), rim);',
+        '  vec3 col = mix(uScanColA, uScanColB, rim);',
         '  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));',
         '}'
       ].join('\n')
@@ -3022,10 +3023,19 @@ window.__seek   = v => { clock = v; drawn = null; };
   var uMouseNear = { value: new THREE.Vector3(9999, 9999, 9999) };
   var uMouseFar  = { value: new THREE.Vector3(9999, 9999, 9999) };
   /* the survey pulse — shared by every material so one write moves them all */
-  var uScanO  = { value: new THREE.Vector3(-900, -260, 240) };
-  var uScanR  = { value: 0 };
-  var uScanOn = { value: 0 };
-  var uWire   = { value: 0 };
+  var uScanO    = { value: new THREE.Vector3(-900, -260, 240) };
+  var uScanR    = { value: 0 };
+  var uScanOn   = { value: 0 };
+  var uScanHide = { value: 1 };
+  var uWire     = { value: 0 };
+  var uScanColA = { value: new THREE.Color(0.30, 0.72, 0.46) };
+  var uScanColB = { value: new THREE.Color(0.86, 1.00, 0.90) };
+
+  var uSharedKeyCol  = { value: new THREE.Color(1.14, 1.06, 0.88) };
+  var uSharedFillCol = { value: new THREE.Color(0.78, 0.78, 0.62) };
+  var uSharedAmbCol  = { value: new THREE.Color(0.086, 0.090, 0.080) };
+  var uSharedHazeCol = { value: new THREE.Color(0.176, 0.195, 0.145) };
+  var farHazeCol = null;
 
   var KEY  = new THREE.Vector3(-0.30, 0.92, 0.28).normalize();
   var FILL = new THREE.Vector3( 0.12, -0.86, 0.50).normalize();
@@ -3034,16 +3044,16 @@ window.__seek   = v => { clock = v; drawn = null; };
     var u = {
       uTime: uTime, uWind: uWind,
       uKeyDir:  { value: KEY.clone() },
-      uKeyCol:  { value: new THREE.Color(1.14, 1.06, 0.88) },
+      uKeyCol:  uSharedKeyCol,
       uFillDir: { value: FILL.clone() },
       /* the pale pool on the floor of the hero, bouncing back up */
-      uFillCol: { value: new THREE.Color(0.78, 0.78, 0.62) },
-      uAmbCol:  { value: new THREE.Color(0.086, 0.090, 0.080) },
+      uFillCol: uSharedFillCol,
+      uAmbCol:  uSharedAmbCol,
       /* Aerial perspective goes toward LIT air, not toward the background:
          the far ridge in the reference is paler than the page behind it, and
          so are the near crowns. Keep the amount small on the near root or the
          moss greys out (its saturation is the first thing to go). */
-      uHazeCol: { value: new THREE.Color(0.176, 0.195, 0.145) },
+      uHazeCol: uSharedHazeCol,
       uHaze:    { value: 0.14 },
       uHazeLift:{ value: 0.20 },
       uFog:     { value: 0.0 },
@@ -3051,14 +3061,96 @@ window.__seek   = v => { clock = v; drawn = null; };
       uBoxH:    { value: BOXW / ARCH.aspect },
       uMask:    { value: new THREE.Vector4(0, 1, 0, 1) },
       uMaskOn:  { value: 0 },
-      uScanO:   uScanO,
-      uScanR:   uScanR,
-      uScanOn:  uScanOn,
-      uMouse:   { value: uMouseNear.value },
-      uMouseR:  { value: 1.5 }
+      uScanO:    uScanO,
+      uScanR:    uScanR,
+      uScanOn:   uScanOn,
+      uScanHide: uScanHide,
+      uMouse:    { value: uMouseNear.value },
+      uMouseR:   { value: 1.5 }
     };
     for (var k in extra) if (extra.hasOwnProperty(k)) u[k] = extra[k];
     return u;
+  }
+
+  var targetAtmo = null;
+  function applyAtmosphere(mood, immediate) {
+    var h = new Date().getHours();
+    var p;
+    if (mood === 'auth') {
+      p = {
+        bg: '#32362F',
+        key: [1.02, 0.86, 0.62],
+        fill: [0.58, 0.52, 0.40],
+        amb: [0.068, 0.066, 0.058],
+        haze: [0.120, 0.115, 0.095],
+        scanA: [0.78, 0.56, 0.24],
+        scanB: [1.00, 0.92, 0.74],
+        exposure: 1.06,
+        wind: 0.32
+      };
+    } else if (h >= 5 && h < 11) {
+      p = {
+        bg: '#4E564F',
+        key: [1.06, 1.10, 1.02],
+        fill: [0.76, 0.82, 0.76],
+        amb: [0.095, 0.105, 0.100],
+        haze: [0.190, 0.220, 0.200],
+        scanA: [0.30, 0.72, 0.46],
+        scanB: [0.86, 1.00, 0.90],
+        exposure: 1.28,
+        wind: 0.58
+      };
+    } else if (h >= 11 && h < 17) {
+      p = {
+        bg: '#4a4d44',
+        key: [1.14, 1.06, 0.88],
+        fill: [0.78, 0.78, 0.62],
+        amb: [0.086, 0.090, 0.080],
+        haze: [0.176, 0.195, 0.145],
+        scanA: [0.30, 0.72, 0.46],
+        scanB: [0.86, 1.00, 0.90],
+        exposure: 1.28,
+        wind: 0.62
+      };
+    } else if (h >= 17 && h < 21) {
+      p = {
+        bg: '#3D3A32',
+        key: [1.32, 0.94, 0.62],
+        fill: [0.84, 0.64, 0.44],
+        amb: [0.092, 0.078, 0.064],
+        haze: [0.200, 0.160, 0.120],
+        scanA: [0.30, 0.72, 0.46],
+        scanB: [0.86, 1.00, 0.90],
+        exposure: 1.24,
+        wind: 0.55
+      };
+    } else {
+      p = {
+        bg: '#252C28',
+        key: [0.76, 0.90, 0.98],
+        fill: [0.44, 0.64, 0.58],
+        amb: [0.062, 0.078, 0.076],
+        haze: [0.095, 0.125, 0.118],
+        scanA: [0.30, 0.72, 0.46],
+        scanB: [0.86, 1.00, 0.90],
+        exposure: 1.18,
+        wind: 0.48
+      };
+    }
+    targetAtmo = p;
+    document.documentElement.style.setProperty('background', p.bg, 'important');
+    document.body.style.setProperty('background', p.bg, 'important');
+    if (immediate || REDUCED) {
+      uSharedKeyCol.value.setRGB(p.key[0], p.key[1], p.key[2]);
+      uSharedFillCol.value.setRGB(p.fill[0], p.fill[1], p.fill[2]);
+      uSharedAmbCol.value.setRGB(p.amb[0], p.amb[1], p.amb[2]);
+      uSharedHazeCol.value.setRGB(p.haze[0], p.haze[1], p.haze[2]);
+      if (farHazeCol) farHazeCol.setRGB(p.haze[0] * 0.85, p.haze[1] * 0.84, p.haze[2] * 0.83);
+      uScanColA.value.setRGB(p.scanA[0], p.scanA[1], p.scanA[2]);
+      uScanColB.value.setRGB(p.scanB[0], p.scanB[1], p.scanB[2]);
+      uWind.value = REDUCED ? 0.0 : p.wind;
+      if (renderer) renderer.toneMappingExposure = p.exposure;
+    }
   }
 
   /* the blade: four rungs pinched to a point, instanced a hundred thousand times */
@@ -3309,6 +3401,11 @@ window.__seek   = v => { clock = v; drawn = null; };
       mouse: uMouseFar, mouseR: 1.4
     });
     scene.add(farGroup);
+    if (farGroup.userData && farGroup.userData.uni && farGroup.userData.uni.uHazeCol) {
+      farHazeCol = farGroup.userData.uni.uHazeCol.value;
+    }
+    var moodMatch = /[?&]mood=([a-z]+)/.exec(location.search);
+    applyAtmosphere(moodMatch ? moodMatch[1] : 'welcome', true);
 
     buildAmbient();
     layout();
@@ -3690,19 +3787,19 @@ window.__seek   = v => { clock = v; drawn = null; };
         /* Kept well under 1: on the cherry bough this ran HDR into ACES on
            purpose, but that scene was a sunset. Here the same numbers clip to
            cream and the green never arrives. */
-        '  vec3 face = vec3(0.330, 0.560, 0.042);',
-        '  vec3 edge = vec3(0.062, 0.190, 0.014);',
+        '  vec3 face = vec3(0.140, 0.520, 0.880);',
+        '  vec3 edge = vec3(0.038, 0.135, 0.340);',
         '  vec3 wing = mix(edge, face, pow(facing, 0.65));',
         '  wing *= 0.62 + 0.72 * smoothstep(0.02, 0.46, s) * (1.0 - 0.34 * smoothstep(0.45, 1.0, u));',
         /* scales lie in overlapping rows running out from the base */
         '  vec4 tx = texture2D(uTex, vUv);',
         '  float rows = tx.r, grain = tx.g, mottle = tx.b, shim = tx.a;',
         '  wing *= 0.78 + 0.44 * mottle;',
-        /* the hue swings green to yellow across the disc rather than merely
+        /* the hue swings cyan to cobalt across the disc rather than merely
            brightening — that swing is what reads as diffraction */
-        '  wing = mix(wing * vec3(0.46, 1.14, 0.30), wing * vec3(1.34, 1.06, 0.16), shim);',
+        '  wing = mix(wing * vec3(0.54, 1.18, 1.12), wing * vec3(0.88, 0.72, 1.32), shim);',
         '  vec3 dark  = vec3(0.030, 0.026, 0.014);',
-        '  vec3 cream = vec3(0.520, 0.500, 0.290);',
+        '  vec3 cream = vec3(0.760, 0.880, 0.980);',
         '  vec3 amber = vec3(0.400, 0.270, 0.045);',
         /* the wide sooty border down the whole distal edge */
         '  float border = max(smoothstep(0.60, 0.74, s), smoothstep(0.78, 0.94, u));',
@@ -3911,7 +4008,7 @@ window.__seek   = v => { clock = v; drawn = null; };
       if (st.pos.z > BOX.z1 - m) out.z -= k * (st.pos.z - BOX.z1 + m);
     }
 
-    return function update(dt, t) {
+    function update(dt, t) {
       /* ---- how close is the cursor, and from where ----
          z is weighted down because the pointer is resolved on one plane and
          the butterfly is not on it; what matters is whether the cursor is
@@ -4017,7 +4114,15 @@ window.__seek   = v => { clock = v; drawn = null; };
       group.quaternion.copy(flightQ).slerp(landQ, st.settle);
       group.position.copy(st.pos);
       group.position.y += Math.sin(st.flap - 0.9) * 0.022 * (1 - st.settle);
+    }
+    update.cue = function () {
+      if (st.mode === 'landed' || st.mode === 'approach') {
+        st.mode = 'takeoff';
+        st.timer = 2.0;
+        pickTarget();
+      }
     };
+    return update;
   }
 
   /* ── size the scene in stage-pixel space ─────────────────────────────
@@ -4055,8 +4160,8 @@ window.__seek   = v => { clock = v; drawn = null; };
       return { x: px, y: py, s: scale, boxH: boxH * u * cover };
     }
 
-    /* the near root pins at the arch's apex; the far one at its crest */
-    place(nearGroup, A, 0.732, 0.06, 0);
+    /* the near root pins slightly right/down for the left-aligned Bookmarks hero; the far one at its crest */
+    place(nearGroup, A, 0.765, 0.10, 0);
     place(farGroup,  F, 0.410, 0.32, F.z);
 
     var aw = A.w * u * cover, ah = aw / A.aspect;
@@ -4115,7 +4220,29 @@ window.__seek   = v => { clock = v; drawn = null; };
   var frames = 0;
   function renderFrame() {
     var dt = Math.min(clock.getDelta(), 0.05);
-    if (!REDUCED) uTime.value += dt;
+    if (!REDUCED) uTime.value += dt * 0.82;
+    if (targetAtmo && !REDUCED) {
+      var ak = 1 - Math.pow(0.015, dt);
+      function lerpCol(c, rgb, s) {
+        s = s == null ? 1 : s;
+        c.r += (rgb[0] * s - c.r) * ak;
+        c.g += (rgb[1] * s - c.g) * ak;
+        c.b += (rgb[2] * s - c.b) * ak;
+      }
+      lerpCol(uSharedKeyCol.value, targetAtmo.key);
+      lerpCol(uSharedFillCol.value, targetAtmo.fill);
+      lerpCol(uSharedAmbCol.value, targetAtmo.amb);
+      lerpCol(uSharedHazeCol.value, targetAtmo.haze);
+      if (farHazeCol) {
+        farHazeCol.r += (targetAtmo.haze[0] * 0.85 - farHazeCol.r) * ak;
+        farHazeCol.g += (targetAtmo.haze[1] * 0.84 - farHazeCol.g) * ak;
+        farHazeCol.b += (targetAtmo.haze[2] * 0.83 - farHazeCol.b) * ak;
+      }
+      lerpCol(uScanColA.value, targetAtmo.scanA);
+      lerpCol(uScanColB.value, targetAtmo.scanB);
+      uWind.value += (targetAtmo.wind - uWind.value) * ak;
+      if (renderer) renderer.toneMappingExposure += (targetAtmo.exposure - renderer.toneMappingExposure) * ak;
+    }
 
     camera.position.x = -smooth.x * 26;
     camera.position.y =  smooth.y * 16;
@@ -4137,13 +4264,11 @@ window.__seek   = v => { clock = v; drawn = null; };
       if (e >= 1) {
         scanning = false;
         uScanOn.value = 0;
+        uScanHide.value = 0;
         uWire.value = 0;
         for (var wi = 0; wi < wireMeshes.length; wi++) {
-          var wm = wireMeshes[wi];
-          if (wm.parent) wm.parent.remove(wm);
-          wm.geometry.dispose(); wm.material.dispose();
+          wireMeshes[wi].visible = false;
         }
-        wireMeshes.length = 0;
       }
     }
 
@@ -4155,6 +4280,25 @@ window.__seek   = v => { clock = v; drawn = null; };
     renderer.render(scene, camera);
     if (++frames === 2) window.__ready = true;
   }
+
+  window.addEventListener('message', function (ev) {
+    var data = ev && ev.data;
+    if (!data || typeof data.type !== 'string') return;
+    if (data.type === 'sylva:pulse') {
+      if (!REDUCED && nearGroup && wireMeshes.length) {
+        uScanHide.value = 0;
+        scanT = 0;
+        uScanOn.value = 1;
+        uScanR.value = 0;
+        scanning = true;
+        for (var wi = 0; wi < wireMeshes.length; wi++) wireMeshes[wi].visible = true;
+      }
+    } else if (data.type === 'sylva:butterfly') {
+      if (bf && bf.cue && !REDUCED) bf.cue();
+    } else if (data.type === 'sylva:mood') {
+      applyAtmosphere(data.mood === 'auth' ? 'auth' : 'welcome', false);
+    }
+  });
 
   /* ── boot ──────────────────────────────────────────────────────────── */
   /* Kick the entrance off first. Growing the roots and compiling the

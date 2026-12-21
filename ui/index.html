@@ -313,15 +313,16 @@
       <div class="drop-card">Drop Firefox JSON export to import</div>
     </div>
 
+    <div
+      id="sylva-backdrop"
+      class="threeui-background sylva-living-world-scene sylva-backdrop hidden"
+      role="img"
+      aria-label="Sylva Living World with ferns, flowers, pollen, and a butterfly"
+      data-variant="living-green"
+      data-state="idle"
+    ></div>
+
     <div id="welcome-overlay" class="welcome-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
-      <div
-        id="welcome-scene-host"
-        class="threeui-background sylva-living-world-scene welcome-bg"
-        role="img"
-        aria-label="Sylva Living World with ferns, flowers, pollen, and a butterfly"
-        data-variant="living-green"
-        data-state="loading"
-      ></div>
       <header class="welcome-topbar" data-tauri-drag-region>
         <div class="welcome-brand">
           <svg class="ico ico-sm" aria-hidden="true"><use href="#ic-bookmark" /></svg>
@@ -371,14 +372,6 @@
     </div>
 
     <div id="auth-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-      <div
-        id="auth-scene-host"
-        class="threeui-background sylva-living-world-scene welcome-bg"
-        role="img"
-        aria-label="Sylva Living World background"
-        data-variant="living-green"
-        data-state="idle"
-      ></div>
       <form id="auth-form" class="auth-card">
         <div class="auth-emblem" aria-hidden="true">
           <svg class="ico ico-lg"><use href="#ic-lock" /></svg>

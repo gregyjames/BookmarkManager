@@ -97,8 +97,8 @@ const els = {
   btnDbEncrypt: document.getElementById("btn-db-encrypt"),
   btnDbLock: document.getElementById("btn-db-lock"),
   btnDbDecrypt: document.getElementById("btn-db-decrypt"),
+  sylvaBackdrop: document.getElementById("sylva-backdrop"),
   authOverlay: document.getElementById("auth-overlay"),
-  authSceneHost: document.getElementById("auth-scene-host"),
   authForm: document.getElementById("auth-form"),
   authTitle: document.getElementById("auth-title"),
   authDesc: document.getElementById("auth-desc"),
@@ -110,7 +110,6 @@ const els = {
   btnAuthCancel: document.getElementById("btn-auth-cancel"),
   btnAuthSubmit: document.getElementById("btn-auth-submit"),
   welcomeOverlay: document.getElementById("welcome-overlay"),
-  welcomeSceneHost: document.getElementById("welcome-scene-host"),
   welcomeError: document.getElementById("welcome-error"),
   btnWelcomeOpen: document.getElementById("btn-welcome-open"),
   btnWelcomeNew: document.getElementById("btn-welcome-new"),
@@ -1750,14 +1749,14 @@ function openAuthDialog(mode) {
   }
 
   els.authOverlay.classList.remove("hidden");
-  mountAuthScene();
+  syncSylvaBackdrop();
   setTimeout(() => els.authPass.focus(), 0);
 }
 
 function closeAuthDialog() {
   authMode = null;
   els.authOverlay.classList.add("hidden");
-  unmountAuthScene();
+  syncSylvaBackdrop();
   els.authPass.value = "";
   els.authPassConfirm.value = "";
 }
@@ -1790,53 +1789,70 @@ function removeRecentDb(path) {
   renderRecentDbs();
 }
 
-function mountSylvaScene(host, overlayEl) {
-  if (!host || !overlayEl || document.hidden || overlayEl.classList.contains("hidden")) return;
-  if (host.querySelector("iframe")) return;
-  host.dataset.state = "loading";
-  const frame = document.createElement("iframe");
-  frame.title = "Sylva Living World";
-  frame.src = "shaders/sylva-living-world/living-green.html";
-  frame.setAttribute("sandbox", "allow-scripts");
-  frame.loading = "eager";
-  frame.addEventListener("load", () => {
-    host.dataset.state = "ready";
-    frame.classList.add("is-ready");
-  });
-  host.appendChild(frame);
-}
+let currentSylvaMood = null;
 
-function unmountSylvaScene(host) {
-  if (!host) return;
-  host.innerHTML = "";
-  host.dataset.state = "idle";
-}
-
-function mountWelcomeScene() {
-  mountSylvaScene(els.welcomeSceneHost, els.welcomeOverlay);
-}
-
-function unmountWelcomeScene() {
-  unmountSylvaScene(els.welcomeSceneHost);
-}
-
-function mountAuthScene() {
-  mountSylvaScene(els.authSceneHost, els.authOverlay);
-}
-
-function unmountAuthScene() {
-  unmountSylvaScene(els.authSceneHost);
-}
-
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    unmountWelcomeScene();
-    unmountAuthScene();
-  } else {
-    if (!els.welcomeOverlay.classList.contains("hidden")) mountWelcomeScene();
-    if (!els.authOverlay.classList.contains("hidden")) mountAuthScene();
+function postToSylvaScene(msg) {
+  const frame = els.sylvaBackdrop && els.sylvaBackdrop.querySelector("iframe");
+  if (frame && frame.contentWindow) {
+    frame.contentWindow.postMessage(msg, "*");
   }
-});
+}
+
+function syncSylvaBackdrop() {
+  const host = els.sylvaBackdrop;
+  if (!host) return;
+  const welcomeOpen = !els.welcomeOverlay.classList.contains("hidden");
+  const authOpen = !els.authOverlay.classList.contains("hidden");
+  if ((!welcomeOpen && !authOpen) || document.hidden) {
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    host.dataset.state = "idle";
+    currentSylvaMood = null;
+    return;
+  }
+  const desiredMood = authOpen ? "auth" : "welcome";
+  host.classList.remove("hidden");
+  if (!host.querySelector("iframe")) {
+    host.dataset.state = "loading";
+    currentSylvaMood = desiredMood;
+    const frame = document.createElement("iframe");
+    frame.title = "Sylva Living World";
+    frame.src = `shaders/sylva-living-world/living-green.html?mood=${encodeURIComponent(desiredMood)}`;
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.loading = "eager";
+    frame.addEventListener("load", () => {
+      host.dataset.state = "ready";
+      frame.classList.add("is-ready");
+      if (currentSylvaMood) {
+        postToSylvaScene({ type: "sylva:mood", mood: currentSylvaMood });
+      }
+    });
+    host.appendChild(frame);
+  } else if (desiredMood !== currentSylvaMood) {
+    currentSylvaMood = desiredMood;
+    postToSylvaScene({ type: "sylva:mood", mood: desiredMood });
+    if (desiredMood === "auth") postToSylvaScene({ type: "sylva:pulse" });
+  }
+}
+
+let lastButterflyCue = 0;
+let lastPulseCue = 0;
+
+function cueWelcomeButterfly() {
+  const now = performance.now();
+  if (now - lastButterflyCue < 2500) return;
+  lastButterflyCue = now;
+  postToSylvaScene({ type: "sylva:butterfly" });
+}
+
+function cueWelcomePulse() {
+  const now = performance.now();
+  if (now - lastPulseCue < 1800) return;
+  lastPulseCue = now;
+  postToSylvaScene({ type: "sylva:pulse" });
+}
+
+document.addEventListener("visibilitychange", syncSylvaBackdrop);
 
 function renderRecentDbs() {
   const recents = loadRecentDbs();
@@ -1882,14 +1898,15 @@ function renderRecentDbs() {
       try {
         const info = await invoke("open_database_path", { path: item.path });
         els.welcomeOverlay.classList.add("hidden");
-        unmountWelcomeScene();
         await onDatabaseSwitched(info, "Opened");
+        syncSylvaBackdrop();
       } catch (err) {
         els.welcomeError.textContent = String(err);
         els.welcomeError.classList.remove("hidden");
       }
     };
     row.addEventListener("click", openItem);
+    row.addEventListener("pointerenter", cueWelcomePulse);
     row.addEventListener("keydown", (e) => {
       if (e.key === "Enter") openItem();
     });
@@ -2048,13 +2065,15 @@ if (window.__TAURI__.event?.listen) {
 }
 
 if (els.btnWelcomeOpen) {
+  els.btnWelcomeOpen.addEventListener("pointerenter", cueWelcomeButterfly);
   els.btnWelcomeOpen.addEventListener("click", async () => {
+    cueWelcomePulse();
     try {
       const info = await invoke("pick_and_open_database");
       if (info) {
         els.welcomeOverlay.classList.add("hidden");
-        unmountWelcomeScene();
         await onDatabaseSwitched(info, "Opened");
+        syncSylvaBackdrop();
       }
     } catch (err) {
       els.welcomeError.textContent = String(err);
@@ -2064,13 +2083,15 @@ if (els.btnWelcomeOpen) {
 }
 
 if (els.btnWelcomeNew) {
+  els.btnWelcomeNew.addEventListener("pointerenter", cueWelcomeButterfly);
   els.btnWelcomeNew.addEventListener("click", async () => {
+    cueWelcomePulse();
     try {
       const info = await invoke("pick_and_create_database");
       if (info) {
         els.welcomeOverlay.classList.add("hidden");
-        unmountWelcomeScene();
         await onDatabaseSwitched(info, "Created");
+        syncSylvaBackdrop();
       }
     } catch (err) {
       els.welcomeError.textContent = String(err);
@@ -2093,7 +2114,7 @@ async function initApp() {
     clearUiForLock();
     renderRecentDbs();
     els.welcomeOverlay.classList.remove("hidden");
-    mountWelcomeScene();
+    syncSylvaBackdrop();
   } else if (info.locked) {
     clearUiForLock();
     openAuthDialog("unlock");
