@@ -88,6 +88,9 @@ const els = {
   btnOpen: document.getElementById("btn-open"),
   btnCancelCreate: document.getElementById("btn-cancel-create"),
   btnSaveCreate: document.getElementById("btn-save-create"),
+  dbName: document.getElementById("db-name"),
+  btnDbOpen: document.getElementById("btn-db-open"),
+  btnDbNew: document.getElementById("btn-db-new"),
   btnTheme: document.getElementById("btn-theme"),
   statusBar: document.getElementById("status-bar"),
   dropOverlay: document.getElementById("drop-overlay"),
@@ -1581,4 +1584,52 @@ if (els.btnTheme) {
   });
 }
 
-reloadAll().catch((err) => setStatus(`Load error: ${err}`));
+function renderDbInfo(info) {
+  if (!info || !els.dbName) return;
+  els.dbName.textContent = info.name;
+  els.dbName.title = info.path;
+}
+
+async function onDatabaseSwitched(info, verb) {
+  state.filter = { collection: { type: "all" }, query: "", tags: [], domain: null };
+  els.searchInput.value = "";
+  state.expandedFolders.clear();
+  state.inspectorMode = "closed";
+  state.iconPopoverOpen = false;
+  state.coverPopoverOpen = false;
+  state.selectedIndex = 0;
+  resetDeleteConfirm();
+  renderDbInfo(info);
+  await reloadAll();
+  setStatus(`${verb} ${info.name}`);
+}
+
+if (els.btnDbOpen) {
+  els.btnDbOpen.addEventListener("click", async () => {
+    try {
+      const info = await invoke("pick_and_open_database");
+      if (info) await onDatabaseSwitched(info, "Opened");
+    } catch (err) {
+      setStatus(`Could not open database: ${err}`);
+    }
+  });
+}
+
+if (els.btnDbNew) {
+  els.btnDbNew.addEventListener("click", async () => {
+    try {
+      const info = await invoke("pick_and_create_database");
+      if (info) await onDatabaseSwitched(info, "Created");
+    } catch (err) {
+      setStatus(`Could not create database: ${err}`);
+    }
+  });
+}
+
+async function initApp() {
+  const info = await invoke("get_db_info");
+  renderDbInfo(info);
+  await reloadAll();
+}
+
+initApp().catch((err) => setStatus(`Load error: ${err}`));
