@@ -5,15 +5,19 @@ use std::path::Path;
 use argon2::Argon2;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use flate2::Compression;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, MAIN_DB};
 
 use crate::db;
 use crate::error::AppError;
 
-const MAGIC: &[u8; 8] = b"BMKENC01";
+const MAGIC_V1: &[u8; 8] = b"BMKENC01";
+const MAGIC_V2: &[u8; 8] = b"BMKENC02";
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
-const HEADER_LEN: usize = MAGIC.len() + SALT_LEN + NONCE_LEN;
+const HEADER_LEN: usize = MAGIC_V2.len() + SALT_LEN + NONCE_LEN;
 
 pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     if !path.exists() {
@@ -22,7 +26,7 @@ pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     let mut file = File::open(path)?;
     let mut buf = [0u8; 8];
     let n = file.read(&mut buf)?;
-    Ok(n == MAGIC.len() && &buf == MAGIC)
+    Ok(n == MAGIC_V2.len() && (&buf == MAGIC_V2 || &buf == MAGIC_V1))
 }
 
 fn derive_key(passphrase: &str, salt: &[u8; SALT_LEN]) -> Result<[u8; 32], AppError> {
@@ -46,15 +50,23 @@ pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppE
     getrandom::getrandom(&mut nonce_bytes)
         .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
 
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(plaintext)
+        .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?;
+    let compressed = encoder
+        .finish()
+        .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?;
+
     let key = derive_key(passphrase, &salt)?;
     let cipher = XChaCha20Poly1305::new((&key).into());
     let nonce = XNonce::from_slice(&nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, plaintext)
+        .encrypt(nonce, compressed.as_slice())
         .map_err(|_| AppError::InvalidInput("Encryption failed.".to_string()))?;
 
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
-    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(MAGIC_V2);
     out.extend_from_slice(&salt);
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);
@@ -62,22 +74,41 @@ pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppE
 }
 
 pub fn decrypt_bytes(data: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
-    if data.len() < HEADER_LEN || &data[..MAGIC.len()] != MAGIC {
+    if data.len() < HEADER_LEN {
+        return Err(AppError::InvalidInput(
+            "File is not a valid encrypted bookmarks database.".to_string(),
+        ));
+    }
+    let magic = &data[..MAGIC_V2.len()];
+    let is_v2 = magic == MAGIC_V2;
+    let is_v1 = magic == MAGIC_V1;
+    if !is_v2 && !is_v1 {
         return Err(AppError::InvalidInput(
             "File is not a valid encrypted bookmarks database.".to_string(),
         ));
     }
     let mut salt = [0u8; SALT_LEN];
-    salt.copy_from_slice(&data[MAGIC.len()..MAGIC.len() + SALT_LEN]);
-    let nonce_start = MAGIC.len() + SALT_LEN;
+    salt.copy_from_slice(&data[MAGIC_V2.len()..MAGIC_V2.len() + SALT_LEN]);
+    let nonce_start = MAGIC_V2.len() + SALT_LEN;
     let nonce = XNonce::from_slice(&data[nonce_start..HEADER_LEN]);
     let ciphertext = &data[HEADER_LEN..];
 
     let key = derive_key(passphrase, &salt)?;
     let cipher = XChaCha20Poly1305::new((&key).into());
-    cipher
+    let decrypted = cipher
         .decrypt(nonce, ciphertext)
-        .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))
+        .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))?;
+
+    if is_v2 {
+        let mut decoder = ZlibDecoder::new(Cursor::new(&decrypted));
+        let mut plaintext = Vec::new();
+        decoder
+            .read_to_end(&mut plaintext)
+            .map_err(|e| AppError::InvalidInput(format!("Decompression failed: {e}")))?;
+        Ok(plaintext)
+    } else {
+        Ok(decrypted)
+    }
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
@@ -105,6 +136,12 @@ pub fn load_sqlite_from_bytes(plaintext: &[u8]) -> Result<Connection, AppError> 
 }
 
 pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Vec<u8>, AppError> {
+    let freelist: i64 = conn
+        .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
+        .unwrap_or(0);
+    if freelist > 0 {
+        let _ = conn.execute_batch("VACUUM;");
+    }
     let data = conn.serialize(MAIN_DB)?;
     Ok(data.to_vec())
 }
@@ -134,10 +171,66 @@ mod tests {
     fn encrypt_and_decrypt_roundtrip() {
         let msg = b"hello bookmarks secret";
         let enc = encrypt_bytes(msg, "correct horse battery staple").unwrap();
-        assert_eq!(&enc[..MAGIC.len()], MAGIC);
+        assert_eq!(&enc[..MAGIC_V2.len()], MAGIC_V2);
         assert_ne!(&enc[HEADER_LEN..], msg);
         let dec = decrypt_bytes(&enc, "correct horse battery staple").unwrap();
         assert_eq!(dec, msg);
+    }
+
+    #[test]
+    fn decrypt_supports_legacy_v1_uncompressed_format() {
+        let msg = b"legacy v1 bookmarks payload";
+        let passphrase = "legacy-password";
+        let salt = [7u8; SALT_LEN];
+        let nonce_bytes = [3u8; NONCE_LEN];
+        let key = derive_key(passphrase, &salt).unwrap();
+        let cipher = XChaCha20Poly1305::new((&key).into());
+        let ct = cipher
+            .encrypt(XNonce::from_slice(&nonce_bytes), msg.as_ref())
+            .unwrap();
+        let mut legacy = Vec::with_capacity(HEADER_LEN + ct.len());
+        legacy.extend_from_slice(MAGIC_V1);
+        legacy.extend_from_slice(&salt);
+        legacy.extend_from_slice(&nonce_bytes);
+        legacy.extend_from_slice(&ct);
+
+        let dec = decrypt_bytes(&legacy, passphrase).unwrap();
+        assert_eq!(dec, msg);
+    }
+
+    #[test]
+    fn encrypted_sqlite_is_compressed_and_vacuums_freelist() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let mut ids = Vec::new();
+        for i in 0..50 {
+            let id = db::create_bookmark(
+                &conn,
+                &CreateBookmarkInput {
+                    title: format!("Bookmark Entry Number {i} with repeated descriptive text"),
+                    url: format!("https://example.com/articles/page-{i}"),
+                    folder_id: None,
+                    icon_uri: None,
+                    thumbnail_uri: None,
+                    tags: vec!["reading".to_string(), "reference".to_string()],
+                },
+            )
+            .unwrap();
+            ids.push(id);
+        }
+        for id in ids.into_iter().take(25) {
+            db::delete_bookmark(&conn, id).unwrap();
+        }
+        let raw_sqlite = serialize_sqlite_bytes(&mut conn).unwrap();
+        let encrypted = encrypt_bytes(&raw_sqlite, "compress-pass").unwrap();
+        assert!(
+            encrypted.len() < raw_sqlite.len(),
+            "expected compressed encrypted size ({}) < raw SQLite ({})",
+            encrypted.len(),
+            raw_sqlite.len()
+        );
+        let decrypted = decrypt_bytes(&encrypted, "compress-pass").unwrap();
+        assert_eq!(decrypted, raw_sqlite);
     }
 
     #[test]

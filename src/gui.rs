@@ -515,6 +515,13 @@ fn move_bookmark_to_folder(
 }
 
 #[tauri::command]
+fn compact_database(state: State<'_, AppState>) -> Result<(), String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::compact_db(session.conn_mut()?).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
+}
+
+#[tauri::command]
 fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
@@ -572,6 +579,7 @@ pub fn launch_gui(db_path: Option<String>) {
             delete_folder,
             move_folder,
             move_bookmark_to_folder,
+            compact_database,
             open_url,
         ])
         .run(tauri::generate_context!())
