@@ -8,6 +8,7 @@ use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::crypto;
 use crate::db::{
     self, BookmarkFilter, BookmarkRow, CreateBookmarkInput, FolderRow, TagCount,
     UpdateBookmarkInput,
@@ -16,9 +17,56 @@ use crate::firefox::{self, ImportStats};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
+enum DbMode {
+    Plain {
+        conn: Connection,
+    },
+    EncryptedUnlocked {
+        conn: Connection,
+        passphrase: String,
+    },
+    EncryptedLocked,
+}
+
 struct DbSession {
     path: String,
-    conn: Connection,
+    mode: DbMode,
+}
+
+impl DbSession {
+    fn conn_mut(&mut self) -> Result<&mut Connection, String> {
+        match &mut self.mode {
+            DbMode::Plain { conn } | DbMode::EncryptedUnlocked { conn, .. } => Ok(conn),
+            DbMode::EncryptedLocked => Err("Database is locked.".to_string()),
+        }
+    }
+
+    fn flush_if_encrypted(&mut self) -> Result<(), String> {
+        if let DbMode::EncryptedUnlocked { conn, passphrase } = &mut self.mode {
+            crypto::save_encrypted_connection(conn, Path::new(&self.path), passphrase)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn info(&self) -> DbInfo {
+        let name = Path::new(&self.path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.path)
+            .to_string();
+        let (encrypted, locked) = match &self.mode {
+            DbMode::Plain { .. } => (false, false),
+            DbMode::EncryptedUnlocked { .. } => (true, false),
+            DbMode::EncryptedLocked => (true, true),
+        };
+        DbInfo {
+            path: self.path.clone(),
+            name,
+            encrypted,
+            locked,
+        }
+    }
 }
 
 struct AppState {
@@ -30,28 +78,26 @@ struct AppState {
 struct DbInfo {
     path: String,
     name: String,
+    encrypted: bool,
+    locked: bool,
 }
 
-fn db_info_from(path: &str) -> DbInfo {
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(path)
-        .to_string();
-    DbInfo {
-        path: path.to_string(),
-        name,
+fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
+    if crypto::is_encrypted_file(path).map_err(|e| e.to_string())? {
+        return Ok(DbMode::EncryptedLocked);
     }
+    let conn = Connection::open(path).map_err(|e| format!("failed to open database: {e}"))?;
+    db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
+    Ok(DbMode::Plain { conn })
 }
 
 fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, String> {
-    let conn = Connection::open(path).map_err(|e| format!("failed to open database: {e}"))?;
-    db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
+    let mode = open_path_into_mode(path)?;
     let path_str = path.to_string_lossy().into_owned();
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    session.conn = conn;
-    session.path = path_str.clone();
-    Ok(db_info_from(&path_str))
+    session.path = path_str;
+    session.mode = mode;
+    Ok(session.info())
 }
 
 #[derive(Serialize)]
@@ -66,7 +112,7 @@ struct OverviewData {
 #[tauri::command]
 fn get_db_info(state: State<'_, AppState>) -> Result<DbInfo, String> {
     let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    Ok(db_info_from(&session.path))
+    Ok(session.info())
 }
 
 #[tauri::command]
@@ -77,7 +123,7 @@ async fn pick_and_open_database(
     let picked = app
         .dialog()
         .file()
-        .add_filter("SQLite Database", &["db", "sqlite", "sqlite3"])
+        .add_filter("Bookmarks Database", &["db", "sqlite", "sqlite3", "enc"])
         .blocking_pick_file();
 
     let Some(file_path) = picked else {
@@ -107,16 +153,106 @@ async fn pick_and_create_database(
     let path = file_path
         .into_path()
         .map_err(|e| format!("invalid file path: {e}"))?;
-    open_and_swap(&state, &path).map(Some)
+    let conn = Connection::open(&path).map_err(|e| format!("failed to create database: {e}"))?;
+    db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    session.path = path.to_string_lossy().into_owned();
+    session.mode = DbMode::Plain { conn };
+    Ok(Some(session.info()))
+}
+
+#[tauri::command]
+fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
+    let path_str = {
+        let session = state.session.lock().map_err(|_| "database lock poisoned")?;
+        if !matches!(session.mode, DbMode::EncryptedLocked) {
+            return Ok(session.info());
+        }
+        session.path.clone()
+    };
+
+    let conn = crypto::open_encrypted_connection(Path::new(&path_str), &passphrase)
+        .map_err(|e| e.to_string())?;
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    session.mode = DbMode::EncryptedUnlocked { conn, passphrase };
+    Ok(session.info())
+}
+
+#[tauri::command]
+fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
+        session.flush_if_encrypted()?;
+        session.mode = DbMode::EncryptedLocked;
+    }
+    Ok(session.info())
+}
+
+#[tauri::command]
+fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
+    if passphrase.is_empty() {
+        return Err("Passphrase cannot be empty.".to_string());
+    }
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let plaintext = {
+        let conn = match &mut session.mode {
+            DbMode::Plain { conn } => conn,
+            DbMode::EncryptedUnlocked { .. } | DbMode::EncryptedLocked => {
+                return Err("Database is already encrypted.".to_string());
+            }
+        };
+        crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
+    };
+
+    let encrypted = crypto::encrypt_bytes(&plaintext, &passphrase).map_err(|e| e.to_string())?;
+    let mem_conn = crypto::load_sqlite_from_bytes(&plaintext).map_err(|e| e.to_string())?;
+
+    // Replace on-disk connection with in-memory connection before atomic write.
+    session.mode = DbMode::EncryptedUnlocked {
+        conn: mem_conn,
+        passphrase,
+    };
+    crypto::atomic_write(Path::new(&session.path), &encrypted).map_err(|e| e.to_string())?;
+    Ok(session.info())
+}
+
+#[tauri::command]
+fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let path = session.path.clone();
+    let plaintext = match &mut session.mode {
+        DbMode::EncryptedUnlocked {
+            conn,
+            passphrase: current,
+        } => {
+            if &passphrase != current {
+                return Err("Incorrect passphrase.".to_string());
+            }
+            crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
+        }
+        DbMode::EncryptedLocked => {
+            let raw = fs::read(&path).map_err(|e| e.to_string())?;
+            crypto::decrypt_bytes(&raw, &passphrase).map_err(|e| e.to_string())?
+        }
+        DbMode::Plain { .. } => {
+            return Err("Database is not encrypted.".to_string());
+        }
+    };
+
+    crypto::atomic_write(Path::new(&path), &plaintext).map_err(|e| e.to_string())?;
+    let conn = Connection::open(&path).map_err(|e| format!("failed to reopen database: {e}"))?;
+    db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
+    session.mode = DbMode::Plain { conn };
+    Ok(session.info())
 }
 
 #[tauri::command]
 fn get_overview(state: State<'_, AppState>) -> Result<OverviewData, String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let (total_count, untagged_count) =
-        db::count_bookmarks(&session.conn).map_err(|e| e.to_string())?;
-    let folders = db::list_folders(&session.conn).map_err(|e| e.to_string())?;
-    let tags = db::list_tags(&session.conn).map_err(|e| e.to_string())?;
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let conn = session.conn_mut()?;
+    let (total_count, untagged_count) = db::count_bookmarks(conn).map_err(|e| e.to_string())?;
+    let folders = db::list_folders(conn).map_err(|e| e.to_string())?;
+    let tags = db::list_tags(conn).map_err(|e| e.to_string())?;
     Ok(OverviewData {
         total_count,
         untagged_count,
@@ -130,8 +266,9 @@ fn query_bookmarks(
     state: State<'_, AppState>,
     filter: BookmarkFilter,
 ) -> Result<Vec<BookmarkRow>, String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::query_bookmarks(&session.conn, &filter).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let conn = session.conn_mut()?;
+    db::query_bookmarks(conn, &filter).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -154,8 +291,11 @@ async fn pick_and_import_firefox_json(
         .map_err(|e| format!("invalid file path: {e}"))?;
 
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let stats =
-        firefox::import_firefox_json_file(&mut session.conn, &path).map_err(|e| e.to_string())?;
+    let stats = {
+        let conn = session.conn_mut()?;
+        firefox::import_firefox_json_file(conn, &path).map_err(|e| e.to_string())?
+    };
+    session.flush_if_encrypted()?;
     Ok(Some(stats))
 }
 
@@ -165,7 +305,12 @@ fn import_firefox_json_content(
     json: String,
 ) -> Result<ImportStats, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    firefox::import_firefox_json_str(&mut session.conn, &json).map_err(|e| e.to_string())
+    let stats = {
+        let conn = session.conn_mut()?;
+        firefox::import_firefox_json_str(conn, &json).map_err(|e| e.to_string())?
+    };
+    session.flush_if_encrypted()?;
+    Ok(stats)
 }
 
 #[tauri::command]
@@ -226,14 +371,17 @@ async fn fetch_cover_for_url(url: String) -> Result<String, String> {
 
 #[tauri::command]
 fn add_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Result<(), String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::add_tag_to_bookmark(&session.conn, bookmark_id, &tag).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::add_tag_to_bookmark(session.conn_mut()?, bookmark_id, &tag).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
 }
 
 #[tauri::command]
 fn remove_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Result<(), String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::remove_tag_from_bookmark(&session.conn, bookmark_id, &tag).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::remove_tag_from_bookmark(session.conn_mut()?, bookmark_id, &tag)
+        .map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
 }
 
 #[tauri::command]
@@ -242,8 +390,11 @@ fn update_bookmark(
     bookmark_id: i64,
     input: UpdateBookmarkInput,
 ) -> Result<usize, String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::update_bookmark(&session.conn, bookmark_id, &input).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let propagated = db::update_bookmark(session.conn_mut()?, bookmark_id, &input)
+        .map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()?;
+    Ok(propagated)
 }
 
 #[tauri::command]
@@ -251,14 +402,17 @@ fn create_bookmark(
     state: State<'_, AppState>,
     input: CreateBookmarkInput,
 ) -> Result<i64, String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::create_bookmark(&session.conn, &input).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let id = db::create_bookmark(session.conn_mut()?, &input).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()?;
+    Ok(id)
 }
 
 #[tauri::command]
 fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::delete_bookmark(&session.conn, bookmark_id).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::delete_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
 }
 
 #[tauri::command]
@@ -267,14 +421,18 @@ fn create_folder(
     parent_id: Option<i64>,
     name: String,
 ) -> Result<i64, String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::create_folder(&session.conn, parent_id, &name).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let id =
+        db::create_folder(session.conn_mut()?, parent_id, &name).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()?;
+    Ok(id)
 }
 
 #[tauri::command]
 fn rename_folder(state: State<'_, AppState>, folder_id: i64, name: String) -> Result<(), String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::rename_folder(&session.conn, folder_id, &name).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::rename_folder(session.conn_mut()?, folder_id, &name).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
 }
 
 #[tauri::command]
@@ -283,8 +441,11 @@ fn delete_folder(
     folder_id: i64,
     delete_bookmarks: bool,
 ) -> Result<usize, String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::delete_folder(&session.conn, folder_id, delete_bookmarks).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let count = db::delete_folder(session.conn_mut()?, folder_id, delete_bookmarks)
+        .map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()?;
+    Ok(count)
 }
 
 #[tauri::command]
@@ -293,8 +454,9 @@ fn move_folder(
     folder_id: i64,
     new_parent_id: Option<i64>,
 ) -> Result<(), String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::move_folder(&session.conn, folder_id, new_parent_id).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::move_folder(session.conn_mut()?, folder_id, new_parent_id).map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
 }
 
 #[tauri::command]
@@ -303,8 +465,10 @@ fn move_bookmark_to_folder(
     bookmark_id: i64,
     folder_id: Option<i64>,
 ) -> Result<(), String> {
-    let session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::move_bookmark_to_folder(&session.conn, bookmark_id, folder_id).map_err(|e| e.to_string())
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::move_bookmark_to_folder(session.conn_mut()?, bookmark_id, folder_id)
+        .map_err(|e| e.to_string())?;
+    session.flush_if_encrypted()
 }
 
 #[tauri::command]
@@ -315,8 +479,7 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
 }
 
 pub fn launch_gui(db_path: String) {
-    let conn = Connection::open(&db_path).expect("failed to open SQLite database");
-    db::init_db(&conn).expect("failed to initialize database schema");
+    let mode = open_path_into_mode(Path::new(&db_path)).expect("failed to open database");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -324,13 +487,17 @@ pub fn launch_gui(db_path: String) {
         .manage(AppState {
             session: Mutex::new(DbSession {
                 path: db_path,
-                conn,
+                mode,
             }),
         })
         .invoke_handler(tauri::generate_handler![
             get_db_info,
             pick_and_open_database,
             pick_and_create_database,
+            unlock_database,
+            lock_database,
+            encrypt_database,
+            decrypt_database,
             get_overview,
             query_bookmarks,
             pick_and_import_firefox_json,

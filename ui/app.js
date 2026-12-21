@@ -88,9 +88,24 @@ const els = {
   btnOpen: document.getElementById("btn-open"),
   btnCancelCreate: document.getElementById("btn-cancel-create"),
   btnSaveCreate: document.getElementById("btn-save-create"),
+  dbLockBadge: document.getElementById("db-lock-badge"),
   dbName: document.getElementById("db-name"),
   btnDbOpen: document.getElementById("btn-db-open"),
   btnDbNew: document.getElementById("btn-db-new"),
+  btnDbEncrypt: document.getElementById("btn-db-encrypt"),
+  btnDbLock: document.getElementById("btn-db-lock"),
+  btnDbDecrypt: document.getElementById("btn-db-decrypt"),
+  authOverlay: document.getElementById("auth-overlay"),
+  authForm: document.getElementById("auth-form"),
+  authTitle: document.getElementById("auth-title"),
+  authDesc: document.getElementById("auth-desc"),
+  authPass: document.getElementById("auth-pass"),
+  authPassConfirmWrap: document.getElementById("auth-pass-confirm-wrap"),
+  authPassConfirm: document.getElementById("auth-pass-confirm"),
+  authError: document.getElementById("auth-error"),
+  btnAuthOpenOther: document.getElementById("btn-auth-open-other"),
+  btnAuthCancel: document.getElementById("btn-auth-cancel"),
+  btnAuthSubmit: document.getElementById("btn-auth-submit"),
   btnTheme: document.getElementById("btn-theme"),
   statusBar: document.getElementById("status-bar"),
   dropOverlay: document.getElementById("drop-overlay"),
@@ -1584,10 +1599,71 @@ if (els.btnTheme) {
   });
 }
 
+let dbInfo = null;
+let authMode = null; // null | "unlock" | "encrypt" | "decrypt"
+
 function renderDbInfo(info) {
+  dbInfo = info;
   if (!info || !els.dbName) return;
   els.dbName.textContent = info.name;
   els.dbName.title = info.path;
+  els.dbLockBadge.textContent = info.encrypted ? (info.locked ? "🔒" : "🔐") : "";
+  els.btnDbEncrypt.classList.toggle("hidden", info.encrypted);
+  els.btnDbLock.classList.toggle("hidden", !info.encrypted || info.locked);
+  els.btnDbDecrypt.classList.toggle("hidden", !info.encrypted);
+}
+
+function clearUiForLock() {
+  state.totalCount = 0;
+  state.untaggedCount = 0;
+  state.folders = [];
+  state.tags = [];
+  state.bookmarks = [];
+  state.inspectorMode = "closed";
+  state.selectedIndex = -1;
+  renderSidebar();
+  renderMain();
+}
+
+function openAuthDialog(mode) {
+  authMode = mode;
+  els.authPass.value = "";
+  els.authPassConfirm.value = "";
+  els.authError.classList.add("hidden");
+  els.authError.textContent = "";
+
+  if (mode === "unlock") {
+    els.authTitle.textContent = "Unlock database";
+    els.authDesc.textContent = `Enter passphrase for ${dbInfo?.name ?? "this database"}.`;
+    els.authPassConfirmWrap.classList.add("hidden");
+    els.btnAuthOpenOther.classList.remove("hidden");
+    els.btnAuthCancel.classList.add("hidden");
+    els.btnAuthSubmit.textContent = "Unlock";
+  } else if (mode === "encrypt") {
+    els.authTitle.textContent = "Encrypt database";
+    els.authDesc.textContent = "Set a passphrase to encrypt this database with Argon2id + XChaCha20-Poly1305.";
+    els.authPassConfirmWrap.classList.remove("hidden");
+    els.btnAuthOpenOther.classList.add("hidden");
+    els.btnAuthCancel.classList.remove("hidden");
+    els.btnAuthSubmit.textContent = "Encrypt";
+  } else if (mode === "decrypt") {
+    els.authTitle.textContent = "Decrypt database";
+    els.authDesc.textContent = "Enter your passphrase to write this database back as plain SQLite.";
+    els.authPassConfirmWrap.classList.add("hidden");
+    els.btnAuthOpenOther.classList.add("hidden");
+    els.btnAuthCancel.classList.remove("hidden");
+    els.btnAuthSubmit.textContent = "Decrypt";
+  }
+
+  els.authOverlay.classList.remove("hidden");
+  setTimeout(() => els.authPass.focus(), 0);
+}
+
+function closeAuthDialog() {
+  authMode = null;
+  els.authOverlay.classList.add("hidden");
+  els.authPass.value = "";
+  els.authPassConfirm.value = "";
 }
 
 async function onDatabaseSwitched(info, verb) {
@@ -1600,6 +1676,12 @@ async function onDatabaseSwitched(info, verb) {
   state.selectedIndex = 0;
   resetDeleteConfirm();
   renderDbInfo(info);
+  if (info.locked) {
+    clearUiForLock();
+    openAuthDialog("unlock");
+    return;
+  }
+  closeAuthDialog();
   await reloadAll();
   setStatus(`${verb} ${info.name}`);
 }
@@ -1626,10 +1708,102 @@ if (els.btnDbNew) {
   });
 }
 
+if (els.btnDbEncrypt) {
+  els.btnDbEncrypt.addEventListener("click", () => openAuthDialog("encrypt"));
+}
+
+if (els.btnDbDecrypt) {
+  els.btnDbDecrypt.addEventListener("click", () => openAuthDialog("decrypt"));
+}
+
+if (els.btnDbLock) {
+  els.btnDbLock.addEventListener("click", async () => {
+    try {
+      const info = await invoke("lock_database");
+      renderDbInfo(info);
+      clearUiForLock();
+      openAuthDialog("unlock");
+    } catch (err) {
+      setStatus(`Lock failed: ${err}`);
+    }
+  });
+}
+
+els.btnAuthCancel.addEventListener("click", closeAuthDialog);
+els.btnAuthOpenOther.addEventListener("click", async () => {
+  try {
+    const info = await invoke("pick_and_open_database");
+    if (info) await onDatabaseSwitched(info, "Opened");
+  } catch (err) {
+    els.authError.textContent = String(err);
+    els.authError.classList.remove("hidden");
+  }
+});
+
+els.authForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const passphrase = els.authPass.value;
+  if (!passphrase) {
+    els.authError.textContent = "Enter a passphrase.";
+    els.authError.classList.remove("hidden");
+    return;
+  }
+  if (authMode === "encrypt" && passphrase !== els.authPassConfirm.value) {
+    els.authError.textContent = "Passphrases do not match.";
+    els.authError.classList.remove("hidden");
+    return;
+  }
+
+  els.btnAuthSubmit.disabled = true;
+  els.authError.classList.add("hidden");
+  try {
+    if (authMode === "unlock") {
+      const info = await invoke("unlock_database", { passphrase });
+      renderDbInfo(info);
+      closeAuthDialog();
+      await reloadAll();
+      setStatus("Unlocked database");
+    } else if (authMode === "encrypt") {
+      const info = await invoke("encrypt_database", { passphrase });
+      renderDbInfo(info);
+      closeAuthDialog();
+      setStatus("Database encrypted");
+    } else if (authMode === "decrypt") {
+      const info = await invoke("decrypt_database", { passphrase });
+      renderDbInfo(info);
+      closeAuthDialog();
+      await reloadAll();
+      setStatus("Database decrypted");
+    }
+  } catch (err) {
+    els.authError.textContent = String(err);
+    els.authError.classList.remove("hidden");
+  } finally {
+    els.btnAuthSubmit.disabled = false;
+  }
+});
+
+document.addEventListener("keydown", async (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
+    if (dbInfo?.encrypted && !dbInfo?.locked) {
+      e.preventDefault();
+      const info = await invoke("lock_database");
+      renderDbInfo(info);
+      clearUiForLock();
+      openAuthDialog("unlock");
+    }
+  }
+});
+
 async function initApp() {
   const info = await invoke("get_db_info");
   renderDbInfo(info);
-  await reloadAll();
+  if (info.locked) {
+    clearUiForLock();
+    openAuthDialog("unlock");
+  } else {
+    await reloadAll();
+  }
 }
 
 initApp().catch((err) => setStatus(`Load error: ${err}`));

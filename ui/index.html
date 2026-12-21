@@ -47,13 +47,25 @@
 
         <div class="sidebar-footer">
           <div class="db-switcher">
-            <div class="db-name" id="db-name" title="">bookmarks.db</div>
+            <div class="db-switcher-top">
+              <span id="db-lock-badge" class="db-lock-badge" aria-hidden="true"></span>
+              <div class="db-name" id="db-name" title="">bookmarks.db</div>
+            </div>
             <div class="db-actions">
               <button id="btn-db-open" class="db-act-btn" type="button" title="Open existing database">
                 Open…
               </button>
               <button id="btn-db-new" class="db-act-btn" type="button" title="Create new database">
                 New…
+              </button>
+              <button id="btn-db-encrypt" class="db-act-btn" type="button" title="Encrypt database">
+                Encrypt…
+              </button>
+              <button id="btn-db-lock" class="db-act-btn hidden" type="button" title="Lock database (⌘L)">
+                Lock
+              </button>
+              <button id="btn-db-decrypt" class="db-act-btn hidden" type="button" title="Decrypt database">
+                Decrypt…
               </button>
             </div>
           </div>
@@ -245,6 +257,27 @@
 
     <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
       <div class="drop-card">Drop Firefox JSON export to import</div>
+    </div>
+
+    <div id="auth-overlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <form id="auth-form" class="auth-card">
+        <h2 id="auth-title" class="auth-title">Unlock database</h2>
+        <p id="auth-desc" class="auth-desc">Enter your passphrase to unlock this database.</p>
+        <div class="field-group">
+          <label class="field-label" for="auth-pass">PASSPHRASE</label>
+          <input id="auth-pass" class="field-input" type="password" autocomplete="current-password" required />
+        </div>
+        <div id="auth-pass-confirm-wrap" class="field-group hidden">
+          <label class="field-label" for="auth-pass-confirm">CONFIRM PASSPHRASE</label>
+          <input id="auth-pass-confirm" class="field-input" type="password" autocomplete="new-password" />
+        </div>
+        <div id="auth-error" class="field-error hidden" role="alert"></div>
+        <div class="auth-actions">
+          <button id="btn-auth-open-other" class="btn-link hidden" type="button">Open another DB…</button>
+          <button id="btn-auth-cancel" class="btn btn-ghost hidden" type="button">Cancel</button>
+          <button id="btn-auth-submit" class="btn btn-primary" type="submit">Unlock</button>
+        </div>
+      </form>
     </div>
 
     <script src="app.js"></script>
