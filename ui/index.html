@@ -15,6 +15,7 @@
       <symbol id="ic-folder" viewBox="0 0 16 16"><path d="M2 4.5A1 1 0 0 1 3 3.5h3l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></symbol>
       <symbol id="ic-chev-right" viewBox="0 0 16 16"><path d="M6.25 4.25 10 8l-3.75 3.75" /></symbol>
       <symbol id="ic-chev-down" viewBox="0 0 16 16"><path d="M4.25 6.25 8 10l3.75-3.75" /></symbol>
+      <symbol id="ic-chev-up-down" viewBox="0 0 16 16"><path d="M5.25 6.5 8 3.75l2.75 2.75M5.25 9.5 8 12.25l2.75-2.75" /></symbol>
       <symbol id="ic-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
       <symbol id="ic-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" /><path d="M10.25 10.25 13.5 13.5" /></symbol>
       <symbol id="ic-import" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 7.25 8 10.25l3-3M2.5 12v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1" /></symbol>
@@ -96,31 +97,55 @@
         </section>
 
         <div class="sidebar-footer">
-          <div class="db-switcher">
-            <div class="db-switcher-top">
+          <div class="db-switcher" id="db-switcher">
+            <div id="db-menu" class="db-menu hidden" role="menu" aria-label="Database actions">
+              <div class="db-menu-group">
+                <button id="btn-db-open" class="db-menu-item" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-folder" /></svg>
+                  <span>Open database…</span>
+                </button>
+                <button id="btn-db-new" class="db-menu-item" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-plus" /></svg>
+                  <span>New database…</span>
+                </button>
+                <button id="btn-db-compact" class="db-menu-item" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-compact" /></svg>
+                  <span>Compact database</span>
+                </button>
+              </div>
+              <div class="db-menu-sep" role="separator"></div>
+              <div class="db-menu-group">
+                <button id="btn-db-encrypt" class="db-menu-item" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-lock" /></svg>
+                  <span>Encrypt database…</span>
+                </button>
+                <button id="btn-db-lock" class="db-menu-item hidden" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-lock" /></svg>
+                  <span>Lock database</span>
+                  <span class="db-menu-kbd">⌘L</span>
+                </button>
+                <button id="btn-db-decrypt" class="db-menu-item hidden" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-unlock" /></svg>
+                  <span>Decrypt database…</span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              id="btn-db-trigger"
+              class="db-trigger"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              title="Database options"
+            >
               <span id="db-lock-badge" class="db-lock-badge" aria-hidden="true"></span>
-              <div class="db-name" id="db-name" title="">No database</div>
-            </div>
-            <div class="db-actions">
-              <button id="btn-db-open" class="db-act-btn" type="button" title="Open existing database">
-                Open…
-              </button>
-              <button id="btn-db-new" class="db-act-btn" type="button" title="Create new database">
-                New…
-              </button>
-              <button id="btn-db-encrypt" class="db-act-btn" type="button" title="Encrypt database">
-                Encrypt…
-              </button>
-              <button id="btn-db-lock" class="db-act-btn hidden" type="button" title="Lock database (⌘L)">
-                Lock
-              </button>
-              <button id="btn-db-decrypt" class="db-act-btn hidden" type="button" title="Decrypt database">
-                Decrypt…
-              </button>
-              <button id="btn-db-compact" class="db-act-btn" type="button" title="Compact &amp; vacuum database">
-                Compact
-              </button>
-            </div>
+              <span class="db-trigger-text">
+                <span class="db-name" id="db-name" title="">No database</span>
+                <span class="db-sub" id="db-sub">Local SQLite</span>
+              </span>
+              <svg class="ico ico-sm db-trigger-chev" aria-hidden="true"><use href="#ic-chev-up-down" /></svg>
+            </button>
           </div>
           <div class="footer-utility-row">
             <button id="btn-ext-token" class="footer-btn" type="button" title="Copy token for Firefox extension">

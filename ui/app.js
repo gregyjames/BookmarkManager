@@ -93,8 +93,12 @@ const els = {
   btnOpen: document.getElementById("btn-open"),
   btnCancelCreate: document.getElementById("btn-cancel-create"),
   btnSaveCreate: document.getElementById("btn-save-create"),
+  dbSwitcher: document.getElementById("db-switcher"),
+  dbMenu: document.getElementById("db-menu"),
+  btnDbTrigger: document.getElementById("btn-db-trigger"),
   dbLockBadge: document.getElementById("db-lock-badge"),
   dbName: document.getElementById("db-name"),
+  dbSub: document.getElementById("db-sub"),
   btnDbOpen: document.getElementById("btn-db-open"),
   btnDbNew: document.getElementById("btn-db-new"),
   btnDbEncrypt: document.getElementById("btn-db-encrypt"),
@@ -1744,6 +1748,32 @@ if (els.btnTheme) {
 let dbInfo = null;
 let authMode = null; // null | "unlock" | "encrypt" | "decrypt"
 
+function setDbMenuOpen(open) {
+  if (!els.dbMenu || !els.btnDbTrigger) return;
+  els.dbMenu.classList.toggle("hidden", !open);
+  els.btnDbTrigger.setAttribute("aria-expanded", String(open));
+}
+
+if (els.btnDbTrigger) {
+  els.btnDbTrigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isOpen = !els.dbMenu.classList.contains("hidden");
+    setDbMenuOpen(!isOpen);
+  });
+}
+
+document.addEventListener("click", (e) => {
+  if (els.dbSwitcher && !els.dbSwitcher.contains(e.target)) {
+    setDbMenuOpen(false);
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && els.dbMenu && !els.dbMenu.classList.contains("hidden")) {
+    setDbMenuOpen(false);
+  }
+});
+
 function renderDbInfo(info) {
   dbInfo = info;
   if (!info || !els.dbName) return;
@@ -1752,6 +1782,19 @@ function renderDbInfo(info) {
   els.dbLockBadge.innerHTML = "";
   if (info.opened && info.encrypted) {
     els.dbLockBadge.appendChild(svgIcon(info.locked ? "ic-lock" : "ic-unlock", "ico ico-sm"));
+  } else {
+    els.dbLockBadge.appendChild(svgIcon("ic-bookmark", "ico ico-sm"));
+  }
+  if (els.dbSub) {
+    if (!info.opened) {
+      els.dbSub.textContent = "No library open";
+    } else if (info.encrypted && info.locked) {
+      els.dbSub.textContent = "Encrypted · Locked";
+    } else if (info.encrypted) {
+      els.dbSub.textContent = "Encrypted";
+    } else {
+      els.dbSub.textContent = "Local SQLite";
+    }
   }
   els.btnDbEncrypt.classList.toggle("hidden", !info.opened || info.encrypted);
   els.btnDbLock.classList.toggle("hidden", !info.opened || !info.encrypted || info.locked);
@@ -1992,6 +2035,7 @@ async function onDatabaseSwitched(info, verb) {
 
 if (els.btnDbOpen) {
   els.btnDbOpen.addEventListener("click", async () => {
+    setDbMenuOpen(false);
     try {
       const info = await invoke("pick_and_open_database");
       if (info) await onDatabaseSwitched(info, "Opened");
@@ -2003,6 +2047,7 @@ if (els.btnDbOpen) {
 
 if (els.btnDbNew) {
   els.btnDbNew.addEventListener("click", async () => {
+    setDbMenuOpen(false);
     try {
       const info = await invoke("pick_and_create_database");
       if (info) await onDatabaseSwitched(info, "Created");
@@ -2013,15 +2058,22 @@ if (els.btnDbNew) {
 }
 
 if (els.btnDbEncrypt) {
-  els.btnDbEncrypt.addEventListener("click", () => openAuthDialog("encrypt"));
+  els.btnDbEncrypt.addEventListener("click", () => {
+    setDbMenuOpen(false);
+    openAuthDialog("encrypt");
+  });
 }
 
 if (els.btnDbDecrypt) {
-  els.btnDbDecrypt.addEventListener("click", () => openAuthDialog("decrypt"));
+  els.btnDbDecrypt.addEventListener("click", () => {
+    setDbMenuOpen(false);
+    openAuthDialog("decrypt");
+  });
 }
 
 if (els.btnDbLock) {
   els.btnDbLock.addEventListener("click", async () => {
+    setDbMenuOpen(false);
     try {
       const info = await invoke("lock_database");
       renderDbInfo(info);
@@ -2035,6 +2087,7 @@ if (els.btnDbLock) {
 
 if (els.btnDbCompact) {
   els.btnDbCompact.addEventListener("click", async () => {
+    setDbMenuOpen(false);
     try {
       await invoke("compact_database");
       setStatus("Compacted database");
