@@ -1,5 +1,8 @@
+use std::io::Cursor;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::header::CONTENT_TYPE;
 use url::Url;
 
@@ -7,30 +10,171 @@ use crate::error::AppError;
 
 const MAX_HTML_BYTES: usize = 128 * 1024;
 const MAX_ICON_BYTES: usize = 256 * 1024;
+const MAX_ICON_DIM: u32 = 64;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 
 pub fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3F) as usize] as char);
-        } else {
-            out.push('=');
+    BASE64.encode(input)
+}
+
+pub fn format_data_uri(mime: &str, data: &[u8]) -> String {
+    format!("data:{mime};base64,{}", base64_encode(data))
+}
+
+pub fn parse_data_uri(uri: &str) -> Option<(String, Vec<u8>)> {
+    let rest = uri.trim().strip_prefix("data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    let mut parts = meta.split(';');
+    let mime = parts.next().unwrap_or("").trim();
+    if mime.is_empty() {
+        return None;
+    }
+    let is_base64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
+    if !is_base64 {
+        return None;
+    }
+    let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    let decoded = BASE64.decode(cleaned.as_bytes()).ok()?;
+    Some((mime.to_ascii_lowercase(), decoded))
+}
+
+fn downscale_rgba(rgba: &[u8], src_w: u32, src_h: u32, max_dim: u32) -> (u32, u32, Vec<u8>) {
+    if src_w == 0 || src_h == 0 || (src_w <= max_dim && src_h <= max_dim) {
+        return (src_w, src_h, rgba.to_vec());
+    }
+    let (dst_w, dst_h) = if src_w >= src_h {
+        let h = ((src_h as f64) * (max_dim as f64) / (src_w as f64)).round().max(1.0) as u32;
+        (max_dim, h)
+    } else {
+        let w = ((src_w as f64) * (max_dim as f64) / (src_h as f64)).round().max(1.0) as u32;
+        (w, max_dim)
+    };
+
+    let mut out = vec![0u8; (dst_w * dst_h * 4) as usize];
+    for dy in 0..dst_h {
+        let y0 = (dy as u64 * src_h as u64 / dst_h as u64) as u32;
+        let y1 = (((dy + 1) as u64 * src_h as u64) / dst_h as u64).max(y0 as u64 + 1).min(src_h as u64) as u32;
+        for dx in 0..dst_w {
+            let x0 = (dx as u64 * src_w as u64 / dst_w as u64) as u32;
+            let x1 = (((dx + 1) as u64 * src_w as u64) / dst_w as u64).max(x0 as u64 + 1).min(src_w as u64) as u32;
+
+            let mut acc = [0u64; 4];
+            let mut count = 0u64;
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let idx = ((sy * src_w + sx) * 4) as usize;
+                    if idx + 3 < rgba.len() {
+                        acc[0] += rgba[idx] as u64;
+                        acc[1] += rgba[idx + 1] as u64;
+                        acc[2] += rgba[idx + 2] as u64;
+                        acc[3] += rgba[idx + 3] as u64;
+                        count += 1;
+                    }
+                }
+            }
+            if count > 0 {
+                let dst_idx = ((dy * dst_w + dx) * 4) as usize;
+                out[dst_idx] = (acc[0] / count) as u8;
+                out[dst_idx + 1] = (acc[1] / count) as u8;
+                out[dst_idx + 2] = (acc[2] / count) as u8;
+                out[dst_idx + 3] = (acc[3] / count) as u8;
+            }
         }
     }
-    out
+    (dst_w, dst_h, out)
+}
+
+fn encode_rgba_png(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::High);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(rgba).ok()?;
+    }
+    Some(out)
+}
+
+fn decode_png_to_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let raw = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((raw.len() / 3) * 4);
+            for chunk in raw.chunks_exact(3) {
+                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity(raw.len() * 4);
+            for &g in raw {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity((raw.len() / 2) * 4);
+            for chunk in raw.chunks_exact(2) {
+                out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
+            }
+            out
+        }
+        png::ColorType::Indexed => return None,
+    };
+    Some((info.width, info.height, rgba))
+}
+
+pub fn optimize_icon_bytes(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
+    match mime {
+        "image/x-icon" | "image/vnd.microsoft.icon" => {
+            let Ok(icon_dir) = ico::IconDir::read(Cursor::new(bytes)) else {
+                return (mime.to_string(), bytes.to_vec());
+            };
+            let entries = icon_dir.entries();
+            if entries.is_empty() {
+                return (mime.to_string(), bytes.to_vec());
+            }
+            // Prefer smallest entry >= MAX_ICON_DIM; otherwise pick the largest available.
+            let chosen = entries
+                .iter()
+                .filter(|e| e.width() >= MAX_ICON_DIM && e.height() >= MAX_ICON_DIM)
+                .min_by_key(|e| e.width().max(e.height()))
+                .or_else(|| entries.iter().max_by_key(|e| e.width().max(e.height())));
+            let Some(entry) = chosen else {
+                return (mime.to_string(), bytes.to_vec());
+            };
+            let Ok(img) = entry.decode() else {
+                return (mime.to_string(), bytes.to_vec());
+            };
+            let (w, h, rgba) =
+                downscale_rgba(img.rgba_data(), img.width(), img.height(), MAX_ICON_DIM);
+            if let Some(png_bytes) = encode_rgba_png(&rgba, w, h) {
+                return ("image/png".to_string(), png_bytes);
+            }
+            (mime.to_string(), bytes.to_vec())
+        }
+        "image/png" => {
+            let Some((src_w, src_h, rgba)) = decode_png_to_rgba(bytes) else {
+                return (mime.to_string(), bytes.to_vec());
+            };
+            if src_w > MAX_ICON_DIM || src_h > MAX_ICON_DIM {
+                let (w, h, scaled) = downscale_rgba(&rgba, src_w, src_h, MAX_ICON_DIM);
+                if let Some(png_bytes) = encode_rgba_png(&scaled, w, h) {
+                    return ("image/png".to_string(), png_bytes);
+                }
+            }
+            (mime.to_string(), bytes.to_vec())
+        }
+        _ => (mime.to_string(), bytes.to_vec()),
+    }
 }
 
 pub fn detect_image_mime(bytes: &[u8], content_type: Option<&str>) -> Option<&'static str> {
@@ -457,5 +601,42 @@ mod tests {
             extract_og_image(html, &base),
             Some(Url::parse("https://cdn.vimeo.com/cover.jpg").unwrap())
         );
+    }
+
+    #[test]
+    fn parse_and_format_data_uri_roundtrip() {
+        let bytes = b"\x89PNG\r\n\x1a\nhello";
+        let uri = format_data_uri("image/png", bytes);
+        let (mime, decoded) = parse_data_uri(&uri).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(decoded, bytes);
+        assert!(parse_data_uri("https://example.com/icon.png").is_none());
+        assert!(parse_data_uri("data:image/svg+xml,<svg></svg>").is_none());
+    }
+
+    #[test]
+    fn optimize_icon_bytes_downscales_large_png() {
+        let rgba = vec![120u8; 128 * 128 * 4];
+        let large_png = encode_rgba_png(&rgba, 128, 128).unwrap();
+        let (mime, opt) = optimize_icon_bytes(&large_png, "image/png");
+        assert_eq!(mime, "image/png");
+        let (w, h, _) = decode_png_to_rgba(&opt).unwrap();
+        assert_eq!((w, h), (64, 64));
+    }
+
+    #[test]
+    fn optimize_icon_bytes_extracts_and_resizes_ico() {
+        let mut icon_dir = ico::IconDir::new(ico::ResourceType::Icon);
+        let img16 = ico::IconImage::from_rgba_data(16, 16, vec![10u8; 16 * 16 * 4]);
+        let img128 = ico::IconImage::from_rgba_data(128, 128, vec![200u8; 128 * 128 * 4]);
+        icon_dir.add_entry(ico::IconDirEntry::encode(&img16).unwrap());
+        icon_dir.add_entry(ico::IconDirEntry::encode(&img128).unwrap());
+        let mut buf = Vec::new();
+        icon_dir.write(&mut buf).unwrap();
+
+        let (mime, opt) = optimize_icon_bytes(&buf, "image/x-icon");
+        assert_eq!(mime, "image/png");
+        let (w, h, _) = decode_png_to_rgba(&opt).unwrap();
+        assert_eq!((w, h), (64, 64));
     }
 }
