@@ -154,9 +154,23 @@
                   <button id="btn-cover-fetch" class="btn btn-ghost" type="button">
                     Fetch cover
                   </button>
+                  <button id="btn-cover-url" class="btn btn-ghost" type="button">Set URL</button>
                   <button id="btn-cover-remove" class="btn-link hidden" type="button">
                     Remove
                   </button>
+                </div>
+                <div id="cover-url-popover" class="icon-popover hidden" aria-label="Cover image URL">
+                  <label class="field-label" for="cover-url-input">Cover URL</label>
+                  <div class="icon-url-row">
+                    <input
+                      id="cover-url-input"
+                      class="field-input field-mono"
+                      type="url"
+                      placeholder="https://… or data:image/…"
+                      spellcheck="false"
+                    />
+                    <button id="btn-cover-apply" class="btn btn-ghost" type="button">Apply</button>
+                  </div>
                 </div>
               </div>
 

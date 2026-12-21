@@ -16,6 +16,7 @@ const state = {
   selectedIndex: 0,
   inspectorMode: "closed", // "closed" | "edit" | "create"
   iconPopoverOpen: false,
+  coverPopoverOpen: false,
   deleteConfirmTimer: null,
   confirmingDeleteId: null,
   creatingFolder: false,
@@ -66,6 +67,10 @@ const els = {
   coverFrame: document.getElementById("cover-frame"),
   inspCoverImg: document.getElementById("insp-cover-img"),
   btnCoverFetch: document.getElementById("btn-cover-fetch"),
+  btnCoverUrl: document.getElementById("btn-cover-url"),
+  coverUrlPopover: document.getElementById("cover-url-popover"),
+  coverUrlInput: document.getElementById("cover-url-input"),
+  btnCoverApply: document.getElementById("btn-cover-apply"),
   btnCoverRemove: document.getElementById("btn-cover-remove"),
   inspTitle: document.getElementById("insp-title"),
   inspDomain: document.getElementById("insp-domain"),
@@ -776,6 +781,7 @@ function renderMain() {
       if (state.selectedIndex !== ix) resetDeleteConfirm();
       state.selectedIndex = ix;
       state.iconPopoverOpen = false;
+      state.coverPopoverOpen = false;
       renderMain();
     });
     row.addEventListener("dblclick", () => openUrl(bm.url));
@@ -873,6 +879,7 @@ function renderCover(thumbnailUri) {
 function renderInspector() {
   els.iconPopover.classList.toggle("hidden", !state.iconPopoverOpen);
   els.iconSwatch.setAttribute("aria-expanded", String(state.iconPopoverOpen));
+  els.coverUrlPopover.classList.toggle("hidden", !state.coverPopoverOpen);
   els.inspUrlError.classList.add("hidden");
 
   if (state.inspectorMode === "closed") {
@@ -894,6 +901,9 @@ function renderInspector() {
     renderSwatch(state.draft.iconUri, domainFromUrl(state.draft.url), state.draft.title);
     renderCover(state.draft.thumbnailUri);
     els.iconUrlInput.value = state.draft.iconUri ?? "";
+    if (document.activeElement !== els.coverUrlInput) {
+      els.coverUrlInput.value = state.draft.thumbnailUri ?? "";
+    }
 
     els.inspTags.innerHTML = "";
     for (const tag of state.draft.tags) {
@@ -929,6 +939,9 @@ function renderInspector() {
   renderSwatch(bm.iconUri, bm.domain, bm.title);
   renderCover(bm.thumbnailUri);
   els.iconUrlInput.value = bm.iconUri ?? "";
+  if (document.activeElement !== els.coverUrlInput) {
+    els.coverUrlInput.value = bm.thumbnailUri ?? "";
+  }
 
   els.inspTags.innerHTML = "";
   for (const tag of bm.tags) {
@@ -1012,6 +1025,7 @@ function openCreateMode() {
   resetDeleteConfirm();
   state.inspectorMode = "create";
   state.iconPopoverOpen = false;
+  state.coverPopoverOpen = false;
   state.draft = {
     title: "",
     url: "",
@@ -1148,6 +1162,7 @@ els.searchInput.addEventListener("input", () => {
 els.btnInspect.addEventListener("click", () => {
   state.inspectorMode = state.inspectorMode === "edit" ? "closed" : "edit";
   state.iconPopoverOpen = false;
+  state.coverPopoverOpen = false;
   resetDeleteConfirm();
   renderMain();
 });
@@ -1155,6 +1170,7 @@ els.btnInspect.addEventListener("click", () => {
 els.btnCloseInspector.addEventListener("click", () => {
   state.inspectorMode = "closed";
   state.iconPopoverOpen = false;
+  state.coverPopoverOpen = false;
   resetDeleteConfirm();
   renderMain();
 });
@@ -1292,6 +1308,45 @@ els.btnCoverFetch.addEventListener("click", async () => {
   }
 });
 
+async function applyCoverUrl() {
+  const raw = els.coverUrlInput.value.trim();
+  if (
+    raw &&
+    !raw.startsWith("http://") &&
+    !raw.startsWith("https://") &&
+    !raw.startsWith("data:image/")
+  ) {
+    setStatus("Enter a valid image URL starting with https://, http://, or data:image/");
+    return;
+  }
+  const uri = raw || null;
+  state.coverPopoverOpen = false;
+  if (state.inspectorMode === "create") {
+    state.draft.thumbnailUri = uri;
+    renderInspector();
+    setStatus(uri ? "Set cover URL" : "Removed cover");
+  } else {
+    await saveEditPatch({ thumbnailUri: uri }, uri ? "Saved cover URL" : "Removed cover");
+  }
+}
+
+els.btnCoverUrl.addEventListener("click", () => {
+  state.coverPopoverOpen = !state.coverPopoverOpen;
+  renderInspector();
+  if (state.coverPopoverOpen) {
+    els.coverUrlInput.focus();
+    els.coverUrlInput.select();
+  }
+});
+
+els.btnCoverApply.addEventListener("click", applyCoverUrl);
+els.coverUrlInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    applyCoverUrl();
+  }
+});
+
 els.btnCoverRemove.addEventListener("click", async () => {
   if (state.inspectorMode === "create") {
     state.draft.thumbnailUri = null;
@@ -1414,8 +1469,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
-    if (state.iconPopoverOpen) {
+    if (state.iconPopoverOpen || state.coverPopoverOpen) {
       state.iconPopoverOpen = false;
+      state.coverPopoverOpen = false;
       renderInspector();
     } else if (inInput) {
       document.activeElement.blur();
