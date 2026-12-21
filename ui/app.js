@@ -29,6 +29,7 @@ const state = {
     url: "",
     folderId: null,
     iconUri: null,
+    thumbnailUri: null,
     tags: [],
   },
   statusTimer: null,
@@ -62,6 +63,10 @@ const els = {
   btnIconFetch: document.getElementById("btn-icon-fetch"),
   btnIconFile: document.getElementById("btn-icon-file"),
   btnIconReset: document.getElementById("btn-icon-reset"),
+  coverFrame: document.getElementById("cover-frame"),
+  inspCoverImg: document.getElementById("insp-cover-img"),
+  btnCoverFetch: document.getElementById("btn-cover-fetch"),
+  btnCoverRemove: document.getElementById("btn-cover-remove"),
   inspTitle: document.getElementById("insp-title"),
   inspDomain: document.getElementById("insp-domain"),
   inspUrl: document.getElementById("insp-url"),
@@ -848,6 +853,23 @@ function renderTagSuggestions() {
   els.tagSuggestions.classList.remove("hidden");
 }
 
+function renderCover(thumbnailUri) {
+  if (thumbnailUri) {
+    els.inspCoverImg.src = thumbnailUri;
+    els.coverFrame.classList.remove("hidden");
+    els.btnCoverRemove.classList.remove("hidden");
+    els.btnCoverFetch.textContent = "Refresh cover";
+    els.inspCoverImg.onerror = () => {
+      els.coverFrame.classList.add("hidden");
+    };
+  } else {
+    els.inspCoverImg.removeAttribute("src");
+    els.coverFrame.classList.add("hidden");
+    els.btnCoverRemove.classList.add("hidden");
+    els.btnCoverFetch.textContent = "Fetch cover";
+  }
+}
+
 function renderInspector() {
   els.iconPopover.classList.toggle("hidden", !state.iconPopoverOpen);
   els.iconSwatch.setAttribute("aria-expanded", String(state.iconPopoverOpen));
@@ -870,6 +892,7 @@ function renderInspector() {
     els.inspDomain.textContent = domainFromUrl(state.draft.url) || "Paste a URL below";
     populateFolderSelect(state.draft.folderId);
     renderSwatch(state.draft.iconUri, domainFromUrl(state.draft.url), state.draft.title);
+    renderCover(state.draft.thumbnailUri);
     els.iconUrlInput.value = state.draft.iconUri ?? "";
 
     els.inspTags.innerHTML = "";
@@ -904,6 +927,7 @@ function renderInspector() {
   els.inspDomain.textContent = bm.domain || "—";
   populateFolderSelect(bm.folderId);
   renderSwatch(bm.iconUri, bm.domain, bm.title);
+  renderCover(bm.thumbnailUri);
   els.iconUrlInput.value = bm.iconUri ?? "";
 
   els.inspTags.innerHTML = "";
@@ -943,6 +967,8 @@ async function saveEditPatch(overrides = {}, statusPrefix = "Saved") {
           ? Number(els.inspFolder.value)
           : null,
     iconUri: overrides.iconUri !== undefined ? overrides.iconUri : bm.iconUri,
+    thumbnailUri:
+      overrides.thumbnailUri !== undefined ? overrides.thumbnailUri : bm.thumbnailUri,
   };
 
   try {
@@ -991,6 +1017,7 @@ function openCreateMode() {
     url: "",
     folderId: state.filter.collection.type === "folder" ? state.filter.collection.value : null,
     iconUri: null,
+    thumbnailUri: null,
     tags: [],
   };
   renderMain();
@@ -1002,12 +1029,18 @@ async function saveCreate() {
   const title = els.inspTitle.value.trim();
   const folderId = els.inspFolder.value ? Number(els.inspFolder.value) : null;
   try {
+    const hadThumbnail = Boolean(state.draft.thumbnailUri);
+    const savedIconUri = state.draft.iconUri;
+    const savedTitle = title;
+    const savedUrl = url;
+    const savedFolderId = folderId;
     const newId = await invoke("create_bookmark", {
       input: {
         title,
         url,
         folderId,
-        iconUri: state.draft.iconUri,
+        iconUri: savedIconUri,
+        thumbnailUri: state.draft.thumbnailUri,
         tags: state.draft.tags,
       },
     });
@@ -1018,6 +1051,25 @@ async function saveCreate() {
     const idx = state.bookmarks.findIndex((b) => b.id === newId);
     if (idx >= 0) state.selectedIndex = idx;
     renderMain();
+
+    if (!hadThumbnail) {
+      invoke("fetch_cover_for_url", { url: savedUrl })
+        .then(async (coverUri) => {
+          if (!coverUri) return;
+          await invoke("update_bookmark", {
+            bookmarkId: newId,
+            input: {
+              title: savedTitle,
+              url: savedUrl,
+              folderId: savedFolderId,
+              iconUri: savedIconUri,
+              thumbnailUri: coverUri,
+            },
+          });
+          await reloadAll();
+        })
+        .catch(() => {});
+    }
   } catch (err) {
     els.inspUrlError.textContent = String(err);
     els.inspUrlError.classList.remove("hidden");
@@ -1212,6 +1264,40 @@ els.btnIconReset.addEventListener("click", async () => {
     renderInspector();
   } else {
     await saveEditPatch({ iconUri: null });
+  }
+});
+
+els.btnCoverFetch.addEventListener("click", async () => {
+  const url = els.inspUrl.value.trim();
+  if (!url) {
+    setStatus("Enter a URL first");
+    return;
+  }
+  els.btnCoverFetch.disabled = true;
+  els.btnCoverFetch.textContent = "Fetching…";
+  try {
+    const coverUri = await invoke("fetch_cover_for_url", { url });
+    if (state.inspectorMode === "create") {
+      state.draft.thumbnailUri = coverUri;
+      renderInspector();
+      setStatus("Fetched cover");
+    } else {
+      await saveEditPatch({ thumbnailUri: coverUri }, "Fetched cover");
+    }
+  } catch (err) {
+    setStatus(`Cover fetch failed: ${err}`);
+  } finally {
+    els.btnCoverFetch.disabled = false;
+    renderInspector();
+  }
+});
+
+els.btnCoverRemove.addEventListener("click", async () => {
+  if (state.inspectorMode === "create") {
+    state.draft.thumbnailUri = null;
+    renderInspector();
+  } else {
+    await saveEditPatch({ thumbnailUri: null }, "Removed cover");
   }
 });
 

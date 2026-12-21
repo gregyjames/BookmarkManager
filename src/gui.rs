@@ -134,6 +134,13 @@ async fn fetch_icon_for_url(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn fetch_cover_for_url(url: String) -> Result<String, String> {
+    crate::favicon::fetch_cover_uri(&url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn add_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Result<(), String> {
     let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
     db::add_tag_to_bookmark(&conn, bookmark_id, &tag).map_err(|e| e.to_string())
@@ -240,6 +247,7 @@ pub fn launch_gui(db_path: String) {
             import_firefox_json_content,
             pick_icon_file,
             fetch_icon_for_url,
+            fetch_cover_for_url,
             add_tag,
             remove_tag,
             update_bookmark,

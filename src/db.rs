@@ -54,6 +54,7 @@ pub struct BookmarkRow {
     pub url: String,
     pub domain: String,
     pub icon_uri: Option<String>,
+    pub thumbnail_uri: Option<String>,
     pub date_added: Option<i64>,
     pub last_modified: Option<i64>,
     pub tags: Vec<String>,
@@ -66,6 +67,7 @@ pub struct UpdateBookmarkInput {
     pub url: String,
     pub folder_id: Option<i64>,
     pub icon_uri: Option<String>,
+    pub thumbnail_uri: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +77,7 @@ pub struct CreateBookmarkInput {
     pub url: String,
     pub folder_id: Option<i64>,
     pub icon_uri: Option<String>,
+    pub thumbnail_uri: Option<String>,
     pub tags: Vec<String>,
 }
 
@@ -125,6 +128,7 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             title         TEXT NOT NULL DEFAULT '',
             url           TEXT NOT NULL,
             icon_id       INTEGER REFERENCES icons(id) ON DELETE SET NULL,
+            thumbnail_uri TEXT,
             source_guid   TEXT UNIQUE,
             position      INTEGER NOT NULL DEFAULT 0,
             date_added    INTEGER,
@@ -168,6 +172,22 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             "ALTER TABLE folders ADD COLUMN user_moved INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
+    }
+
+    let has_thumbnail_uri: bool = {
+        let mut stmt = conn.prepare("PRAGMA table_info(bookmarks)")?;
+        let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut found = false;
+        for col in cols {
+            if col? == "thumbnail_uri" {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if !has_thumbnail_uri {
+        conn.execute("ALTER TABLE bookmarks ADD COLUMN thumbnail_uri TEXT", [])?;
     }
 
     // Deduplicate any pre-existing duplicate URLs (merge tags into lowest id, delete extras)
@@ -512,21 +532,21 @@ pub fn query_bookmarks(
 
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
              ORDER BY b.position ASC, b.id ASC"
         }
         _ => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              ORDER BY b.position ASC, b.id ASC"
@@ -583,14 +603,15 @@ pub fn query_bookmarks(
         let title: String = row.get(2)?;
         let url: String = row.get(3)?;
         let icon_uri: Option<String> = row.get(4)?;
-        let date_added: Option<i64> = row.get(5)?;
-        let last_modified: Option<i64> = row.get(6)?;
-        Ok((id, folder_id, title, url, icon_uri, date_added, last_modified))
+        let thumbnail_uri: Option<String> = row.get(5)?;
+        let date_added: Option<i64> = row.get(6)?;
+        let last_modified: Option<i64> = row.get(7)?;
+        Ok((id, folder_id, title, url, icon_uri, thumbnail_uri, date_added, last_modified))
     })?;
 
     let mut result = Vec::new();
     for row in rows {
-        let (id, folder_id, title, url, icon_uri, date_added, last_modified) = row?;
+        let (id, folder_id, title, url, icon_uri, thumbnail_uri, date_added, last_modified) = row?;
 
         if let Some(ref allowed) = subtree_ids {
             match folder_id {
@@ -651,6 +672,7 @@ pub fn query_bookmarks(
             url,
             domain,
             icon_uri,
+            thumbnail_uri,
             date_added,
             last_modified,
             tags,
@@ -769,12 +791,25 @@ pub fn update_bookmark(
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
     };
+    let thumbnail_uri = input
+        .thumbnail_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let now = now_micros();
     conn.execute(
         "UPDATE bookmarks
-         SET title = ?1, url = ?2, folder_id = ?3, icon_id = ?4, last_modified = ?5
-         WHERE id = ?6",
-        params![input.title.trim(), valid_url, input.folder_id, icon_id, now, id],
+         SET title = ?1, url = ?2, folder_id = ?3, icon_id = ?4, thumbnail_uri = ?5, last_modified = ?6
+         WHERE id = ?7",
+        params![
+            input.title.trim(),
+            valid_url,
+            input.folder_id,
+            icon_id,
+            thumbnail_uri,
+            now,
+            id
+        ],
     )?;
     let propagated = match icon_id {
         Some(iid) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
@@ -802,6 +837,11 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
     };
+    let thumbnail_uri = input
+        .thumbnail_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let now = now_micros();
     let title = if input.title.trim().is_empty() {
         extract_domain(&valid_url)
@@ -809,9 +849,9 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
         input.title.trim().to_string()
     };
     conn.execute(
-        "INSERT INTO bookmarks (folder_id, title, url, icon_id, position, date_added, last_modified)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-        params![input.folder_id, title, valid_url, icon_id, now, now],
+        "INSERT INTO bookmarks (folder_id, title, url, icon_id, thumbnail_uri, position, date_added, last_modified)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+        params![input.folder_id, title, valid_url, icon_id, thumbnail_uri, now, now],
     )?;
     let id = conn.last_insert_rowid();
     for tag in &input.tags {
@@ -1123,6 +1163,7 @@ mod tests {
                 url: "https://www.rust-lang.org/learn".to_string(),
                 folder_id: Some(root_id),
                 icon_uri: Some("data:image/png;base64,abc".to_string()),
+                thumbnail_uri: Some("https://i.ytimg.com/vi/abc/hqdefault.jpg".to_string()),
             },
         )
         .unwrap();
@@ -1134,6 +1175,7 @@ mod tests {
                 url: "not-a-url".to_string(),
                 folder_id: None,
                 icon_uri: None,
+                thumbnail_uri: None,
             },
         )
         .is_err());
@@ -1144,6 +1186,10 @@ mod tests {
         assert_eq!(b1_row.url, "https://www.rust-lang.org/learn");
         assert_eq!(b1_row.folder_id, Some(root_id));
         assert_eq!(b1_row.icon_uri.as_deref(), Some("data:image/png;base64,abc"));
+        assert_eq!(
+            b1_row.thumbnail_uri.as_deref(),
+            Some("https://i.ytimg.com/vi/abc/hqdefault.jpg")
+        );
         assert_eq!(b1_row.tags, vec!["rust"]);
 
         // Create a brand new bookmark
@@ -1154,6 +1200,7 @@ mod tests {
                 url: "https://doc.rust-lang.org/cargo/".to_string(),
                 folder_id: Some(sub_id),
                 icon_uri: None,
+                thumbnail_uri: None,
                 tags: vec!["docs".to_string(), "rust".to_string()],
             },
         )
@@ -1234,6 +1281,7 @@ mod tests {
                 url: "https://example.com/a".to_string(),
                 folder_id: None,
                 icon_uri: Some("data:image/png;base64,shared".to_string()),
+                thumbnail_uri: None,
             },
         )
         .unwrap();
@@ -1373,6 +1421,7 @@ mod tests {
                 url: "https://one.example.com/".to_string(),
                 folder_id: Some(root),
                 icon_uri: None,
+                thumbnail_uri: None,
                 tags: vec![],
             },
         )
@@ -1384,6 +1433,7 @@ mod tests {
                 url: "https://two.example.com/".to_string(),
                 folder_id: Some(sub),
                 icon_uri: None,
+                thumbnail_uri: None,
                 tags: vec![],
             },
         )
@@ -1398,6 +1448,7 @@ mod tests {
                     url: "https://one.example.com/".to_string(),
                     folder_id: None,
                     icon_uri: None,
+                    thumbnail_uri: None,
                     tags: vec![],
                 },
             )
@@ -1495,6 +1546,7 @@ mod tests {
                 url: "https://example.com/".to_string(),
                 folder_id: Some(f1),
                 icon_uri: None,
+                thumbnail_uri: None,
                 tags: vec![],
             },
         )

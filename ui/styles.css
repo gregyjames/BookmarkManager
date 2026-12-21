@@ -900,6 +900,35 @@ body {
   justify-content: space-between;
 }
 
+.cover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cover-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cover-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;
