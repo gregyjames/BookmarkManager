@@ -117,9 +117,21 @@ const els = {
   recentDbList: document.getElementById("recent-db-list"),
   btnExtToken: document.getElementById("btn-ext-token"),
   btnTheme: document.getElementById("btn-theme"),
+  btnThemeLabel: document.getElementById("btn-theme-label"),
   statusBar: document.getElementById("status-bar"),
   dropOverlay: document.getElementById("drop-overlay"),
 };
+
+function svgIcon(id, cls = "ico") {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.appendChild(use);
+  return svg;
+}
 
 function setStatus(message) {
   els.statusBar.textContent = message;
@@ -432,8 +444,8 @@ function renderSidebar() {
 
     const chev = document.createElement("span");
     chev.className = "chev-btn";
-    chev.textContent = f.hasChildren ? (f.expanded ? "▾" : "▸") : "";
     if (f.hasChildren) {
+      chev.appendChild(svgIcon(f.expanded ? "ic-chev-down" : "ic-chev-right", "ico ico-sm"));
       chev.addEventListener("click", (e) => {
         e.stopPropagation();
         if (state.expandedFolders.has(f.id)) {
@@ -445,6 +457,7 @@ function renderSidebar() {
       });
     }
 
+    const folderIco = svgIcon("ic-folder", "ico ico-sm");
     const label = document.createElement("span");
     label.className = "nav-label";
     label.textContent = f.name;
@@ -457,7 +470,7 @@ function renderSidebar() {
     moveBtn.className = "folder-act-btn";
     moveBtn.title = "Move folder";
     moveBtn.setAttribute("aria-label", `Move ${f.name}`);
-    moveBtn.textContent = "⇄";
+    moveBtn.appendChild(svgIcon("ic-move", "ico ico-sm"));
     moveBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.renamingFolderId = null;
@@ -471,7 +484,7 @@ function renderSidebar() {
     renameBtn.className = "folder-act-btn";
     renameBtn.title = "Rename folder";
     renameBtn.setAttribute("aria-label", `Rename ${f.name}`);
-    renameBtn.textContent = "✎";
+    renameBtn.appendChild(svgIcon("ic-edit", "ico ico-sm"));
     renameBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.deletingFolderId = null;
@@ -485,7 +498,7 @@ function renderSidebar() {
     delBtn.className = "folder-act-btn danger";
     delBtn.title = "Delete folder";
     delBtn.setAttribute("aria-label", `Delete ${f.name}`);
-    delBtn.textContent = "×";
+    delBtn.appendChild(svgIcon("ic-x", "ico ico-sm"));
     delBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.renamingFolderId = null;
@@ -500,7 +513,7 @@ function renderSidebar() {
     count.className = "nav-count";
     count.textContent = String(f.bookmarkCount);
 
-    left.append(chev, label);
+    left.append(chev, folderIco, label);
     row.append(left, actions, count);
     row.addEventListener("click", () => {
       state.filter.collection = { type: "folder", value: f.id };
@@ -806,6 +819,34 @@ function renderMain() {
       meta.appendChild(tBtn);
     }
 
+    const quick = document.createElement("div");
+    quick.className = "bm-quick-actions";
+    const copyQ = document.createElement("button");
+    copyQ.type = "button";
+    copyQ.className = "quick-act-btn";
+    copyQ.title = "Copy URL";
+    copyQ.appendChild(svgIcon("ic-copy", "ico ico-sm"));
+    copyQ.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(bm.url);
+        setStatus(`Copied ${bm.domain || "URL"}`);
+      } catch (err) {
+        setStatus(`Copy failed: ${err}`);
+      }
+    });
+    const openQ = document.createElement("button");
+    openQ.type = "button";
+    openQ.className = "quick-act-btn";
+    openQ.title = "Open link";
+    openQ.appendChild(svgIcon("ic-external", "ico ico-sm"));
+    openQ.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openUrl(bm.url);
+    });
+    quick.append(copyQ, openQ);
+    meta.appendChild(quick);
+
     row.append(main, meta);
     row.addEventListener("click", () => {
       if (state.selectedIndex !== ix) resetDeleteConfirm();
@@ -913,12 +954,12 @@ function renderInspector() {
   els.inspUrlError.classList.add("hidden");
 
   if (state.inspectorMode === "closed") {
-    els.inspector.classList.add("hidden");
+    els.inspector.classList.remove("open");
     return;
   }
 
   if (state.inspectorMode === "create") {
-    els.inspector.classList.remove("hidden");
+    els.inspector.classList.add("open");
     els.inspectorHeading.textContent = "NEW BOOKMARK";
     els.inspEditActions.classList.add("hidden");
     els.inspCreateActions.classList.remove("hidden");
@@ -953,11 +994,11 @@ function renderInspector() {
 
   const bm = selectedBookmark();
   if (!bm) {
-    els.inspector.classList.add("hidden");
+    els.inspector.classList.remove("open");
     return;
   }
 
-  els.inspector.classList.remove("hidden");
+  els.inspector.classList.add("open");
   els.inspectorHeading.textContent = "INSPECTOR";
   els.inspEditActions.classList.remove("hidden");
   els.inspCreateActions.classList.add("hidden");
@@ -1625,7 +1666,9 @@ function applyTheme(mode) {
     document.documentElement.dataset.theme = safe;
   }
   localStorage.setItem("bookmarks.theme", safe);
-  if (els.btnTheme) {
+  if (els.btnThemeLabel) {
+    els.btnThemeLabel.textContent = THEME_LABELS[safe];
+  } else if (els.btnTheme) {
     els.btnTheme.textContent = THEME_LABELS[safe];
   }
 }
@@ -1647,8 +1690,10 @@ function renderDbInfo(info) {
   if (!info || !els.dbName) return;
   els.dbName.textContent = info.name;
   els.dbName.title = info.path || "";
-  els.dbLockBadge.textContent =
-    info.opened && info.encrypted ? (info.locked ? "🔒" : "🔐") : "";
+  els.dbLockBadge.innerHTML = "";
+  if (info.opened && info.encrypted) {
+    els.dbLockBadge.appendChild(svgIcon(info.locked ? "ic-lock" : "ic-unlock", "ico ico-sm"));
+  }
   els.btnDbEncrypt.classList.toggle("hidden", !info.opened || info.encrypted);
   els.btnDbLock.classList.toggle("hidden", !info.opened || !info.encrypted || info.locked);
   els.btnDbDecrypt.classList.toggle("hidden", !info.opened || !info.encrypted);
