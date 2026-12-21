@@ -18,6 +18,12 @@ const state = {
   iconPopoverOpen: false,
   deleteConfirmTimer: null,
   confirmingDeleteId: null,
+  creatingFolder: false,
+  renamingFolderId: null,
+  deletingFolderId: null,
+  movingFolderId: null,
+  draggingFolderId: null,
+  draggingBookmarkId: null,
   draft: {
     title: "",
     url: "",
@@ -32,6 +38,8 @@ const els = {
   countAll: document.getElementById("count-all"),
   countUntagged: document.getElementById("count-untagged"),
   countRecent: document.getElementById("count-recent"),
+  btnNewFolder: document.getElementById("btn-new-folder"),
+  foldersHeader: document.querySelector(".section-header-row"),
   folderList: document.getElementById("folder-list"),
   tagList: document.getElementById("tag-list"),
   searchInput: document.getElementById("search-input"),
@@ -196,6 +204,26 @@ function allFolderPaths() {
   return out;
 }
 
+function subtreeIds(rootId) {
+  const byParent = new Map();
+  for (const f of state.folders) {
+    const key = f.parentId ?? null;
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(f.id);
+  }
+  const ids = new Set();
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!ids.has(id)) {
+      ids.add(id);
+      const kids = byParent.get(id);
+      if (kids) stack.push(...kids);
+    }
+  }
+  return ids;
+}
+
 function renderSidebar() {
   els.countAll.textContent = String(state.totalCount);
   els.countUntagged.textContent = String(state.untaggedCount);
@@ -206,14 +234,157 @@ function renderSidebar() {
   });
 
   els.folderList.innerHTML = "";
+
+  if (state.creatingFolder) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "folder-inline-input";
+    input.placeholder = "Folder name…";
+    input.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (!name) {
+          state.creatingFolder = false;
+          renderSidebar();
+          return;
+        }
+        try {
+          await invoke("create_folder", { parentId: null, name });
+          state.creatingFolder = false;
+          setStatus(`Created folder "${name}"`);
+          await reloadAll();
+        } catch (err) {
+          setStatus(`Create folder failed: ${err}`);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        state.creatingFolder = false;
+        renderSidebar();
+      }
+    });
+    input.addEventListener("blur", () => {
+      if (state.creatingFolder) {
+        state.creatingFolder = false;
+        renderSidebar();
+      }
+    });
+    els.folderList.appendChild(input);
+    setTimeout(() => input.focus(), 0);
+  }
+
   for (const f of flattenFolders()) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "nav-row";
-    if (state.filter.collection.type === "folder" && state.filter.collection.value === f.id) {
-      btn.classList.add("active");
+    const wrap = document.createElement("div");
+    wrap.className = "folder-row-wrap";
+
+    if (state.renamingFolderId === f.id) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "folder-inline-input";
+      input.value = f.name;
+      input.style.marginLeft = `${f.depth * 12}px`;
+      let committed = false;
+      const cancel = () => {
+        if (committed) return;
+        committed = true;
+        state.renamingFolderId = null;
+        renderSidebar();
+      };
+      input.addEventListener("keydown", async (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const name = input.value.trim();
+          if (!name || name === f.name) {
+            cancel();
+            return;
+          }
+          committed = true;
+          try {
+            await invoke("rename_folder", { folderId: f.id, name });
+            state.renamingFolderId = null;
+            setStatus(`Renamed folder to "${name}"`);
+            await reloadAll();
+          } catch (err) {
+            state.renamingFolderId = null;
+            setStatus(`Rename failed: ${err}`);
+            renderSidebar();
+          }
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancel();
+        }
+      });
+      input.addEventListener("blur", cancel);
+      wrap.appendChild(input);
+      els.folderList.appendChild(wrap);
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 0);
+      continue;
     }
-    btn.style.paddingLeft = `${8 + f.depth * 12}px`;
+
+    const row = document.createElement("div");
+    row.className = "nav-row";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.draggable = true;
+    if (state.filter.collection.type === "folder" && state.filter.collection.value === f.id) {
+      row.classList.add("active");
+    }
+    row.style.paddingLeft = `${8 + f.depth * 12}px`;
+
+    row.addEventListener("dragstart", (e) => {
+      state.draggingFolderId = f.id;
+      state.draggingBookmarkId = null;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-bookmarks-folder", String(f.id));
+    });
+    row.addEventListener("dragend", () => {
+      state.draggingFolderId = null;
+      document.querySelectorAll(".drop-target").forEach((el) => el.classList.remove("drop-target"));
+    });
+    row.addEventListener("dragover", (e) => {
+      if (state.draggingBookmarkId != null) {
+        e.preventDefault();
+        row.classList.add("drop-target");
+      } else if (state.draggingFolderId != null && state.draggingFolderId !== f.id) {
+        if (!subtreeIds(state.draggingFolderId).has(f.id)) {
+          e.preventDefault();
+          row.classList.add("drop-target");
+        }
+      }
+    });
+    row.addEventListener("dragleave", () => {
+      row.classList.remove("drop-target");
+    });
+    row.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      row.classList.remove("drop-target");
+      const draggedBm = state.draggingBookmarkId;
+      const draggedFolder = state.draggingFolderId;
+      state.draggingBookmarkId = null;
+      state.draggingFolderId = null;
+
+      if (draggedBm != null) {
+        try {
+          await invoke("move_bookmark_to_folder", { bookmarkId: draggedBm, folderId: f.id });
+          setStatus(`Moved bookmark to "${f.name}"`);
+          await reloadAll();
+        } catch (err) {
+          setStatus(`Move failed: ${err}`);
+        }
+      } else if (draggedFolder != null && draggedFolder !== f.id) {
+        try {
+          await invoke("move_folder", { folderId: draggedFolder, newParentId: f.id });
+          state.expandedFolders.add(f.id);
+          setStatus(`Moved folder into "${f.name}"`);
+          await reloadAll();
+        } catch (err) {
+          setStatus(`Move failed: ${err}`);
+        }
+      }
+    });
 
     const left = document.createElement("span");
     left.className = "nav-left";
@@ -237,18 +408,185 @@ function renderSidebar() {
     label.className = "nav-label";
     label.textContent = f.name;
 
+    const actions = document.createElement("span");
+    actions.className = "folder-actions";
+
+    const moveBtn = document.createElement("button");
+    moveBtn.type = "button";
+    moveBtn.className = "folder-act-btn";
+    moveBtn.title = "Move folder";
+    moveBtn.setAttribute("aria-label", `Move ${f.name}`);
+    moveBtn.textContent = "⇄";
+    moveBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.renamingFolderId = null;
+      state.deletingFolderId = null;
+      state.movingFolderId = state.movingFolderId === f.id ? null : f.id;
+      renderSidebar();
+    });
+
+    const renameBtn = document.createElement("button");
+    renameBtn.type = "button";
+    renameBtn.className = "folder-act-btn";
+    renameBtn.title = "Rename folder";
+    renameBtn.setAttribute("aria-label", `Rename ${f.name}`);
+    renameBtn.textContent = "✎";
+    renameBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.deletingFolderId = null;
+      state.movingFolderId = null;
+      state.renamingFolderId = f.id;
+      renderSidebar();
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "folder-act-btn danger";
+    delBtn.title = "Delete folder";
+    delBtn.setAttribute("aria-label", `Delete ${f.name}`);
+    delBtn.textContent = "×";
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.renamingFolderId = null;
+      state.movingFolderId = null;
+      state.deletingFolderId = state.deletingFolderId === f.id ? null : f.id;
+      renderSidebar();
+    });
+
+    actions.append(moveBtn, renameBtn, delBtn);
+
     const count = document.createElement("span");
     count.className = "nav-count";
     count.textContent = String(f.bookmarkCount);
 
     left.append(chev, label);
-    btn.append(left, count);
-    btn.addEventListener("click", () => {
+    row.append(left, actions, count);
+    row.addEventListener("click", () => {
       state.filter.collection = { type: "folder", value: f.id };
       renderSidebar();
       refreshBookmarks();
     });
-    els.folderList.appendChild(btn);
+    row.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        state.filter.collection = { type: "folder", value: f.id };
+        renderSidebar();
+        refreshBookmarks();
+      }
+    });
+    wrap.appendChild(row);
+
+    if (state.movingFolderId === f.id) {
+      const moveBar = document.createElement("div");
+      moveBar.className = "folder-move-bar";
+
+      const select = document.createElement("select");
+      select.className = "field-input";
+      const topOpt = document.createElement("option");
+      topOpt.value = "";
+      topOpt.textContent = "Top level";
+      select.appendChild(topOpt);
+
+      const blocked = subtreeIds(f.id);
+      for (const dest of allFolderPaths()) {
+        if (blocked.has(dest.id)) continue;
+        const opt = document.createElement("option");
+        opt.value = String(dest.id);
+        opt.textContent = dest.path;
+        select.appendChild(opt);
+      }
+      select.value = f.parentId == null ? "" : String(f.parentId);
+
+      const actRow = document.createElement("div");
+      actRow.className = "folder-move-actions";
+
+      const confirmMove = document.createElement("button");
+      confirmMove.type = "button";
+      confirmMove.className = "folder-del-btn";
+      confirmMove.textContent = "Move";
+      confirmMove.addEventListener("click", async () => {
+        const newParentId = select.value ? Number(select.value) : null;
+        try {
+          await invoke("move_folder", { folderId: f.id, newParentId });
+          state.movingFolderId = null;
+          if (newParentId != null) state.expandedFolders.add(newParentId);
+          setStatus(`Moved folder "${f.name}"`);
+          await reloadAll();
+        } catch (err) {
+          setStatus(`Move failed: ${err}`);
+        }
+      });
+
+      const cancelMove = document.createElement("button");
+      cancelMove.type = "button";
+      cancelMove.className = "btn-link";
+      cancelMove.textContent = "Cancel";
+      cancelMove.addEventListener("click", () => {
+        state.movingFolderId = null;
+        renderSidebar();
+      });
+
+      actRow.append(confirmMove, cancelMove);
+      moveBar.append(select, actRow);
+      wrap.appendChild(moveBar);
+    }
+
+    if (state.deletingFolderId === f.id) {
+      const confirmBar = document.createElement("div");
+      confirmBar.className = "folder-delete-confirm";
+
+      const keepBtn = document.createElement("button");
+      keepBtn.type = "button";
+      keepBtn.className = "folder-del-btn";
+      keepBtn.textContent = "Keep links";
+      keepBtn.addEventListener("click", async () => {
+        try {
+          await invoke("delete_folder", { folderId: f.id, deleteBookmarks: false });
+          state.deletingFolderId = null;
+          if (state.filter.collection.type === "folder" && state.filter.collection.value === f.id) {
+            state.filter.collection = { type: "all" };
+          }
+          setStatus(`Deleted folder "${f.name}" (kept links)`);
+          await reloadAll();
+        } catch (err) {
+          setStatus(`Delete failed: ${err}`);
+        }
+      });
+
+      const purgeBtn = document.createElement("button");
+      purgeBtn.type = "button";
+      purgeBtn.className = "folder-del-btn danger";
+      purgeBtn.textContent = "Delete all";
+      purgeBtn.addEventListener("click", async () => {
+        try {
+          const removed = await invoke("delete_folder", {
+            folderId: f.id,
+            deleteBookmarks: true,
+          });
+          state.deletingFolderId = null;
+          if (state.filter.collection.type === "folder") {
+            state.filter.collection = { type: "all" };
+          }
+          setStatus(`Deleted "${f.name}" and ${removed} bookmark(s)`);
+          await reloadAll();
+        } catch (err) {
+          setStatus(`Delete failed: ${err}`);
+        }
+      });
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn-link";
+      cancelBtn.textContent = "Cancel";
+      cancelBtn.addEventListener("click", () => {
+        state.deletingFolderId = null;
+        renderSidebar();
+      });
+
+      confirmBar.append(keepBtn, purgeBtn, cancelBtn);
+      wrap.appendChild(confirmBar);
+    }
+
+    els.folderList.appendChild(wrap);
   }
 
   els.tagList.innerHTML = "";
@@ -378,6 +716,17 @@ function renderMain() {
     row.className = "bm-row";
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", String(ix === state.selectedIndex));
+    row.draggable = true;
+    row.addEventListener("dragstart", (e) => {
+      state.draggingBookmarkId = bm.id;
+      state.draggingFolderId = null;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-bookmarks-item", String(bm.id));
+    });
+    row.addEventListener("dragend", () => {
+      state.draggingBookmarkId = null;
+      document.querySelectorAll(".drop-target").forEach((el) => el.classList.remove("drop-target"));
+    });
     if (ix === state.selectedIndex) row.classList.add("selected");
 
     const main = document.createElement("div");
@@ -757,6 +1106,41 @@ els.btnCloseInspector.addEventListener("click", () => {
   renderMain();
 });
 
+els.btnNewFolder.addEventListener("click", () => {
+  state.renamingFolderId = null;
+  state.deletingFolderId = null;
+  state.movingFolderId = null;
+  state.creatingFolder = true;
+  renderSidebar();
+});
+
+if (els.foldersHeader) {
+  els.foldersHeader.addEventListener("dragover", (e) => {
+    if (state.draggingFolderId != null) {
+      e.preventDefault();
+      els.foldersHeader.classList.add("drop-target");
+    }
+  });
+  els.foldersHeader.addEventListener("dragleave", () => {
+    els.foldersHeader.classList.remove("drop-target");
+  });
+  els.foldersHeader.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    els.foldersHeader.classList.remove("drop-target");
+    const draggedFolder = state.draggingFolderId;
+    state.draggingFolderId = null;
+    if (draggedFolder != null) {
+      try {
+        await invoke("move_folder", { folderId: draggedFolder, newParentId: null });
+        setStatus("Moved folder to top level");
+        await reloadAll();
+      } catch (err) {
+        setStatus(`Move failed: ${err}`);
+      }
+    }
+  });
+}
+
 els.btnNew.addEventListener("click", openCreateMode);
 els.btnImport.addEventListener("click", importViaDialog);
 els.btnClearFilters.addEventListener("click", clearFilters);
@@ -988,19 +1372,28 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Drag-and-drop Firefox JSON import
+// Drag-and-drop Firefox JSON import (external files only)
 let dragDepth = 0;
+function isFileDrag(e) {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files");
+}
 window.addEventListener("dragenter", (e) => {
+  if (!isFileDrag(e)) return;
   e.preventDefault();
   dragDepth++;
   els.dropOverlay.classList.remove("hidden");
 });
-window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("dragleave", () => {
+window.addEventListener("dragover", (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+});
+window.addEventListener("dragleave", (e) => {
+  if (!isFileDrag(e)) return;
   dragDepth = Math.max(0, dragDepth - 1);
   if (dragDepth === 0) els.dropOverlay.classList.add("hidden");
 });
 window.addEventListener("drop", async (e) => {
+  if (!isFileDrag(e)) return;
   e.preventDefault();
   dragDepth = 0;
   els.dropOverlay.classList.add("hidden");

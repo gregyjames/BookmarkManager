@@ -171,6 +171,52 @@ fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), S
 }
 
 #[tauri::command]
+fn create_folder(
+    state: State<'_, AppState>,
+    parent_id: Option<i64>,
+    name: String,
+) -> Result<i64, String> {
+    let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
+    db::create_folder(&conn, parent_id, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_folder(state: State<'_, AppState>, folder_id: i64, name: String) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
+    db::rename_folder(&conn, folder_id, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_folder(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    delete_bookmarks: bool,
+) -> Result<usize, String> {
+    let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
+    db::delete_folder(&conn, folder_id, delete_bookmarks).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn move_folder(
+    state: State<'_, AppState>,
+    folder_id: i64,
+    new_parent_id: Option<i64>,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
+    db::move_folder(&conn, folder_id, new_parent_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn move_bookmark_to_folder(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+    folder_id: Option<i64>,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|_| "database lock poisoned")?;
+    db::move_bookmark_to_folder(&conn, bookmark_id, folder_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
@@ -199,6 +245,11 @@ pub fn launch_gui(db_path: String) {
             update_bookmark,
             create_bookmark,
             delete_bookmark,
+            create_folder,
+            rename_folder,
+            delete_folder,
+            move_folder,
+            move_bookmark_to_folder,
             open_url,
         ])
         .run(tauri::generate_context!())

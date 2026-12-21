@@ -114,7 +114,9 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             source_guid   TEXT UNIQUE,
             position      INTEGER NOT NULL DEFAULT 0,
             date_added    INTEGER,
-            last_modified INTEGER
+            last_modified INTEGER,
+            user_renamed  INTEGER NOT NULL DEFAULT 0,
+            user_moved    INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS bookmarks (
@@ -143,6 +145,65 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
         CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
         CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_id ON bookmarks(folder_id);
         CREATE INDEX IF NOT EXISTS idx_bookmarks_url ON bookmarks(url);",
+    )?;
+
+    // Migrate existing databases: add user_renamed / user_moved columns if missing
+    let folder_cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(folders)")?;
+        let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        let mut out = Vec::new();
+        for col in cols {
+            out.push(col?);
+        }
+        out
+    };
+    if !folder_cols.iter().any(|c| c == "user_renamed") {
+        conn.execute(
+            "ALTER TABLE folders ADD COLUMN user_renamed INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !folder_cols.iter().any(|c| c == "user_moved") {
+        conn.execute(
+            "ALTER TABLE folders ADD COLUMN user_moved INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+
+    // Deduplicate any pre-existing duplicate URLs (merge tags into lowest id, delete extras)
+    let dup_pairs: Vec<(i64, i64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT b.id, keep.keep_id
+             FROM bookmarks b
+             JOIN (
+                 SELECT url, MIN(id) AS keep_id
+                 FROM bookmarks
+                 GROUP BY url
+                 HAVING COUNT(*) > 1
+             ) keep ON keep.url = b.url
+             WHERE b.id != keep.keep_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for pair in rows {
+            out.push(pair?);
+        }
+        out
+    };
+    for (dup_id, keep_id) in dup_pairs {
+        conn.execute(
+            "INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id)
+             SELECT ?1, tag_id FROM bookmark_tags WHERE bookmark_id = ?2",
+            params![keep_id, dup_id],
+        )?;
+        conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
+    }
+
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_bookmarks_url_unique ON bookmarks(url)",
+        [],
     )?;
     Ok(())
 }
@@ -203,8 +264,8 @@ pub fn upsert_folder(conn: &Connection, input: &FolderInput<'_>) -> Result<(i64,
     if let Some(id) = existing_id {
         conn.execute(
             "UPDATE folders
-             SET parent_id = ?1,
-                 name = ?2,
+             SET parent_id = CASE WHEN user_moved = 1 THEN parent_id ELSE ?1 END,
+                 name = CASE WHEN user_renamed = 1 THEN name ELSE ?2 END,
                  position = ?3,
                  date_added = COALESCE(?4, date_added),
                  last_modified = COALESCE(?5, last_modified)
@@ -245,7 +306,15 @@ pub fn upsert_bookmark(
         None => None,
     };
 
-    let existing_id = if let Some(guid) = input.source_guid {
+    let by_url = conn
+        .query_row(
+            "SELECT id FROM bookmarks WHERE url = ?1",
+            [input.url],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+
+    let by_guid = if let Some(guid) = input.source_guid {
         conn.query_row(
             "SELECT id FROM bookmarks WHERE source_guid = ?1",
             [guid],
@@ -256,30 +325,20 @@ pub fn upsert_bookmark(
         None
     };
 
-    let existing_id = match existing_id {
-        Some(id) => Some(id),
-        None => conn
-            .query_row(
-                "SELECT id FROM bookmarks WHERE folder_id IS ?1 AND url = ?2",
-                params![input.folder_id, input.url],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?,
-    };
+    // Prefer global URL match when it differs from GUID match to prevent UNIQUE(url) violations.
+    let existing_id = by_url.or(by_guid);
 
     if let Some(id) = existing_id {
         conn.execute(
             "UPDATE bookmarks
-             SET folder_id = ?1,
-                 title = ?2,
-                 url = ?3,
-                 icon_id = ?4,
-                 position = ?5,
-                 date_added = COALESCE(?6, date_added),
-                 last_modified = COALESCE(?7, last_modified)
-             WHERE id = ?8",
+             SET title = ?1,
+                 url = ?2,
+                 icon_id = COALESCE(?3, icon_id),
+                 position = ?4,
+                 date_added = COALESCE(?5, date_added),
+                 last_modified = COALESCE(?6, last_modified)
+             WHERE id = ?7",
             params![
-                input.folder_id,
                 input.title,
                 input.url,
                 icon_id,
@@ -693,6 +752,19 @@ pub fn update_bookmark(
     input: &UpdateBookmarkInput,
 ) -> Result<usize, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM bookmarks WHERE url = ?1 AND id != ?2",
+            params![valid_url, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if duplicate.is_some() {
+        return Err(AppError::InvalidInput(
+            "A bookmark with this URL already exists.".to_string(),
+        ));
+    }
+
     let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
@@ -713,6 +785,19 @@ pub fn update_bookmark(
 
 pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result<i64, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM bookmarks WHERE url = ?1",
+            [&valid_url],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if duplicate.is_some() {
+        return Err(AppError::InvalidInput(
+            "A bookmark with this URL already exists.".to_string(),
+        ));
+    }
+
     let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
@@ -740,6 +825,164 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
 
 pub fn delete_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {
     conn.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn create_folder(
+    conn: &Connection,
+    parent_id: Option<i64>,
+    name: &str,
+) -> Result<i64, AppError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Folder name cannot be empty.".to_string()));
+    }
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM folders WHERE parent_id IS ?1 AND name = ?2 COLLATE NOCASE",
+            params![parent_id, trimmed],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if duplicate.is_some() {
+        return Err(AppError::InvalidInput(format!(
+            "A folder named \"{trimmed}\" already exists here."
+        )));
+    }
+    let now = now_micros();
+    conn.execute(
+        "INSERT INTO folders (parent_id, name, position, date_added, last_modified, user_renamed)
+         VALUES (?1, ?2, 0, ?3, ?4, 1)",
+        params![parent_id, trimmed, now, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn rename_folder(conn: &Connection, id: i64, new_name: &str) -> Result<(), AppError> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Folder name cannot be empty.".to_string()));
+    }
+    let parent_id: Option<i64> = conn
+        .query_row("SELECT parent_id FROM folders WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| AppError::InvalidInput("Folder not found.".to_string()))?;
+
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM folders WHERE parent_id IS ?1 AND name = ?2 COLLATE NOCASE AND id != ?3",
+            params![parent_id, trimmed, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if duplicate.is_some() {
+        return Err(AppError::InvalidInput(format!(
+            "A folder named \"{trimmed}\" already exists here."
+        )));
+    }
+
+    let now = now_micros();
+    conn.execute(
+        "UPDATE folders SET name = ?1, user_renamed = 1, last_modified = ?2 WHERE id = ?3",
+        params![trimmed, now, id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_folder(
+    conn: &Connection,
+    id: i64,
+    delete_bookmarks: bool,
+) -> Result<usize, AppError> {
+    let parent_id: Option<i64> = conn
+        .query_row("SELECT parent_id FROM folders WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| AppError::InvalidInput("Folder not found.".to_string()))?;
+
+    if delete_bookmarks {
+        let folders = list_folders(conn)?;
+        let subtree = collect_folder_subtree(&folders, id);
+        let mut deleted = 0;
+        for fid in subtree {
+            deleted += conn.execute("DELETE FROM bookmarks WHERE folder_id = ?1", [fid])?;
+        }
+        conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+        Ok(deleted)
+    } else {
+        conn.execute(
+            "UPDATE bookmarks SET folder_id = ?1 WHERE folder_id = ?2",
+            params![parent_id, id],
+        )?;
+        conn.execute(
+            "UPDATE folders SET parent_id = ?1 WHERE parent_id = ?2",
+            params![parent_id, id],
+        )?;
+        conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+        Ok(0)
+    }
+}
+
+pub fn move_folder(
+    conn: &Connection,
+    id: i64,
+    new_parent_id: Option<i64>,
+) -> Result<(), AppError> {
+    let name: String = conn
+        .query_row("SELECT name FROM folders WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| AppError::InvalidInput("Folder not found.".to_string()))?;
+
+    let folders = list_folders(conn)?;
+    let subtree = collect_folder_subtree(&folders, id);
+
+    if let Some(target) = new_parent_id {
+        if subtree.contains(&target) {
+            return Err(AppError::InvalidInput(
+                "Cannot move a folder into itself or one of its subfolders.".to_string(),
+            ));
+        }
+        if !folders.iter().any(|f| f.id == target) {
+            return Err(AppError::InvalidInput("Target folder not found.".to_string()));
+        }
+    }
+
+    let duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM folders WHERE parent_id IS ?1 AND name = ?2 COLLATE NOCASE AND id != ?3",
+            params![new_parent_id, name, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if duplicate.is_some() {
+        return Err(AppError::InvalidInput(format!(
+            "A folder named \"{name}\" already exists in that location."
+        )));
+    }
+
+    let now = now_micros();
+    conn.execute(
+        "UPDATE folders SET parent_id = ?1, user_moved = 1, last_modified = ?2 WHERE id = ?3",
+        params![new_parent_id, now, id],
+    )?;
+    Ok(())
+}
+
+pub fn move_bookmark_to_folder(
+    conn: &Connection,
+    bookmark_id: i64,
+    folder_id: Option<i64>,
+) -> Result<(), AppError> {
+    let now = now_micros();
+    conn.execute(
+        "UPDATE bookmarks SET folder_id = ?1, last_modified = ?2 WHERE id = ?3",
+        params![folder_id, now, bookmark_id],
+    )?;
     Ok(())
 }
 
@@ -1002,5 +1245,263 @@ mod tests {
         assert_eq!(icon_of(b).as_deref(), Some("data:image/png;base64,shared"));
         assert_eq!(icon_of(c).as_deref(), Some("data:image/png;base64,custom"));
         assert_eq!(icon_of(d), None);
+    }
+
+    #[test]
+    fn rename_folder_survives_reimport() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let (fid, inserted) = upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: None,
+                name: "unfiled",
+                source_guid: Some("unfiled_____"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        assert!(inserted);
+
+        rename_folder(&conn, fid, "Inbox").unwrap();
+
+        // Re-import with original Firefox name should keep "Inbox"
+        let (fid2, inserted2) = upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: None,
+                name: "unfiled",
+                source_guid: Some("unfiled_____"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(fid, fid2);
+        assert!(!inserted2);
+        let folders = list_folders(&conn).unwrap();
+        assert_eq!(folders[0].name, "Inbox");
+    }
+
+    #[test]
+    fn delete_folder_keep_links_and_reimport_no_duplicates() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let (parent_id, _) = upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: None,
+                name: "Parent",
+                source_guid: Some("parent"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let (child_id, _) = upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: Some(parent_id),
+                name: "Child",
+                source_guid: Some("child"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let (_, _) = upsert_bookmark(
+            &conn,
+            &BookmarkInput {
+                folder_id: Some(child_id),
+                title: "Rust",
+                url: "https://www.rust-lang.org/",
+                icon_uri: None,
+                source_guid: Some("bm_rust"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+
+        let deleted = delete_folder(&conn, child_id, false).unwrap();
+        assert_eq!(deleted, 0);
+        assert_eq!(count_bookmarks(&conn).unwrap().0, 1);
+
+        // Bookmark moved up to Parent
+        let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
+        assert_eq!(rows[0].folder_id, Some(parent_id));
+
+        // Re-import with a different GUID and folder should NOT insert a duplicate
+        let (bm2, inserted) = upsert_bookmark(
+            &conn,
+            &BookmarkInput {
+                folder_id: None,
+                title: "Rust Updated",
+                url: "https://www.rust-lang.org/",
+                icon_uri: None,
+                source_guid: Some("different_guid"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        assert!(!inserted);
+        assert_eq!(bm2, rows[0].id);
+        assert_eq!(count_bookmarks(&conn).unwrap().0, 1);
+    }
+
+    #[test]
+    fn delete_folder_with_bookmarks_purges_subtree() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let root = create_folder(&conn, None, "Root").unwrap();
+        let sub = create_folder(&conn, Some(root), "Sub").unwrap();
+        create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "One".to_string(),
+                url: "https://one.example.com/".to_string(),
+                folder_id: Some(root),
+                icon_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Two".to_string(),
+                url: "https://two.example.com/".to_string(),
+                folder_id: Some(sub),
+                icon_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        // Duplicate URL blocked in create_bookmark
+        assert!(
+            create_bookmark(
+                &conn,
+                &CreateBookmarkInput {
+                    title: "Dup".to_string(),
+                    url: "https://one.example.com/".to_string(),
+                    folder_id: None,
+                    icon_uri: None,
+                    tags: vec![],
+                },
+            )
+            .is_err()
+        );
+
+        let deleted = delete_folder(&conn, root, true).unwrap();
+        assert_eq!(deleted, 2);
+        assert_eq!(count_bookmarks(&conn).unwrap().0, 0);
+        assert!(list_folders(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn move_folder_updates_parent_and_survives_reimport() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let (a, _) = upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: None,
+                name: "A",
+                source_guid: Some("guid_a"),
+                position: 0,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+        let (b, _) = upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: None,
+                name: "B",
+                source_guid: Some("guid_b"),
+                position: 1,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+
+        move_folder(&conn, b, Some(a)).unwrap();
+
+        // Re-import with original parent_id = None should preserve user move
+        upsert_folder(
+            &conn,
+            &FolderInput {
+                parent_id: None,
+                name: "B",
+                source_guid: Some("guid_b"),
+                position: 1,
+                date_added: None,
+                last_modified: None,
+            },
+        )
+        .unwrap();
+
+        let folders = list_folders(&conn).unwrap();
+        let b_row = folders.iter().find(|f| f.id == b).unwrap();
+        assert_eq!(b_row.parent_id, Some(a));
+
+        // Move back to top level
+        move_folder(&conn, b, None).unwrap();
+        let folders = list_folders(&conn).unwrap();
+        let b_row = folders.iter().find(|f| f.id == b).unwrap();
+        assert_eq!(b_row.parent_id, None);
+    }
+
+    #[test]
+    fn move_folder_rejects_self_and_descendant_cycles() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let root = create_folder(&conn, None, "Root").unwrap();
+        let child = create_folder(&conn, Some(root), "Child").unwrap();
+        let grand = create_folder(&conn, Some(child), "Grand").unwrap();
+
+        assert!(move_folder(&conn, root, Some(root)).is_err());
+        assert!(move_folder(&conn, root, Some(child)).is_err());
+        assert!(move_folder(&conn, root, Some(grand)).is_err());
+    }
+
+    #[test]
+    fn move_bookmark_to_folder_updates_folder_id() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let f1 = create_folder(&conn, None, "One").unwrap();
+        let f2 = create_folder(&conn, None, "Two").unwrap();
+        let bm = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Link".to_string(),
+                url: "https://example.com/".to_string(),
+                folder_id: Some(f1),
+                icon_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        move_bookmark_to_folder(&conn, bm, Some(f2)).unwrap();
+        let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
+        assert_eq!(rows[0].folder_id, Some(f2));
     }
 }
