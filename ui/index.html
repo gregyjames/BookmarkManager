@@ -29,11 +29,19 @@
       <symbol id="ic-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.25" /><path d="M10.5 5.5V4a1.25 1.25 0 0 0-1.25-1.25H4A1.25 1.25 0 0 0 2.75 4v5.25A1.25 1.25 0 0 0 4 10.5h1.5" /></symbol>
       <symbol id="ic-external" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5 7 9M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" /></symbol>
       <symbol id="ic-bookmark" viewBox="0 0 16 16"><path d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-3-5 3v-10a1 1 0 0 1 1-1z" /></symbol>
+      <symbol id="ic-compact" viewBox="0 0 16 16"><path d="M8 2.25v3.5M6 4.25l2 1.75 2-1.75M8 13.75v-3.5M6 11.75l2-1.75 2 1.75M2.75 8h10.5" /></symbol>
     </svg>
 
     <div class="app-shell">
       <aside class="sidebar" aria-label="Collections, folders, and tags">
         <div class="sidebar-drag" data-tauri-drag-region></div>
+
+        <div class="sidebar-brand" data-tauri-drag-region>
+          <span class="sidebar-brand-mark" aria-hidden="true">
+            <svg class="ico ico-sm"><use href="#ic-bookmark" /></svg>
+          </span>
+          <span class="sidebar-brand-title">Bookmarks</span>
+        </div>
 
         <div class="sidebar-group">
           <button class="nav-row active" data-collection="all" type="button">
@@ -109,16 +117,21 @@
               <button id="btn-db-decrypt" class="db-act-btn hidden" type="button" title="Decrypt database">
                 Decrypt…
               </button>
+              <button id="btn-db-compact" class="db-act-btn" type="button" title="Compact &amp; vacuum database">
+                Compact
+              </button>
             </div>
           </div>
-          <button id="btn-ext-token" class="footer-btn" type="button" title="Copy token for Firefox extension">
-            <svg class="ico ico-sm"><use href="#ic-key" /></svg>
-            <span>Extension token</span>
-          </button>
-          <button id="btn-theme" class="footer-btn" type="button" title="Switch color theme">
-            <svg class="ico ico-sm"><use href="#ic-theme" /></svg>
-            <span id="btn-theme-label">Theme: System</span>
-          </button>
+          <div class="footer-utility-row">
+            <button id="btn-ext-token" class="footer-btn" type="button" title="Copy token for Firefox extension">
+              <svg class="ico ico-sm"><use href="#ic-key" /></svg>
+              <span>Token</span>
+            </button>
+            <button id="btn-theme" class="footer-btn" type="button" title="Switch color theme">
+              <svg class="ico ico-sm"><use href="#ic-theme" /></svg>
+              <span id="btn-theme-label">System</span>
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -152,6 +165,16 @@
             </button>
           </header>
 
+          <div class="stage-header">
+            <div class="stage-header-text">
+              <div class="stage-breadcrumb hidden" id="stage-breadcrumb"></div>
+              <div class="stage-title-row">
+                <h1 class="stage-title" id="stage-title">All Bookmarks</h1>
+                <span class="stage-count-pill" id="stage-count-pill">0</span>
+              </div>
+            </div>
+          </div>
+
           <div id="lens-bar" class="lens-bar hidden" aria-label="Active filters">
             <div id="lens-chips" class="lens-chips"></div>
             <button id="btn-clear-filters" class="btn-link" type="button">Clear all</button>
@@ -177,6 +200,30 @@
                   >
                     <svg class="ico ico-sm"><use href="#ic-x" /></svg>
                   </button>
+                </div>
+
+                <div class="cover-section">
+                  <div id="cover-frame" class="cover-frame hidden">
+                    <img id="insp-cover-img" class="cover-img" alt="Cover preview" />
+                  </div>
+                  <div class="cover-bar">
+                    <button id="btn-cover-fetch" class="btn btn-ghost" type="button">Fetch cover</button>
+                    <button id="btn-cover-url" class="btn btn-ghost" type="button">Set URL</button>
+                    <button id="btn-cover-remove" class="btn-link hidden" type="button">Remove</button>
+                  </div>
+                  <div id="cover-url-popover" class="icon-popover hidden" aria-label="Cover image URL">
+                    <label class="field-label" for="cover-url-input">Cover URL</label>
+                    <div class="icon-url-row">
+                      <input
+                        id="cover-url-input"
+                        class="field-input field-mono"
+                        type="url"
+                        placeholder="https://… or data:image/…"
+                        spellcheck="false"
+                      />
+                      <button id="btn-cover-apply" class="btn btn-ghost" type="button">Apply</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="inspector-identity">
@@ -222,62 +269,40 @@
                   </div>
                 </div>
 
-                <div class="cover-section">
-                  <div id="cover-frame" class="cover-frame hidden">
-                    <img id="insp-cover-img" class="cover-img" alt="Cover preview" />
-                  </div>
-                  <div class="cover-bar">
-                    <button id="btn-cover-fetch" class="btn btn-ghost" type="button">Fetch cover</button>
-                    <button id="btn-cover-url" class="btn btn-ghost" type="button">Set URL</button>
-                    <button id="btn-cover-remove" class="btn-link hidden" type="button">Remove</button>
-                  </div>
-                  <div id="cover-url-popover" class="icon-popover hidden" aria-label="Cover image URL">
-                    <label class="field-label" for="cover-url-input">Cover URL</label>
-                    <div class="icon-url-row">
-                      <input
-                        id="cover-url-input"
-                        class="field-input field-mono"
-                        type="url"
-                        placeholder="https://… or data:image/…"
-                        spellcheck="false"
-                      />
-                      <button id="btn-cover-apply" class="btn btn-ghost" type="button">Apply</button>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="field-group">
-                  <label class="field-label" for="insp-url">URL</label>
-                  <input
-                    id="insp-url"
-                    class="field-input field-mono"
-                    type="url"
-                    placeholder="https://example.com"
-                    spellcheck="false"
-                  />
-                  <div id="insp-url-error" class="field-error hidden" role="alert"></div>
-                </div>
-
-                <div class="field-group">
-                  <label class="field-label" for="insp-folder">FOLDER</label>
-                  <select id="insp-folder" class="field-input"></select>
-                </div>
-
-                <div class="field-group">
-                  <label class="field-label" for="insp-tag-input">TAGS</label>
-                  <div class="tag-input-wrap">
+                <div class="inspector-card">
+                  <div class="field-group">
+                    <label class="field-label" for="insp-url">URL</label>
                     <input
-                      id="insp-tag-input"
-                      class="field-input"
-                      type="text"
-                      placeholder="Add a tag…"
-                      autocomplete="off"
+                      id="insp-url"
+                      class="field-input field-mono"
+                      type="url"
+                      placeholder="https://example.com"
                       spellcheck="false"
-                      aria-label="Add tag"
                     />
-                    <div id="tag-suggestions" class="tag-suggestions hidden" role="listbox"></div>
+                    <div id="insp-url-error" class="field-error hidden" role="alert"></div>
                   </div>
-                  <div id="insp-tags" class="peek-tags"></div>
+
+                  <div class="field-group">
+                    <label class="field-label" for="insp-folder">FOLDER</label>
+                    <select id="insp-folder" class="field-input"></select>
+                  </div>
+
+                  <div class="field-group">
+                    <label class="field-label" for="insp-tag-input">TAGS</label>
+                    <div class="tag-input-wrap">
+                      <input
+                        id="insp-tag-input"
+                        class="field-input"
+                        type="text"
+                        placeholder="Add a tag…"
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-label="Add tag"
+                      />
+                      <div id="tag-suggestions" class="tag-suggestions hidden" role="listbox"></div>
+                    </div>
+                    <div id="insp-tags" class="peek-tags"></div>
+                  </div>
                 </div>
 
                 <div class="inspector-footer">

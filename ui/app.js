@@ -50,6 +50,9 @@ const els = {
   btnInspect: document.getElementById("btn-inspect"),
   btnNew: document.getElementById("btn-new"),
   btnImport: document.getElementById("btn-import"),
+  stageTitle: document.getElementById("stage-title"),
+  stageBreadcrumb: document.getElementById("stage-breadcrumb"),
+  stageCountPill: document.getElementById("stage-count-pill"),
   lensBar: document.getElementById("lens-bar"),
   lensChips: document.getElementById("lens-chips"),
   btnClearFilters: document.getElementById("btn-clear-filters"),
@@ -97,6 +100,7 @@ const els = {
   btnDbEncrypt: document.getElementById("btn-db-encrypt"),
   btnDbLock: document.getElementById("btn-db-lock"),
   btnDbDecrypt: document.getElementById("btn-db-decrypt"),
+  btnDbCompact: document.getElementById("btn-db-compact"),
   sylvaBackdrop: document.getElementById("sylva-backdrop"),
   authOverlay: document.getElementById("auth-overlay"),
   authForm: document.getElementById("auth-form"),
@@ -737,7 +741,47 @@ function buildRowIcon(bm) {
   return mono;
 }
 
+function renderStageHeader() {
+  if (!els.stageTitle) return;
+  let title = "All Bookmarks";
+  let breadcrumb = "";
+  const col = state.filter.collection;
+  if (col.type === "unfiled") {
+    title = "Unfiled";
+  } else if (col.type === "untagged") {
+    title = "Untagged";
+  } else if (col.type === "recent") {
+    title = "Recent";
+  } else if (col.type === "folder") {
+    const folder = state.folders.find((f) => f.id === col.value);
+    if (folder) {
+      title = folder.name;
+      const parts = [];
+      let cursor = folder.parentId;
+      let guard = 0;
+      while (cursor != null && guard < 16) {
+        guard += 1;
+        const parent = state.folders.find((f) => f.id === cursor);
+        if (!parent) break;
+        parts.unshift(parent.name);
+        cursor = parent.parentId;
+      }
+      if (parts.length > 0) breadcrumb = parts.join(" / ");
+    }
+  }
+  els.stageTitle.textContent = title;
+  if (els.stageBreadcrumb) {
+    els.stageBreadcrumb.textContent = breadcrumb;
+    els.stageBreadcrumb.classList.toggle("hidden", !breadcrumb);
+  }
+  if (els.stageCountPill) {
+    const n = state.bookmarks.length;
+    els.stageCountPill.textContent = `${n} ${n === 1 ? "link" : "links"}`;
+  }
+}
+
 function renderMain() {
+  renderStageHeader();
   renderLensBar();
   els.btnInspect.setAttribute("aria-pressed", String(state.inspectorMode === "edit"));
 
@@ -745,23 +789,31 @@ function renderMain() {
   if (state.bookmarks.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
-    const msg = document.createElement("div");
+    const emblem = document.createElement("div");
+    emblem.className = "empty-emblem";
+    emblem.appendChild(svgIcon(state.totalCount === 0 ? "ic-bookmark" : "ic-search", "ico ico-lg"));
+    const title = document.createElement("h3");
+    title.className = "empty-title";
+    const msg = document.createElement("p");
+    msg.className = "empty-subtitle";
     const action = document.createElement("button");
     action.type = "button";
 
     if (state.totalCount === 0) {
-      msg.textContent = "No bookmarks yet. Import a Firefox JSON export or drop a .json file here.";
+      title.textContent = "Your archive is empty";
+      msg.textContent = "Import a Firefox JSON export or drop a .json file anywhere on this window.";
       action.className = "btn btn-primary";
       action.textContent = "Import Firefox JSON…";
       action.addEventListener("click", importViaDialog);
     } else {
-      msg.textContent = "No bookmarks match the current filters.";
+      title.textContent = "No matching bookmarks";
+      msg.textContent = "Try adjusting your search query or clearing the active filters.";
       action.className = "btn btn-ghost";
       action.textContent = "Clear filters";
       action.addEventListener("click", clearFilters);
     }
 
-    empty.append(msg, action);
+    empty.append(emblem, title, msg, action);
     els.listContainer.appendChild(empty);
     renderInspector();
     return;
@@ -770,6 +822,10 @@ function renderMain() {
   state.bookmarks.forEach((bm, ix) => {
     const row = document.createElement("div");
     row.className = "bm-row";
+    if (ix < 18) {
+      row.classList.add("animate-in");
+      row.style.setProperty("--stagger-i", String(ix));
+    }
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", String(ix === state.selectedIndex));
     row.draggable = true;
@@ -787,27 +843,24 @@ function renderMain() {
 
     const main = document.createElement("div");
     main.className = "bm-main";
+    const textWrap = document.createElement("div");
+    textWrap.className = "bm-row-text";
     const title = document.createElement("span");
     title.className = "bm-title";
     title.textContent = bm.title.trim() || bm.url;
-    main.append(buildRowIcon(bm), title);
+    const subline = document.createElement("span");
+    subline.className = "bm-subline";
+    const subParts = [];
+    if (bm.domain) subParts.push(bm.domain);
+    if (bm.folderPath) subParts.push(bm.folderPath);
+    const added = formatDate(bm.dateAdded);
+    if (added) subParts.push(added);
+    subline.textContent = subParts.join(" · ");
+    textWrap.append(title, subline);
+    main.append(buildRowIcon(bm), textWrap);
 
     const meta = document.createElement("div");
     meta.className = "bm-meta";
-
-    if (bm.domain) {
-      const domBtn = document.createElement("button");
-      domBtn.type = "button";
-      domBtn.className = "chip-btn";
-      domBtn.textContent = bm.domain;
-      domBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.filter.domain =
-          state.filter.domain?.toLowerCase() === bm.domain.toLowerCase() ? null : bm.domain;
-        refreshBookmarks();
-      });
-      meta.appendChild(domBtn);
-    }
 
     for (const tag of bm.tags.slice(0, 3)) {
       const tBtn = document.createElement("button");
@@ -1659,9 +1712,9 @@ window.addEventListener("drop", async (e) => {
 
 const THEME_MODES = ["system", "dark", "light"];
 const THEME_LABELS = {
-  system: "Theme: System",
-  dark: "Theme: Dark",
-  light: "Theme: Light",
+  system: "System",
+  dark: "Dark",
+  light: "Light",
 };
 
 function applyTheme(mode) {
@@ -1976,6 +2029,17 @@ if (els.btnDbLock) {
       openAuthDialog("unlock");
     } catch (err) {
       setStatus(`Lock failed: ${err}`);
+    }
+  });
+}
+
+if (els.btnDbCompact) {
+  els.btnDbCompact.addEventListener("click", async () => {
+    try {
+      await invoke("compact_database");
+      setStatus("Compacted database");
+    } catch (err) {
+      setStatus(`Compact failed: ${err}`);
     }
   });
 }
