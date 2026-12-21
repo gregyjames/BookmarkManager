@@ -135,6 +135,7 @@ fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, Str
 #[serde(rename_all = "camelCase")]
 struct OverviewData {
     total_count: usize,
+    unfiled_count: usize,
     untagged_count: usize,
     folders: Vec<FolderRow>,
     tags: Vec<TagCount>,
@@ -291,10 +292,12 @@ fn get_overview(state: State<'_, AppState>) -> Result<OverviewData, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let conn = session.conn_mut()?;
     let (total_count, untagged_count) = db::count_bookmarks(conn).map_err(|e| e.to_string())?;
+    let unfiled_count = db::count_unfiled_bookmarks(conn).map_err(|e| e.to_string())?;
     let folders = db::list_folders(conn).map_err(|e| e.to_string())?;
     let tags = db::list_tags(conn).map_err(|e| e.to_string())?;
     Ok(OverviewData {
         total_count,
+        unfiled_count,
         untagged_count,
         folders,
         tags,

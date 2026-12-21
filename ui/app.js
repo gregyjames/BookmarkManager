@@ -2,6 +2,7 @@ const invoke = window.__TAURI__.core.invoke;
 
 const state = {
   totalCount: 0,
+  unfiledCount: 0,
   untaggedCount: 0,
   folders: [],
   expandedFolders: new Set(),
@@ -38,6 +39,7 @@ const state = {
 
 const els = {
   countAll: document.getElementById("count-all"),
+  countUnfiled: document.getElementById("count-unfiled"),
   countUntagged: document.getElementById("count-untagged"),
   countRecent: document.getElementById("count-recent"),
   btnNewFolder: document.getElementById("btn-new-folder"),
@@ -174,6 +176,7 @@ function resetDeleteConfirm() {
 async function loadOverview() {
   const data = await invoke("get_overview");
   state.totalCount = data.totalCount;
+  state.unfiledCount = data.unfiledCount ?? 0;
   state.untaggedCount = data.untaggedCount;
   state.folders = data.folders;
   state.tags = data.tags;
@@ -263,6 +266,7 @@ function subtreeIds(rootId) {
 
 function renderSidebar() {
   els.countAll.textContent = String(state.totalCount);
+  if (els.countUnfiled) els.countUnfiled.textContent = String(state.unfiledCount);
   els.countUntagged.textContent = String(state.untaggedCount);
   els.countRecent.textContent = String(Math.min(state.totalCount, 100));
 
@@ -1180,6 +1184,34 @@ document.querySelectorAll("[data-collection]").forEach((btn) => {
   });
 });
 
+const unfiledBtn = document.querySelector('[data-collection="unfiled"]');
+if (unfiledBtn) {
+  unfiledBtn.addEventListener("dragover", (e) => {
+    if (state.draggingBookmarkId != null) {
+      e.preventDefault();
+      unfiledBtn.classList.add("drop-target");
+    }
+  });
+  unfiledBtn.addEventListener("dragleave", () => {
+    unfiledBtn.classList.remove("drop-target");
+  });
+  unfiledBtn.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    unfiledBtn.classList.remove("drop-target");
+    const draggedBm = state.draggingBookmarkId;
+    state.draggingBookmarkId = null;
+    if (draggedBm != null) {
+      try {
+        await invoke("move_bookmark_to_folder", { bookmarkId: draggedBm, folderId: null });
+        setStatus("Moved bookmark to Unfiled");
+        await reloadAll();
+      } catch (err) {
+        setStatus(`Move failed: ${err}`);
+      }
+    }
+  });
+}
+
 els.searchInput.addEventListener("input", () => {
   state.filter.query = els.searchInput.value;
   refreshBookmarks();
@@ -1624,6 +1656,7 @@ function renderDbInfo(info) {
 
 function clearUiForLock() {
   state.totalCount = 0;
+  state.unfiledCount = 0;
   state.untaggedCount = 0;
   state.folders = [];
   state.tags = [];

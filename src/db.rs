@@ -12,6 +12,7 @@ use crate::error::AppError;
 pub enum CollectionFilter {
     #[default]
     All,
+    Unfiled,
     Untagged,
     Recent,
     Folder(i64),
@@ -418,6 +419,15 @@ pub fn extract_domain(url: &str) -> String {
         .unwrap_or_default()
 }
 
+pub fn count_unfiled_bookmarks(conn: &Connection) -> Result<usize, AppError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bookmarks WHERE folder_id IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(count as usize)
+}
+
 pub fn count_bookmarks(conn: &Connection) -> Result<(usize, usize), AppError> {
     let total: i64 = conn.query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get(0))?;
     let untagged: i64 = conn.query_row(
@@ -537,6 +547,13 @@ pub fn query_bookmarks(
              LEFT JOIN icons i ON i.id = b.icon_id
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
+        }
+        CollectionFilter::Unfiled => {
+            "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
+             FROM bookmarks b
+             LEFT JOIN icons i ON i.id = b.icon_id
+             WHERE b.folder_id IS NULL
+             ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
             "SELECT b.id, b.folder_id, b.title, b.url, i.uri, b.thumbnail_uri, b.date_added, b.last_modified
@@ -1612,5 +1629,49 @@ mod tests {
         let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
         let second = rows.iter().find(|r| r.id == second_id).unwrap();
         assert_eq!(second.icon_uri.as_deref(), Some("data:image/png;base64,hosticon"));
+    }
+
+    #[test]
+    fn unfiled_collection_filters_folderless_bookmarks() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let fid = create_folder(&conn, None, "Saved").unwrap();
+        create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "In folder".to_string(),
+                url: "https://example.com/in-folder".to_string(),
+                folder_id: Some(fid),
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        let unfiled_id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Loose link".to_string(),
+                url: "https://example.com/loose".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(count_unfiled_bookmarks(&conn).unwrap(), 1);
+        let unfiled = query_bookmarks(
+            &conn,
+            &BookmarkFilter {
+                collection: CollectionFilter::Unfiled,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(unfiled.len(), 1);
+        assert_eq!(unfiled[0].id, unfiled_id);
     }
 }
