@@ -1,95 +1,104 @@
 :root {
   color-scheme: light;
-  --canvas: #edf1f6;
-  --surface: #fbfcfe;
-  --surface-elevated: #ffffff;
-  --border: rgba(22, 32, 44, 0.09);
-  --border-strong: rgba(22, 32, 44, 0.16);
-  --ink: #16202c;
-  --muted: #5b6b7c;
-  --accent: #1e5eff;
-  --accent-hover: #174ed6;
-  --accent-wash: rgba(30, 94, 255, 0.1);
-  --accent-wash-hover: rgba(30, 94, 255, 0.16);
-  --row-hover: rgba(22, 32, 44, 0.04);
-  --danger: #c62828;
-  --danger-hover: #9e1b1b;
-  --input-focus-bg: #ffffff;
-  --drop-backdrop: rgba(237, 241, 246, 0.85);
-  --on-accent: #ffffff;
-  --stage-shadow: 0 8px 28px rgba(22, 32, 44, 0.06), 0 1px 2px rgba(22, 32, 44, 0.04);
-  --card-shadow: 0 1px 2px rgba(22, 32, 44, 0.05);
-  --card-shadow-hover: 0 10px 24px rgba(22, 32, 44, 0.09), 0 2px 4px rgba(22, 32, 44, 0.04);
-  --glow-bg: radial-gradient(640px circle at 50% 0%, rgba(30, 94, 255, 0.09), transparent 70%);
-  --tag-bg: #dce6fb;
-  --tag-bg-hover: #cddbfa;
-  --tag-border: #6e97f8;
-  --tag-ink: #2451c7;
-  --tag-x: rgba(36, 81, 199, 0.72);
+  --canvas: #F1F3EE;
+  --surface: #FAFBF8;
+  --surface-elevated: #FFFFFF;
+  --border: rgba(23, 32, 25, 0.09);
+  --border-strong: rgba(23, 32, 25, 0.17);
+  --ink: #172019;
+  --muted: #5D6B5F;
+  --accent: #2E5A38;
+  --accent-hover: #244A2D;
+  --accent-wash: rgba(46, 90, 56, 0.10);
+  --accent-wash-hover: rgba(46, 90, 56, 0.16);
+  --row-hover: rgba(23, 32, 25, 0.04);
+  --danger: #B8372E;
+  --danger-hover: #962A22;
+  --input-focus-bg: #FFFFFF;
+  --drop-backdrop: rgba(241, 243, 238, 0.86);
+  --on-accent: #FAFBF8;
+  --btn-primary-bg: #172019;
+  --btn-primary-hover: #28362B;
+  --btn-primary-ink: #FAFBF8;
+  --stage-shadow: 0 8px 28px rgba(23, 32, 25, 0.06), 0 1px 2px rgba(23, 32, 25, 0.04);
+  --card-shadow: 0 1px 2px rgba(23, 32, 25, 0.05);
+  --card-shadow-hover: 0 10px 24px rgba(23, 32, 25, 0.09), 0 2px 4px rgba(23, 32, 25, 0.04);
+  --glow-bg: radial-gradient(680px circle at 50% 0%, rgba(46, 90, 56, 0.08), transparent 72%);
+  --tag-bg: #E3EDE4;
+  --tag-bg-hover: #D4E4D6;
+  --tag-border: #9BBF9E;
+  --tag-ink: #244A2D;
+  --tag-x: rgba(36, 74, 45, 0.72);
 
-  --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
+  --font-ui: "Geist", "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Geist Mono", "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #0b0f15;
-  --surface: #121821;
-  --surface-elevated: #171f2b;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.15);
-  --ink: #e8eef6;
-  --muted: #8b9bb0;
-  --accent: #5b93ff;
-  --accent-hover: #7aa7ff;
-  --accent-wash: rgba(91, 147, 255, 0.15);
-  --accent-wash-hover: rgba(91, 147, 255, 0.24);
-  --row-hover: rgba(255, 255, 255, 0.045);
-  --danger: #f06565;
-  --danger-hover: #d94a4a;
-  --input-focus-bg: #1a2331;
-  --drop-backdrop: rgba(11, 15, 21, 0.85);
-  --on-accent: #ffffff;
-  --stage-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --card-shadow-hover: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --glow-bg: radial-gradient(640px circle at 50% 0%, rgba(91, 147, 255, 0.14), transparent 70%);
-  --tag-bg: #537fe7;
-  --tag-bg-hover: #648ef0;
-  --tag-border: transparent;
-  --tag-ink: #ffffff;
-  --tag-x: rgba(255, 255, 255, 0.78);
+  --canvas: #0E120F;
+  --surface: #141915;
+  --surface-elevated: #1C231D;
+  --border: rgba(238, 242, 236, 0.085);
+  --border-strong: rgba(238, 242, 236, 0.16);
+  --ink: #EEF2EC;
+  --muted: #96A395;
+  --accent: #8FB38A;
+  --accent-hover: #A4C49F;
+  --accent-wash: rgba(143, 179, 138, 0.14);
+  --accent-wash-hover: rgba(143, 179, 138, 0.22);
+  --row-hover: rgba(238, 242, 236, 0.045);
+  --danger: #E06C65;
+  --danger-hover: #C85750;
+  --input-focus-bg: #202821;
+  --drop-backdrop: rgba(14, 18, 15, 0.86);
+  --on-accent: #0E120F;
+  --btn-primary-bg: #EEF2EC;
+  --btn-primary-hover: #DCE5D9;
+  --btn-primary-ink: #0F1410;
+  --stage-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(238, 242, 236, 0.06);
+  --card-shadow: inset 0 1px 0 rgba(238, 242, 236, 0.05);
+  --card-shadow-hover: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(238, 242, 236, 0.09);
+  --glow-bg: radial-gradient(680px circle at 50% 0%, rgba(143, 179, 138, 0.09), transparent 72%);
+  --tag-bg: rgba(143, 179, 138, 0.16);
+  --tag-bg-hover: rgba(143, 179, 138, 0.25);
+  --tag-border: rgba(143, 179, 138, 0.34);
+  --tag-ink: #DCE8DA;
+  --tag-x: rgba(220, 232, 218, 0.72);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --canvas: #0b0f15;
-    --surface: #121821;
-    --surface-elevated: #171f2b;
-    --border: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.15);
-    --ink: #e8eef6;
-    --muted: #8b9bb0;
-    --accent: #5b93ff;
-    --accent-hover: #7aa7ff;
-    --accent-wash: rgba(91, 147, 255, 0.15);
-    --accent-wash-hover: rgba(91, 147, 255, 0.24);
-    --row-hover: rgba(255, 255, 255, 0.045);
-    --danger: #f06565;
-    --danger-hover: #d94a4a;
-    --input-focus-bg: #1a2331;
-    --drop-backdrop: rgba(11, 15, 21, 0.85);
-    --on-accent: #ffffff;
-    --stage-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    --card-shadow-hover: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-    --glow-bg: radial-gradient(640px circle at 50% 0%, rgba(91, 147, 255, 0.14), transparent 70%);
-    --tag-bg: #537fe7;
-    --tag-bg-hover: #648ef0;
-    --tag-border: transparent;
-    --tag-ink: #ffffff;
-    --tag-x: rgba(255, 255, 255, 0.78);
+    --canvas: #0E120F;
+    --surface: #141915;
+    --surface-elevated: #1C231D;
+    --border: rgba(238, 242, 236, 0.085);
+    --border-strong: rgba(238, 242, 236, 0.16);
+    --ink: #EEF2EC;
+    --muted: #96A395;
+    --accent: #8FB38A;
+    --accent-hover: #A4C49F;
+    --accent-wash: rgba(143, 179, 138, 0.14);
+    --accent-wash-hover: rgba(143, 179, 138, 0.22);
+    --row-hover: rgba(238, 242, 236, 0.045);
+    --danger: #E06C65;
+    --danger-hover: #C85750;
+    --input-focus-bg: #202821;
+    --drop-backdrop: rgba(14, 18, 15, 0.86);
+    --on-accent: #0E120F;
+    --btn-primary-bg: #EEF2EC;
+    --btn-primary-hover: #DCE5D9;
+    --btn-primary-ink: #0F1410;
+    --stage-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(238, 242, 236, 0.06);
+    --card-shadow: inset 0 1px 0 rgba(238, 242, 236, 0.05);
+    --card-shadow-hover: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(238, 242, 236, 0.09);
+    --glow-bg: radial-gradient(680px circle at 50% 0%, rgba(143, 179, 138, 0.09), transparent 72%);
+    --tag-bg: rgba(143, 179, 138, 0.16);
+    --tag-bg-hover: rgba(143, 179, 138, 0.25);
+    --tag-border: rgba(143, 179, 138, 0.34);
+    --tag-ink: #DCE8DA;
+    --tag-x: rgba(220, 232, 218, 0.72);
   }
 }
 
@@ -651,7 +660,10 @@ body {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+  transition: background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn:active {
@@ -659,13 +671,13 @@ body {
 }
 
 .btn-primary {
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 1px 2px rgba(30, 94, 255, 0.25);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  box-shadow: none;
 }
 
 .btn-primary:hover {
-  background: var(--accent-hover);
+  background: var(--btn-primary-hover);
 }
 
 .btn-ghost {
@@ -712,7 +724,7 @@ body {
 
 .btn-danger.confirming {
   background: var(--danger);
-  color: var(--on-accent);
+  color: #FFFFFF;
   padding: 4px 8px;
   border-radius: 5px;
 }
@@ -1303,7 +1315,7 @@ body {
 .auth-overlay {
   position: fixed;
   inset: 0;
-  background: var(--glow-bg), var(--canvas);
+  background: #4a4d44;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1312,24 +1324,29 @@ body {
 }
 
 .auth-card {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 390px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 24px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  box-shadow: var(--stage-shadow);
+  background: rgba(16, 20, 16, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+  color: #FFFFFF;
 }
 
 .auth-emblem {
   width: 40px;
   height: 40px;
   border-radius: 10px;
-  background: var(--accent-wash);
-  color: var(--accent);
+  background: rgba(143, 179, 138, 0.16);
+  color: #D2DCCE;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1340,13 +1357,57 @@ body {
   font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: var(--ink);
+  color: #FFFFFF;
 }
 
 .auth-desc {
   margin: 0;
   font-size: 13px;
-  color: var(--muted);
+  color: rgba(236, 242, 234, 0.78);
+}
+
+.auth-card .field-label {
+  color: rgba(236, 242, 234, 0.72);
+}
+
+.auth-card .field-input {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+.auth-card .field-input:focus {
+  border-color: #8FB38A;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 0 3px rgba(143, 179, 138, 0.22);
+}
+
+.auth-card .btn-primary {
+  background: #FFFFFF;
+  color: #0F1410;
+}
+
+.auth-card .btn-primary:hover {
+  background: #E7EFE4;
+}
+
+.auth-card .btn-ghost {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+.auth-card .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.auth-card .btn-link {
+  color: rgba(236, 242, 234, 0.78);
+}
+
+.auth-card .btn-link:hover {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .auth-actions {

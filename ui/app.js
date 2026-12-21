@@ -98,6 +98,7 @@ const els = {
   btnDbLock: document.getElementById("btn-db-lock"),
   btnDbDecrypt: document.getElementById("btn-db-decrypt"),
   authOverlay: document.getElementById("auth-overlay"),
+  authSceneHost: document.getElementById("auth-scene-host"),
   authForm: document.getElementById("auth-form"),
   authTitle: document.getElementById("auth-title"),
   authDesc: document.getElementById("auth-desc"),
@@ -1749,12 +1750,14 @@ function openAuthDialog(mode) {
   }
 
   els.authOverlay.classList.remove("hidden");
+  mountAuthScene();
   setTimeout(() => els.authPass.focus(), 0);
 }
 
 function closeAuthDialog() {
   authMode = null;
   els.authOverlay.classList.add("hidden");
+  unmountAuthScene();
   els.authPass.value = "";
   els.authPassConfirm.value = "";
 }
@@ -1787,9 +1790,8 @@ function removeRecentDb(path) {
   renderRecentDbs();
 }
 
-function mountWelcomeScene() {
-  const host = els.welcomeSceneHost;
-  if (!host || document.hidden || els.welcomeOverlay.classList.contains("hidden")) return;
+function mountSylvaScene(host, overlayEl) {
+  if (!host || !overlayEl || document.hidden || overlayEl.classList.contains("hidden")) return;
   if (host.querySelector("iframe")) return;
   host.dataset.state = "loading";
   const frame = document.createElement("iframe");
@@ -1804,18 +1806,35 @@ function mountWelcomeScene() {
   host.appendChild(frame);
 }
 
-function unmountWelcomeScene() {
-  const host = els.welcomeSceneHost;
+function unmountSylvaScene(host) {
   if (!host) return;
   host.innerHTML = "";
   host.dataset.state = "idle";
 }
 
+function mountWelcomeScene() {
+  mountSylvaScene(els.welcomeSceneHost, els.welcomeOverlay);
+}
+
+function unmountWelcomeScene() {
+  unmountSylvaScene(els.welcomeSceneHost);
+}
+
+function mountAuthScene() {
+  mountSylvaScene(els.authSceneHost, els.authOverlay);
+}
+
+function unmountAuthScene() {
+  unmountSylvaScene(els.authSceneHost);
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     unmountWelcomeScene();
-  } else if (!els.welcomeOverlay.classList.contains("hidden")) {
-    mountWelcomeScene();
+    unmountAuthScene();
+  } else {
+    if (!els.welcomeOverlay.classList.contains("hidden")) mountWelcomeScene();
+    if (!els.authOverlay.classList.contains("hidden")) mountAuthScene();
   }
 });
 
