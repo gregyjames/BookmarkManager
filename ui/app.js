@@ -647,17 +647,17 @@ function renderSidebar() {
   for (const t of state.tags.slice(0, 40)) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "nav-row tag-row";
+    btn.className = "sidebar-tag-pill";
     if (state.filter.tags.some((x) => x.toLowerCase() === t.name.toLowerCase())) {
       btn.classList.add("active");
     }
 
     const label = document.createElement("span");
     label.className = "nav-label";
-    label.textContent = `#${t.name}`;
+    label.textContent = t.name;
 
     const count = document.createElement("span");
-    count.className = "nav-count";
+    count.className = "sidebar-tag-count";
     count.textContent = String(t.bookmarkCount);
 
     btn.append(label, count);
@@ -811,7 +811,7 @@ function renderMain() {
       const tBtn = document.createElement("button");
       tBtn.type = "button";
       tBtn.className = "chip-btn tag-chip";
-      tBtn.textContent = `#${tag}`;
+      tBtn.textContent = tag;
       tBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         toggleTagFilter(tag);
@@ -920,7 +920,7 @@ function renderTagSuggestions() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "tag-suggestion";
-    btn.textContent = `#${name}`;
+    btn.textContent = name;
     btn.addEventListener("mousedown", (e) => {
       e.preventDefault();
       addTagFromInspector(name);
@@ -981,7 +981,9 @@ function renderInspector() {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "peek-tag";
-      chip.textContent = `#${tag} ×`;
+      const label = document.createElement("span");
+      label.textContent = tag;
+      chip.append(label, svgIcon("ic-x", "ico tag-x"));
       chip.addEventListener("click", () => {
         state.draft.tags = state.draft.tags.filter((t) => t !== tag);
         renderInspector();
@@ -1019,7 +1021,9 @@ function renderInspector() {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "peek-tag";
-    chip.textContent = `#${tag} ×`;
+    const label = document.createElement("span");
+    label.textContent = tag;
+    chip.append(label, svgIcon("ic-x", "ico tag-x"));
     chip.addEventListener("click", async () => {
       await invoke("remove_tag", { bookmarkId: bm.id, tag });
       await reloadAll();

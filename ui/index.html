@@ -84,7 +84,7 @@
 
         <section class="sidebar-section sidebar-section-grow">
           <h2 class="section-heading">TAGS</h2>
-          <div class="nav-list" id="tag-list"></div>
+          <div class="sidebar-tag-cloud" id="tag-list"></div>
         </section>
 
         <div class="sidebar-footer">
@@ -264,20 +264,20 @@
                 </div>
 
                 <div class="field-group">
-                  <span class="field-label">TAGS</span>
-                  <div id="insp-tags" class="peek-tags"></div>
+                  <label class="field-label" for="insp-tag-input">TAGS</label>
                   <div class="tag-input-wrap">
                     <input
                       id="insp-tag-input"
-                      class="field-input field-mono"
+                      class="field-input"
                       type="text"
-                      placeholder="+ Add tag…"
+                      placeholder="Add a tag…"
                       autocomplete="off"
                       spellcheck="false"
                       aria-label="Add tag"
                     />
                     <div id="tag-suggestions" class="tag-suggestions hidden" role="listbox"></div>
                   </div>
+                  <div id="insp-tags" class="peek-tags"></div>
                 </div>
 
                 <div class="inspector-footer">
