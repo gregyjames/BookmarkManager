@@ -78,6 +78,7 @@ const els = {
   btnOpen: document.getElementById("btn-open"),
   btnCancelCreate: document.getElementById("btn-cancel-create"),
   btnSaveCreate: document.getElementById("btn-save-create"),
+  btnTheme: document.getElementById("btn-theme"),
   statusBar: document.getElementById("status-bar"),
   dropOverlay: document.getElementById("drop-overlay"),
 };
@@ -1408,5 +1409,34 @@ window.addEventListener("drop", async (e) => {
     setStatus(`Import failed: ${err}`);
   }
 });
+
+const THEME_MODES = ["system", "dark", "light"];
+const THEME_LABELS = {
+  system: "Theme: System",
+  dark: "Theme: Dark",
+  light: "Theme: Light",
+};
+
+function applyTheme(mode) {
+  const safe = THEME_MODES.includes(mode) ? mode : "system";
+  if (safe === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = safe;
+  }
+  localStorage.setItem("bookmarks.theme", safe);
+  if (els.btnTheme) {
+    els.btnTheme.textContent = THEME_LABELS[safe];
+  }
+}
+
+applyTheme(localStorage.getItem("bookmarks.theme") || "system");
+if (els.btnTheme) {
+  els.btnTheme.addEventListener("click", () => {
+    const current = localStorage.getItem("bookmarks.theme") || "system";
+    const next = THEME_MODES[(THEME_MODES.indexOf(current) + 1) % THEME_MODES.length];
+    applyTheme(next);
+  });
+}
 
 reloadAll().catch((err) => setStatus(`Load error: ${err}`));

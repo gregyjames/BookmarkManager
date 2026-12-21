@@ -1,16 +1,63 @@
 :root {
+  color-scheme: light;
   --canvas: #eef2f6;
   --surface: #fafbfd;
   --border: #d8e0e8;
   --ink: #16202c;
   --muted: #5b6b7c;
   --accent: #1e5eff;
+  --accent-hover: #174ed6;
   --accent-wash: #e3ecfb;
+  --accent-wash-hover: #d3e1fa;
   --row-hover: #f1f5fa;
   --danger: #c62828;
+  --danger-hover: #9e1b1b;
+  --input-focus-bg: #ffffff;
+  --drop-backdrop: rgba(238, 242, 246, 0.85);
+  --on-accent: #ffffff;
 
   --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #11161d;
+  --surface: #171e27;
+  --border: #263140;
+  --ink: #e7edf5;
+  --muted: #8a9bb0;
+  --accent: #5b93ff;
+  --accent-hover: #7aa7ff;
+  --accent-wash: rgba(91, 147, 255, 0.16);
+  --accent-wash-hover: rgba(91, 147, 255, 0.25);
+  --row-hover: #1e2733;
+  --danger: #f06565;
+  --danger-hover: #d94a4a;
+  --input-focus-bg: #1c2430;
+  --drop-backdrop: rgba(17, 22, 29, 0.85);
+  --on-accent: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --canvas: #11161d;
+    --surface: #171e27;
+    --border: #263140;
+    --ink: #e7edf5;
+    --muted: #8a9bb0;
+    --accent: #5b93ff;
+    --accent-hover: #7aa7ff;
+    --accent-wash: rgba(91, 147, 255, 0.16);
+    --accent-wash-hover: rgba(91, 147, 255, 0.25);
+    --row-hover: #1e2733;
+    --danger: #f06565;
+    --danger-hover: #d94a4a;
+    --input-focus-bg: #1c2430;
+    --drop-backdrop: rgba(17, 22, 29, 0.85);
+    --on-accent: #ffffff;
+  }
 }
 
 * {
@@ -155,7 +202,7 @@ body {
   width: 100%;
   border: 1px solid var(--accent);
   border-radius: 5px;
-  background: #ffffff;
+  background: var(--input-focus-bg);
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: 12.5px;
@@ -195,12 +242,12 @@ body {
 .folder-del-btn.danger {
   border-color: transparent;
   background: var(--danger);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .folder-del-btn.danger:hover {
-  background: #9e1b1b;
-  color: #ffffff;
+  background: var(--danger-hover);
+  color: var(--on-accent);
 }
 
 .folder-del-btn.danger:hover {
@@ -341,10 +388,36 @@ body {
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
+.sidebar-footer {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.theme-toggle {
+  appearance: none;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.theme-toggle:hover {
+  background: var(--row-hover);
+  color: var(--ink);
+}
+
 .search-wrap:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-wash);
-  background: #ffffff;
+  background: var(--input-focus-bg);
 }
 
 .kbd-hint {
@@ -387,11 +460,11 @@ body {
 
 .btn-primary {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .btn-primary:hover {
-  background: #174ed6;
+  background: var(--accent-hover);
 }
 
 .btn-ghost {
@@ -432,7 +505,7 @@ body {
 }
 
 .btn-danger:hover {
-  color: #9e1b1b;
+  color: var(--danger-hover);
 }
 
 .lens-bar {
@@ -464,7 +537,7 @@ body {
 }
 
 .lens-chip:hover {
-  background: #d3e1fa;
+  background: var(--accent-wash-hover);
 }
 
 .stage-body {
@@ -793,7 +866,7 @@ body {
 .insp-title-input:focus {
   outline: none;
   border-color: var(--accent);
-  background: #ffffff;
+  background: var(--input-focus-bg);
   box-shadow: 0 0 0 2px var(--accent-wash);
 }
 
@@ -860,7 +933,7 @@ body {
 .field-input:focus {
   outline: none;
   border-color: var(--accent);
-  background: #ffffff;
+  background: var(--input-focus-bg);
   box-shadow: 0 0 0 2px var(--accent-wash);
 }
 
@@ -928,7 +1001,7 @@ body {
 
 .btn-danger.confirming {
   background: var(--danger);
-  color: #ffffff;
+  color: var(--on-accent);
   padding: 4px 8px;
   border-radius: 5px;
 }
@@ -945,7 +1018,7 @@ body {
 .drop-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(238, 242, 246, 0.85);
+  background: var(--drop-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
