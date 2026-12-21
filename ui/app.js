@@ -106,6 +106,7 @@ const els = {
   btnAuthOpenOther: document.getElementById("btn-auth-open-other"),
   btnAuthCancel: document.getElementById("btn-auth-cancel"),
   btnAuthSubmit: document.getElementById("btn-auth-submit"),
+  btnExtToken: document.getElementById("btn-ext-token"),
   btnTheme: document.getElementById("btn-theme"),
   statusBar: document.getElementById("status-bar"),
   dropOverlay: document.getElementById("drop-overlay"),
@@ -1794,6 +1795,24 @@ document.addEventListener("keydown", async (e) => {
     }
   }
 });
+
+if (els.btnExtToken) {
+  els.btnExtToken.addEventListener("click", async () => {
+    try {
+      const info = await invoke("get_bridge_info");
+      await navigator.clipboard.writeText(info.token);
+      setStatus(`Copied extension token (127.0.0.1:${info.port})`);
+    } catch (err) {
+      setStatus(`Could not copy token: ${err}`);
+    }
+  });
+}
+
+if (window.__TAURI__.event?.listen) {
+  window.__TAURI__.event.listen("bookmarks-changed", () => {
+    if (!dbInfo?.locked) reloadAll().catch(() => {});
+  });
+}
 
 async function initApp() {
   const info = await invoke("get_db_info");

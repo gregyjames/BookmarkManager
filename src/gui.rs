@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -8,6 +8,7 @@ use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::bridge;
 use crate::crypto;
 use crate::db::{
     self, BookmarkFilter, BookmarkRow, CreateBookmarkInput, FolderRow, TagCount,
@@ -17,7 +18,7 @@ use crate::firefox::{self, ImportStats};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
-enum DbMode {
+pub(crate) enum DbMode {
     Plain {
         conn: Connection,
     },
@@ -28,20 +29,20 @@ enum DbMode {
     EncryptedLocked,
 }
 
-struct DbSession {
+pub(crate) struct DbSession {
     path: String,
     mode: DbMode,
 }
 
 impl DbSession {
-    fn conn_mut(&mut self) -> Result<&mut Connection, String> {
+    pub(crate) fn conn_mut(&mut self) -> Result<&mut Connection, String> {
         match &mut self.mode {
             DbMode::Plain { conn } | DbMode::EncryptedUnlocked { conn, .. } => Ok(conn),
             DbMode::EncryptedLocked => Err("Database is locked.".to_string()),
         }
     }
 
-    fn flush_if_encrypted(&mut self) -> Result<(), String> {
+    pub(crate) fn flush_if_encrypted(&mut self) -> Result<(), String> {
         if let DbMode::EncryptedUnlocked { conn, passphrase } = &mut self.mode {
             crypto::save_encrypted_connection(conn, Path::new(&self.path), passphrase)
                 .map_err(|e| e.to_string())?;
@@ -49,7 +50,7 @@ impl DbSession {
         Ok(())
     }
 
-    fn info(&self) -> DbInfo {
+    pub(crate) fn info(&self) -> DbInfo {
         let name = Path::new(&self.path)
             .file_name()
             .and_then(|s| s.to_str())
@@ -70,16 +71,32 @@ impl DbSession {
 }
 
 struct AppState {
-    session: Mutex<DbSession>,
+    session: Arc<Mutex<DbSession>>,
+    bridge_token: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DbInfo {
+pub(crate) struct DbInfo {
     path: String,
     name: String,
     encrypted: bool,
     locked: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeInfo {
+    port: u16,
+    token: String,
+}
+
+#[tauri::command]
+fn get_bridge_info(state: State<'_, AppState>) -> BridgeInfo {
+    BridgeInfo {
+        port: bridge::BRIDGE_PORT,
+        token: state.bridge_token.clone(),
+    }
 }
 
 fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
@@ -480,18 +497,28 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
 
 pub fn launch_gui(db_path: String) {
     let mode = open_path_into_mode(Path::new(&db_path)).expect("failed to open database");
+    let session = Arc::new(Mutex::new(DbSession {
+        path: db_path,
+        mode,
+    }));
+    let bridge_token = bridge::load_or_create_token();
+    let session_for_bridge = Arc::clone(&session);
+    let token_for_bridge = bridge_token.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState {
-            session: Mutex::new(DbSession {
-                path: db_path,
-                mode,
-            }),
+            session,
+            bridge_token,
+        })
+        .setup(move |app| {
+            bridge::spawn_bridge(app.handle().clone(), session_for_bridge, token_for_bridge);
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_db_info,
+            get_bridge_info,
             pick_and_open_database,
             pick_and_create_database,
             unlock_database,

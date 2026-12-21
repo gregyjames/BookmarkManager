@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Save Bookmark</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup">
+      <header class="header">
+        <span class="heading">SAVE BOOKMARK</span>
+        <button id="btn-settings" class="icon-btn" type="button" title="Bridge settings" aria-label="Bridge settings">
+          ⚙
+        </button>
+      </header>
+
+      <section id="settings-panel" class="panel hidden">
+        <label class="field">
+          <span class="label">EXTENSION TOKEN</span>
+          <input id="input-token" type="password" placeholder="Paste token from app" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span class="label">PORT</span>
+          <input id="input-port" type="number" value="47821" min="1" max="65535" />
+        </label>
+        <div class="row-end">
+          <button id="btn-save-settings" class="btn btn-primary" type="button">Save &amp; connect</button>
+        </div>
+      </section>
+
+      <section id="state-panel" class="panel hidden">
+        <p id="state-message" class="state-message"></p>
+        <div class="row-end">
+          <button id="btn-retry" class="btn btn-ghost" type="button">Retry</button>
+        </div>
+      </section>
+
+      <form id="save-form" class="panel hidden">
+        <div class="identity">
+          <img id="tab-icon" class="favicon hidden" alt="" />
+          <span id="tab-mono" class="monogram">•</span>
+          <input id="input-title" class="title-input" type="text" placeholder="Title" aria-label="Title" />
+        </div>
+
+        <label class="field">
+          <span class="label">URL</span>
+          <input id="input-url" class="mono" type="url" required />
+        </label>
+
+        <label class="field">
+          <span class="label">FOLDER</span>
+          <select id="input-folder"></select>
+        </label>
+
+        <label class="field">
+          <span class="label">TAGS</span>
+          <input id="input-tags" class="mono" type="text" placeholder="rust, docs, video" autocomplete="off" />
+        </label>
+        <div id="tag-suggestions" class="tag-suggestions"></div>
+
+        <div id="form-status" class="form-status hidden"></div>
+
+        <div class="row-end">
+          <button id="btn-save" class="btn btn-primary" type="submit">Save bookmark</button>
+        </div>
+      </form>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

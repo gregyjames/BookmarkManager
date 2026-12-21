@@ -818,6 +818,27 @@ pub fn update_bookmark(
     Ok(propagated)
 }
 
+pub fn find_host_icon_id(conn: &Connection, host_url: &str) -> Result<Option<i64>, AppError> {
+    let target_domain = extract_domain(host_url);
+    if target_domain.is_empty() {
+        return Ok(None);
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT url, icon_id FROM bookmarks WHERE icon_id IS NOT NULL ORDER BY id DESC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    for row in rows {
+        let (url, icon_id) = row?;
+        if extract_domain(&url).eq_ignore_ascii_case(&target_domain) {
+            return Ok(Some(icon_id));
+        }
+    }
+    Ok(None)
+}
+
 pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result<i64, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
     let duplicate: Option<i64> = conn
@@ -835,7 +856,7 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
 
     let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(uri) => get_or_insert_icon(conn, uri)?,
-        None => None,
+        None => find_host_icon_id(conn, &valid_url)?,
     };
     let thumbnail_uri = input
         .thumbnail_uri
@@ -1555,5 +1576,41 @@ mod tests {
         move_bookmark_to_folder(&conn, bm, Some(f2)).unwrap();
         let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
         assert_eq!(rows[0].folder_id, Some(f2));
+    }
+
+    #[test]
+    fn create_bookmark_reuses_existing_host_icon() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "First".to_string(),
+                url: "https://example.com/one".to_string(),
+                folder_id: None,
+                icon_uri: Some("data:image/png;base64,hosticon".to_string()),
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let second_id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Second".to_string(),
+                url: "https://www.example.com/two".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
+        let second = rows.iter().find(|r| r.id == second_id).unwrap();
+        assert_eq!(second.icon_uri.as_deref(), Some("data:image/png;base64,hosticon"));
     }
 }

@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Bookmarks Manager Clipper",
+  "version": "0.1.0",
+  "description": "Save the current tab to your local Bookmarks Manager desktop app.",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": {
+    "default_title": "Save to Bookmarks Manager",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+B"
+      },
+      "description": "Open Bookmarks Manager clipper"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bookmarks-manager@local",
+      "strict_min_version": "109.0"
+    }
+  }
+}
