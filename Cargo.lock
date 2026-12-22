@@ -360,6 +360,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "url",
+ "zeroize",
 ]
 
 [[package]]

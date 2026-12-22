@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use zeroize::Zeroizing;
 
 use crate::bridge;
 use crate::crypto;
@@ -26,7 +27,8 @@ pub(crate) enum DbMode {
     },
     EncryptedUnlocked {
         conn: Connection,
-        passphrase: String,
+        passphrase: Zeroizing<String>,
+        derived_key: crypto::DerivedKey,
     },
     EncryptedLocked,
 }
@@ -46,8 +48,11 @@ impl DbSession {
     }
 
     pub(crate) fn flush_if_encrypted(&mut self) -> Result<(), String> {
-        if let DbMode::EncryptedUnlocked { conn, passphrase } = &mut self.mode {
-            crypto::save_encrypted_connection(conn, Path::new(&self.path), passphrase)
+        if let DbMode::EncryptedUnlocked {
+            conn, derived_key, ..
+        } = &mut self.mode
+        {
+            crypto::save_encrypted_connection_with_key(conn, Path::new(&self.path), derived_key)
                 .map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -213,10 +218,16 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
         session.path.clone()
     };
 
-    let conn = crypto::open_encrypted_connection(Path::new(&path_str), &passphrase)
-        .map_err(|e| e.to_string())?;
+    let passphrase = Zeroizing::new(passphrase);
+    let (conn, derived_key) =
+        crypto::open_encrypted_connection_with_key(Path::new(&path_str), passphrase.as_str())
+            .map_err(|e| e.to_string())?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    session.mode = DbMode::EncryptedUnlocked { conn, passphrase };
+    session.mode = DbMode::EncryptedUnlocked {
+        conn,
+        passphrase,
+        derived_key,
+    };
     Ok(session.info())
 }
 
@@ -246,13 +257,19 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
         crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
     };
 
-    let encrypted = crypto::encrypt_bytes(&plaintext, &passphrase).map_err(|e| e.to_string())?;
-    let mem_conn = crypto::load_sqlite_from_bytes(&plaintext).map_err(|e| e.to_string())?;
+    let passphrase = Zeroizing::new(passphrase);
+    let derived_key =
+        crypto::DerivedKey::derive_new(passphrase.as_str()).map_err(|e| e.to_string())?;
+    let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &derived_key)
+        .map_err(|e| e.to_string())?;
+    let mem_conn =
+        crypto::load_sqlite_from_bytes(plaintext.as_slice()).map_err(|e| e.to_string())?;
 
     // Replace on-disk connection with in-memory connection before atomic write.
     session.mode = DbMode::EncryptedUnlocked {
         conn: mem_conn,
         passphrase,
+        derived_key,
     };
     crypto::atomic_write(Path::new(&session.path), &encrypted).map_err(|e| e.to_string())?;
     Ok(session.info())
@@ -260,28 +277,32 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
 
 #[tauri::command]
 fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
+    let passphrase = Zeroizing::new(passphrase);
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let path = session.path.clone();
     let plaintext = match &mut session.mode {
         DbMode::EncryptedUnlocked {
             conn,
             passphrase: current,
+            ..
         } => {
-            if &passphrase != current {
+            if passphrase.as_str() != current.as_str() {
                 return Err("Incorrect passphrase.".to_string());
             }
             crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
         }
         DbMode::EncryptedLocked => {
             let raw = fs::read(&path).map_err(|e| e.to_string())?;
-            crypto::decrypt_bytes(&raw, &passphrase).map_err(|e| e.to_string())?
+            let (pt, _) = crypto::decrypt_bytes_with_key(&raw, passphrase.as_str())
+                .map_err(|e| e.to_string())?;
+            pt
         }
         DbMode::Unopened | DbMode::Plain { .. } => {
             return Err("Database is not encrypted.".to_string());
         }
     };
 
-    crypto::atomic_write(Path::new(&path), &plaintext).map_err(|e| e.to_string())?;
+    crypto::atomic_write(Path::new(&path), plaintext.as_slice()).map_err(|e| e.to_string())?;
     let conn = Connection::open(&path).map_err(|e| format!("failed to reopen database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
     session.mode = DbMode::Plain { conn };
@@ -297,25 +318,37 @@ fn change_passphrase(
     if new_passphrase.is_empty() {
         return Err("New passphrase cannot be empty.".to_string());
     }
+    let current_passphrase = Zeroizing::new(current_passphrase);
+    let new_passphrase = Zeroizing::new(new_passphrase);
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let path = session.path.clone();
     match &mut session.mode {
-        DbMode::EncryptedUnlocked { conn, passphrase } => {
-            if current_passphrase != *passphrase {
+        DbMode::EncryptedUnlocked {
+            conn,
+            passphrase,
+            derived_key,
+        } => {
+            if current_passphrase.as_str() != passphrase.as_str() {
                 return Err("Incorrect current passphrase.".to_string());
             }
             let plaintext = crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?;
-            let encrypted =
-                crypto::encrypt_bytes(&plaintext, &new_passphrase).map_err(|e| e.to_string())?;
+            let new_key = crypto::DerivedKey::derive_new(new_passphrase.as_str())
+                .map_err(|e| e.to_string())?;
+            let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &new_key)
+                .map_err(|e| e.to_string())?;
             crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
             *passphrase = new_passphrase;
+            *derived_key = new_key;
         }
         DbMode::EncryptedLocked => {
             let raw = fs::read(&path).map_err(|e| e.to_string())?;
-            let plaintext =
-                crypto::decrypt_bytes(&raw, &current_passphrase).map_err(|e| e.to_string())?;
-            let encrypted =
-                crypto::encrypt_bytes(&plaintext, &new_passphrase).map_err(|e| e.to_string())?;
+            let (plaintext, _) =
+                crypto::decrypt_bytes_with_key(&raw, current_passphrase.as_str())
+                    .map_err(|e| e.to_string())?;
+            let new_key = crypto::DerivedKey::derive_new(new_passphrase.as_str())
+                .map_err(|e| e.to_string())?;
+            let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &new_key)
+                .map_err(|e| e.to_string())?;
             crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
         }
         DbMode::Unopened | DbMode::Plain { .. } => {

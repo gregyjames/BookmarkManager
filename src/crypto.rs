@@ -9,6 +9,7 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, MAIN_DB};
+use zeroize::Zeroizing;
 
 use crate::db;
 use crate::error::AppError;
@@ -29,24 +30,42 @@ pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     Ok(n == MAGIC_V2.len() && (&buf == MAGIC_V2 || &buf == MAGIC_V1))
 }
 
-fn derive_key(passphrase: &str, salt: &[u8; SALT_LEN]) -> Result<[u8; 32], AppError> {
-    let mut key = [0u8; 32];
-    Argon2::default()
-        .hash_password_into(passphrase.as_bytes(), salt, &mut key)
-        .map_err(|e| AppError::InvalidInput(format!("Key derivation failed: {e}")))?;
-    Ok(key)
+pub struct DerivedKey {
+    salt: [u8; SALT_LEN],
+    key: Zeroizing<[u8; 32]>,
 }
 
-pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
-    if passphrase.is_empty() {
-        return Err(AppError::InvalidInput(
-            "Passphrase cannot be empty.".to_string(),
-        ));
+impl DerivedKey {
+    pub fn derive_new(passphrase: &str) -> Result<Self, AppError> {
+        if passphrase.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Passphrase cannot be empty.".to_string(),
+            ));
+        }
+        let mut salt = [0u8; SALT_LEN];
+        getrandom::getrandom(&mut salt)
+            .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
+        Self::derive_with_salt(passphrase, salt)
     }
-    let mut salt = [0u8; SALT_LEN];
+
+    pub fn derive_with_salt(passphrase: &str, salt: [u8; SALT_LEN]) -> Result<Self, AppError> {
+        let mut key = Zeroizing::new([0u8; 32]);
+        Argon2::default()
+            .hash_password_into(passphrase.as_bytes(), &salt, key.as_mut())
+            .map_err(|e| AppError::InvalidInput(format!("Key derivation failed: {e}")))?;
+        Ok(Self { salt, key })
+    }
+
+    pub fn salt(&self) -> &[u8; SALT_LEN] {
+        &self.salt
+    }
+}
+
+pub fn encrypt_bytes_with_key(
+    plaintext: &[u8],
+    derived: &DerivedKey,
+) -> Result<Vec<u8>, AppError> {
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    getrandom::getrandom(&mut salt)
-        .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
     getrandom::getrandom(&mut nonce_bytes)
         .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
 
@@ -54,12 +73,13 @@ pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppE
     encoder
         .write_all(plaintext)
         .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?;
-    let compressed = encoder
-        .finish()
-        .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?;
+    let compressed = Zeroizing::new(
+        encoder
+            .finish()
+            .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?,
+    );
 
-    let key = derive_key(passphrase, &salt)?;
-    let cipher = XChaCha20Poly1305::new((&key).into());
+    let cipher = XChaCha20Poly1305::new(derived.key.as_ref().into());
     let nonce = XNonce::from_slice(&nonce_bytes);
     let ciphertext = cipher
         .encrypt(nonce, compressed.as_slice())
@@ -67,13 +87,21 @@ pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppE
 
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
     out.extend_from_slice(MAGIC_V2);
-    out.extend_from_slice(&salt);
+    out.extend_from_slice(&derived.salt);
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);
     Ok(out)
 }
 
-pub fn decrypt_bytes(data: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
+pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
+    let derived = DerivedKey::derive_new(passphrase)?;
+    encrypt_bytes_with_key(plaintext, &derived)
+}
+
+pub fn decrypt_bytes_with_key(
+    data: &[u8],
+    passphrase: &str,
+) -> Result<(Zeroizing<Vec<u8>>, DerivedKey), AppError> {
     if data.len() < HEADER_LEN {
         return Err(AppError::InvalidInput(
             "File is not a valid encrypted bookmarks database.".to_string(),
@@ -93,22 +121,29 @@ pub fn decrypt_bytes(data: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError>
     let nonce = XNonce::from_slice(&data[nonce_start..HEADER_LEN]);
     let ciphertext = &data[HEADER_LEN..];
 
-    let key = derive_key(passphrase, &salt)?;
-    let cipher = XChaCha20Poly1305::new((&key).into());
-    let decrypted = cipher
-        .decrypt(nonce, ciphertext)
-        .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))?;
+    let derived = DerivedKey::derive_with_salt(passphrase, salt)?;
+    let cipher = XChaCha20Poly1305::new(derived.key.as_ref().into());
+    let decrypted = Zeroizing::new(
+        cipher
+            .decrypt(nonce, ciphertext)
+            .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))?,
+    );
 
     if is_v2 {
-        let mut decoder = ZlibDecoder::new(Cursor::new(&decrypted));
-        let mut plaintext = Vec::new();
+        let mut decoder = ZlibDecoder::new(Cursor::new(decrypted.as_slice()));
+        let mut plaintext = Zeroizing::new(Vec::new());
         decoder
             .read_to_end(&mut plaintext)
             .map_err(|e| AppError::InvalidInput(format!("Decompression failed: {e}")))?;
-        Ok(plaintext)
+        Ok((plaintext, derived))
     } else {
-        Ok(decrypted)
+        Ok((decrypted, derived))
     }
+}
+
+pub fn decrypt_bytes(data: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
+    let (plaintext, _) = decrypt_bytes_with_key(data, passphrase)?;
+    Ok(plaintext.to_vec())
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
@@ -135,7 +170,7 @@ pub fn load_sqlite_from_bytes(plaintext: &[u8]) -> Result<Connection, AppError> 
     Ok(conn)
 }
 
-pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Vec<u8>, AppError> {
+pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Zeroizing<Vec<u8>>, AppError> {
     let freelist: i64 = conn
         .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
         .unwrap_or(0);
@@ -143,13 +178,32 @@ pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Vec<u8>, AppError
         let _ = conn.execute_batch("VACUUM;");
     }
     let data = conn.serialize(MAIN_DB)?;
-    Ok(data.to_vec())
+    Ok(Zeroizing::new(data.to_vec()))
+}
+
+pub fn open_encrypted_connection_with_key(
+    path: &Path,
+    passphrase: &str,
+) -> Result<(Connection, DerivedKey), AppError> {
+    let raw = fs::read(path)?;
+    let (plaintext, derived) = decrypt_bytes_with_key(&raw, passphrase)?;
+    let conn = load_sqlite_from_bytes(plaintext.as_slice())?;
+    Ok((conn, derived))
 }
 
 pub fn open_encrypted_connection(path: &Path, passphrase: &str) -> Result<Connection, AppError> {
-    let raw = fs::read(path)?;
-    let plaintext = decrypt_bytes(&raw, passphrase)?;
-    load_sqlite_from_bytes(&plaintext)
+    let (conn, _) = open_encrypted_connection_with_key(path, passphrase)?;
+    Ok(conn)
+}
+
+pub fn save_encrypted_connection_with_key(
+    conn: &mut Connection,
+    path: &Path,
+    derived: &DerivedKey,
+) -> Result<(), AppError> {
+    let plaintext = serialize_sqlite_bytes(conn)?;
+    let encrypted = encrypt_bytes_with_key(plaintext.as_slice(), derived)?;
+    atomic_write(path, &encrypted)
 }
 
 pub fn save_encrypted_connection(
@@ -157,9 +211,8 @@ pub fn save_encrypted_connection(
     path: &Path,
     passphrase: &str,
 ) -> Result<(), AppError> {
-    let plaintext = serialize_sqlite_bytes(conn)?;
-    let encrypted = encrypt_bytes(&plaintext, passphrase)?;
-    atomic_write(path, &encrypted)
+    let derived = DerivedKey::derive_new(passphrase)?;
+    save_encrypted_connection_with_key(conn, path, &derived)
 }
 
 #[cfg(test)]
@@ -183,8 +236,8 @@ mod tests {
         let passphrase = "legacy-password";
         let salt = [7u8; SALT_LEN];
         let nonce_bytes = [3u8; NONCE_LEN];
-        let key = derive_key(passphrase, &salt).unwrap();
-        let cipher = XChaCha20Poly1305::new((&key).into());
+        let derived = DerivedKey::derive_with_salt(passphrase, salt).unwrap();
+        let cipher = XChaCha20Poly1305::new(derived.key.as_ref().into());
         let ct = cipher
             .encrypt(XNonce::from_slice(&nonce_bytes), msg.as_ref())
             .unwrap();
@@ -230,7 +283,7 @@ mod tests {
             raw_sqlite.len()
         );
         let decrypted = decrypt_bytes(&encrypted, "compress-pass").unwrap();
-        assert_eq!(decrypted, raw_sqlite);
+        assert_eq!(decrypted.as_slice(), raw_sqlite.as_slice());
     }
 
     #[test]
@@ -300,5 +353,66 @@ mod tests {
         let reopened = load_sqlite_from_bytes(&decrypt_bytes(&enc_new, "new-pass").unwrap()).unwrap();
         let (total, _) = db::count_bookmarks(&reopened).unwrap();
         assert_eq!(total, 1);
+    }
+
+    #[test]
+    fn cached_derived_key_reuses_salt_rotates_nonce_and_roundtrips() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bookmarks_cached_key_test_{}.db",
+            std::process::id()
+        ));
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        db::create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "First".to_string(),
+                url: "https://example.com/first".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let derived = DerivedKey::derive_new("cached-pass").unwrap();
+        save_encrypted_connection_with_key(&mut conn, &tmp, &derived).unwrap();
+        let first_bytes = fs::read(&tmp).unwrap();
+
+        db::create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Second".to_string(),
+                url: "https://example.com/second".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        save_encrypted_connection_with_key(&mut conn, &tmp, &derived).unwrap();
+        let second_bytes = fs::read(&tmp).unwrap();
+
+        let salt_start = MAGIC_V2.len();
+        let nonce_start = salt_start + SALT_LEN;
+        assert_eq!(
+            &first_bytes[salt_start..nonce_start],
+            &second_bytes[salt_start..nonce_start],
+            "cached key should reuse salt across saves"
+        );
+        assert_eq!(&first_bytes[salt_start..nonce_start], derived.salt());
+        assert_ne!(
+            &first_bytes[nonce_start..HEADER_LEN],
+            &second_bytes[nonce_start..HEADER_LEN],
+            "each save must use a fresh random nonce"
+        );
+
+        let reopened = open_encrypted_connection(&tmp, "cached-pass").unwrap();
+        let (total, _) = db::count_bookmarks(&reopened).unwrap();
+        assert_eq!(total, 2);
+
+        let _ = fs::remove_file(&tmp);
     }
 }
