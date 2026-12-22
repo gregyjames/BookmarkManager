@@ -289,6 +289,43 @@ fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
 }
 
 #[tauri::command]
+fn change_passphrase(
+    state: State<'_, AppState>,
+    current_passphrase: String,
+    new_passphrase: String,
+) -> Result<DbInfo, String> {
+    if new_passphrase.is_empty() {
+        return Err("New passphrase cannot be empty.".to_string());
+    }
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let path = session.path.clone();
+    match &mut session.mode {
+        DbMode::EncryptedUnlocked { conn, passphrase } => {
+            if current_passphrase != *passphrase {
+                return Err("Incorrect current passphrase.".to_string());
+            }
+            let plaintext = crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?;
+            let encrypted =
+                crypto::encrypt_bytes(&plaintext, &new_passphrase).map_err(|e| e.to_string())?;
+            crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
+            *passphrase = new_passphrase;
+        }
+        DbMode::EncryptedLocked => {
+            let raw = fs::read(&path).map_err(|e| e.to_string())?;
+            let plaintext =
+                crypto::decrypt_bytes(&raw, &current_passphrase).map_err(|e| e.to_string())?;
+            let encrypted =
+                crypto::encrypt_bytes(&plaintext, &new_passphrase).map_err(|e| e.to_string())?;
+            crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
+        }
+        DbMode::Unopened | DbMode::Plain { .. } => {
+            return Err("Database is not encrypted.".to_string());
+        }
+    }
+    Ok(session.info())
+}
+
+#[tauri::command]
 fn get_overview(state: State<'_, AppState>) -> Result<OverviewData, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let conn = session.conn_mut()?;
@@ -641,6 +678,7 @@ pub fn launch_gui(db_path: Option<String>) {
             lock_database,
             encrypt_database,
             decrypt_database,
+            change_passphrase,
             get_overview,
             query_bookmarks,
             pick_and_import_firefox_json,

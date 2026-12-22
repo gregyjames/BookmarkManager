@@ -103,6 +103,9 @@ const els = {
   btnDbNew: document.getElementById("btn-db-new"),
   btnDbEncrypt: document.getElementById("btn-db-encrypt"),
   btnDbLock: document.getElementById("btn-db-lock"),
+  btnDbChangePass: document.getElementById("btn-db-change-pass"),
+  btnDbAutolock: document.getElementById("btn-db-autolock"),
+  dbAutolockVal: document.getElementById("db-autolock-val"),
   btnDbDecrypt: document.getElementById("btn-db-decrypt"),
   btnDbCompact: document.getElementById("btn-db-compact"),
   btnDbExportHtml: document.getElementById("btn-db-export-html"),
@@ -111,6 +114,9 @@ const els = {
   authForm: document.getElementById("auth-form"),
   authTitle: document.getElementById("auth-title"),
   authDesc: document.getElementById("auth-desc"),
+  authCurrentPassWrap: document.getElementById("auth-current-pass-wrap"),
+  authCurrentPass: document.getElementById("auth-current-pass"),
+  authPassLabel: document.getElementById("auth-pass-label"),
   authPass: document.getElementById("auth-pass"),
   authPassConfirmWrap: document.getElementById("auth-pass-confirm-wrap"),
   authPassConfirm: document.getElementById("auth-pass-confirm"),
@@ -1802,7 +1808,14 @@ function renderDbInfo(info) {
   }
   els.btnDbEncrypt.classList.toggle("hidden", !info.opened || info.encrypted);
   els.btnDbLock.classList.toggle("hidden", !info.opened || !info.encrypted || info.locked);
+  if (els.btnDbChangePass) {
+    els.btnDbChangePass.classList.toggle("hidden", !info.opened || !info.encrypted || info.locked);
+  }
+  if (els.btnDbAutolock) {
+    els.btnDbAutolock.classList.toggle("hidden", !info.opened || !info.encrypted || info.locked);
+  }
   els.btnDbDecrypt.classList.toggle("hidden", !info.opened || !info.encrypted);
+  renderAutoLockLabel();
 }
 
 function clearUiForLock() {
@@ -1820,6 +1833,9 @@ function clearUiForLock() {
 
 function openAuthDialog(mode) {
   authMode = mode;
+  if (els.authCurrentPass) els.authCurrentPass.value = "";
+  if (els.authCurrentPassWrap) els.authCurrentPassWrap.classList.add("hidden");
+  if (els.authPassLabel) els.authPassLabel.textContent = "PASSPHRASE";
   els.authPass.value = "";
   els.authPassConfirm.value = "";
   els.authError.classList.add("hidden");
@@ -1839,6 +1855,15 @@ function openAuthDialog(mode) {
     els.btnAuthOpenOther.classList.add("hidden");
     els.btnAuthCancel.classList.remove("hidden");
     els.btnAuthSubmit.textContent = "Encrypt";
+  } else if (mode === "change") {
+    els.authTitle.textContent = "Change passphrase";
+    els.authDesc.textContent = "Enter your current passphrase and choose a new one.";
+    if (els.authCurrentPassWrap) els.authCurrentPassWrap.classList.remove("hidden");
+    if (els.authPassLabel) els.authPassLabel.textContent = "NEW PASSPHRASE";
+    els.authPassConfirmWrap.classList.remove("hidden");
+    els.btnAuthOpenOther.classList.add("hidden");
+    els.btnAuthCancel.classList.remove("hidden");
+    els.btnAuthSubmit.textContent = "Change passphrase";
   } else if (mode === "decrypt") {
     els.authTitle.textContent = "Decrypt database";
     els.authDesc.textContent = "Enter your passphrase to write this database back as plain SQLite.";
@@ -1850,13 +1875,20 @@ function openAuthDialog(mode) {
 
   els.authOverlay.classList.remove("hidden");
   syncSylvaBackdrop();
-  setTimeout(() => els.authPass.focus(), 0);
+  setTimeout(() => {
+    if (mode === "change" && els.authCurrentPass) {
+      els.authCurrentPass.focus();
+    } else {
+      els.authPass.focus();
+    }
+  }, 0);
 }
 
 function closeAuthDialog() {
   authMode = null;
   els.authOverlay.classList.add("hidden");
   syncSylvaBackdrop();
+  if (els.authCurrentPass) els.authCurrentPass.value = "";
   els.authPass.value = "";
   els.authPassConfirm.value = "";
 }
@@ -2075,19 +2107,91 @@ if (els.btnDbDecrypt) {
   });
 }
 
+const AUTO_LOCK_KEY = "bookmarks.autoLockMinutes";
+const AUTO_LOCK_OPTIONS = [15, 30, 60, 0, 5];
+let autoLockMinutes = (() => {
+  const stored = localStorage.getItem(AUTO_LOCK_KEY);
+  const parsed = stored == null ? 15 : Number(stored);
+  return AUTO_LOCK_OPTIONS.includes(parsed) ? parsed : 15;
+})();
+let lastActivityAt = Date.now();
+let lastTickAt = Date.now();
+let isLocking = false;
+
+function renderAutoLockLabel() {
+  if (!els.dbAutolockVal) return;
+  els.dbAutolockVal.textContent = autoLockMinutes > 0 ? `${autoLockMinutes}m` : "Off";
+}
+
+async function lockVault(reason) {
+  if (!dbInfo?.encrypted || dbInfo?.locked || isLocking) return;
+  isLocking = true;
+  try {
+    const info = await invoke("lock_database");
+    renderDbInfo(info);
+    clearUiForLock();
+    openAuthDialog("unlock");
+    if (reason) {
+      els.authDesc.textContent = reason;
+    }
+  } catch (err) {
+    setStatus(`Lock failed: ${err}`);
+  } finally {
+    isLocking = false;
+  }
+}
+
 if (els.btnDbLock) {
   els.btnDbLock.addEventListener("click", async () => {
     setDbMenuOpen(false);
-    try {
-      const info = await invoke("lock_database");
-      renderDbInfo(info);
-      clearUiForLock();
-      openAuthDialog("unlock");
-    } catch (err) {
-      setStatus(`Lock failed: ${err}`);
-    }
+    await lockVault();
   });
 }
+
+if (els.btnDbChangePass) {
+  els.btnDbChangePass.addEventListener("click", () => {
+    setDbMenuOpen(false);
+    openAuthDialog("change");
+  });
+}
+
+if (els.btnDbAutolock) {
+  els.btnDbAutolock.addEventListener("click", () => {
+    const idx = AUTO_LOCK_OPTIONS.indexOf(autoLockMinutes);
+    autoLockMinutes = AUTO_LOCK_OPTIONS[(idx + 1) % AUTO_LOCK_OPTIONS.length];
+    localStorage.setItem(AUTO_LOCK_KEY, String(autoLockMinutes));
+    renderAutoLockLabel();
+    lastActivityAt = Date.now();
+    setStatus(
+      autoLockMinutes > 0
+        ? `Auto-lock set to ${autoLockMinutes} min`
+        : "Auto-lock disabled"
+    );
+  });
+}
+
+let activityThrottled = 0;
+function markActivity() {
+  const now = Date.now();
+  if (now - activityThrottled < 1000) return;
+  activityThrottled = now;
+  lastActivityAt = now;
+}
+for (const evt of ["mousemove", "mousedown", "keydown", "wheel", "touchstart", "focus"]) {
+  window.addEventListener(evt, markActivity, { passive: true });
+}
+
+setInterval(() => {
+  const now = Date.now();
+  const jumped = now - lastTickAt > 30_000;
+  lastTickAt = now;
+  if (!dbInfo?.encrypted || dbInfo?.locked || autoLockMinutes <= 0) return;
+  if (jumped) {
+    lockVault("Locked after system sleep.");
+  } else if (now - lastActivityAt >= autoLockMinutes * 60_000) {
+    lockVault("Locked due to inactivity.");
+  }
+}, 10_000);
 
 if (els.btnDbCompact) {
   els.btnDbCompact.addEventListener("click", async () => {
@@ -2136,8 +2240,14 @@ els.authForm.addEventListener("submit", async (e) => {
     els.authError.classList.remove("hidden");
     return;
   }
-  if (authMode === "encrypt" && passphrase !== els.authPassConfirm.value) {
+  if ((authMode === "encrypt" || authMode === "change") && passphrase !== els.authPassConfirm.value) {
     els.authError.textContent = "Passphrases do not match.";
+    els.authError.classList.remove("hidden");
+    return;
+  }
+  const currentPassphrase = els.authCurrentPass ? els.authCurrentPass.value : "";
+  if (authMode === "change" && !currentPassphrase) {
+    els.authError.textContent = "Enter your current passphrase.";
     els.authError.classList.remove("hidden");
     return;
   }
@@ -2147,15 +2257,26 @@ els.authForm.addEventListener("submit", async (e) => {
   try {
     if (authMode === "unlock") {
       const info = await invoke("unlock_database", { passphrase });
+      lastActivityAt = Date.now();
       renderDbInfo(info);
       closeAuthDialog();
       await reloadAll();
       setStatus("Unlocked database");
     } else if (authMode === "encrypt") {
       const info = await invoke("encrypt_database", { passphrase });
+      lastActivityAt = Date.now();
       renderDbInfo(info);
       closeAuthDialog();
       setStatus("Database encrypted");
+    } else if (authMode === "change") {
+      const info = await invoke("change_passphrase", {
+        currentPassphrase,
+        newPassphrase: passphrase,
+      });
+      lastActivityAt = Date.now();
+      renderDbInfo(info);
+      closeAuthDialog();
+      setStatus("Passphrase updated");
     } else if (authMode === "decrypt") {
       const info = await invoke("decrypt_database", { passphrase });
       renderDbInfo(info);
@@ -2175,10 +2296,7 @@ document.addEventListener("keydown", async (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
     if (dbInfo?.encrypted && !dbInfo?.locked) {
       e.preventDefault();
-      const info = await invoke("lock_database");
-      renderDbInfo(info);
-      clearUiForLock();
-      openAuthDialog("unlock");
+      await lockVault();
     }
   }
 });

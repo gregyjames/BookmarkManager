@@ -273,4 +273,32 @@ mod tests {
 
         let _ = fs::remove_file(&tmp);
     }
+
+    #[test]
+    fn reencrypt_with_new_passphrase_invalidates_old_passphrase() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        db::create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Rotated".to_string(),
+                url: "https://example.com/rotated".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let plaintext = serialize_sqlite_bytes(&mut conn).unwrap();
+        let enc_old = encrypt_bytes(&plaintext, "old-pass").unwrap();
+        let dec = decrypt_bytes(&enc_old, "old-pass").unwrap();
+        let enc_new = encrypt_bytes(&dec, "new-pass").unwrap();
+
+        assert!(decrypt_bytes(&enc_new, "old-pass").is_err());
+        let reopened = load_sqlite_from_bytes(&decrypt_bytes(&enc_new, "new-pass").unwrap()).unwrap();
+        let (total, _) = db::count_bookmarks(&reopened).unwrap();
+        assert_eq!(total, 1);
+    }
 }

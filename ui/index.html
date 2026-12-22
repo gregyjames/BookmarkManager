@@ -129,6 +129,15 @@
                   <span>Lock database</span>
                   <span class="db-menu-kbd">⌘L</span>
                 </button>
+                <button id="btn-db-change-pass" class="db-menu-item hidden" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-key" /></svg>
+                  <span>Change passphrase…</span>
+                </button>
+                <button id="btn-db-autolock" class="db-menu-item hidden" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-recent" /></svg>
+                  <span>Auto-lock</span>
+                  <span id="db-autolock-val" class="db-menu-kbd">15m</span>
+                </button>
                 <button id="btn-db-decrypt" class="db-menu-item hidden" type="button" role="menuitem">
                   <svg class="ico ico-sm"><use href="#ic-unlock" /></svg>
                   <span>Decrypt database…</span>
@@ -433,8 +442,12 @@
         </div>
         <h2 id="auth-title" class="auth-title">Unlock database</h2>
         <p id="auth-desc" class="auth-desc">Enter your passphrase to unlock this database.</p>
+        <div id="auth-current-pass-wrap" class="field-group hidden">
+          <label class="field-label" for="auth-current-pass">CURRENT PASSPHRASE</label>
+          <input id="auth-current-pass" class="field-input" type="password" autocomplete="current-password" />
+        </div>
         <div class="field-group">
-          <label class="field-label" for="auth-pass">PASSPHRASE</label>
+          <label id="auth-pass-label" class="field-label" for="auth-pass">PASSPHRASE</label>
           <input id="auth-pass" class="field-input" type="password" autocomplete="current-password" required />
         </div>
         <div id="auth-pass-confirm-wrap" class="field-group hidden">
