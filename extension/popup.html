@@ -9,7 +9,10 @@
   <body>
     <div class="popup">
       <header class="header">
-        <span class="heading">SAVE BOOKMARK</span>
+        <div class="header-left">
+          <span id="popup-heading" class="heading">SAVE BOOKMARK</span>
+          <span id="saved-badge" class="saved-badge hidden">SAVED</span>
+        </div>
         <button id="btn-settings" class="icon-btn" type="button" title="Bridge settings" aria-label="Bridge settings">
           ⚙
         </button>
@@ -61,8 +64,31 @@
 
         <div id="form-status" class="form-status hidden"></div>
 
-        <div class="row-end">
+        <div class="row-between">
+          <button id="btn-remove" class="btn btn-danger hidden" type="button">Remove</button>
           <button id="btn-save" class="btn btn-primary" type="submit">Save bookmark</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <button id="btn-window-toggle" class="btn btn-ghost btn-full" type="button">
+          Save all tabs in window…
+        </button>
+
+        <div id="window-panel" class="window-panel hidden">
+          <label class="field">
+            <span class="label">FOLDER NAME</span>
+            <input id="input-window-folder" type="text" placeholder="Window — YYYY-MM-DD HH:MM" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span class="label">TAGS (OPTIONAL)</span>
+            <input id="input-window-tags" class="mono" type="text" placeholder="session, research" autocomplete="off" />
+          </label>
+          <div id="window-status" class="form-status hidden"></div>
+          <div class="row-end">
+            <button id="btn-window-cancel" class="btn btn-ghost" type="button">Cancel</button>
+            <button id="btn-window-save" class="btn btn-primary" type="button">Save all tabs</button>
+          </div>
         </div>
       </form>
     </div>

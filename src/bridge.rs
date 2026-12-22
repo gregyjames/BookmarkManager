@@ -6,16 +6,20 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
+use url::Url;
 
-use crate::db::{self, CreateBookmarkInput, UpdateBookmarkInput};
+use crate::db::{
+    self, BookmarkFilter, CollectionFilter, CreateBookmarkInput, UpdateBookmarkInput,
+};
 use crate::favicon;
 use crate::gui::DbSession;
 
 pub const BRIDGE_PORT: u16 = 47821;
-const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 const TOKEN_HEADER: &str = "x-bookmarks-token";
+const MAX_BATCH_METADATA_FETCH: usize = 30;
 
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -73,8 +77,27 @@ pub fn load_or_create_token() -> String {
 struct HttpRequest {
     method: String,
     path: String,
+    query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: Vec<u8>,
+}
+
+fn parse_path_and_query(raw_path: &str) -> (String, HashMap<String, String>) {
+    if let Ok(parsed) = Url::parse(&format!("http://localhost{raw_path}")) {
+        let path = parsed.path().to_string();
+        let query = parsed.query_pairs().into_owned().collect();
+        return (path, query);
+    }
+    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+    (path, HashMap::new())
+}
+
+fn parse_bookmark_id_path(path: &str) -> Option<i64> {
+    let rest = path.strip_prefix("/bookmarks/")?;
+    if rest.is_empty() || rest.contains('/') {
+        return None;
+    }
+    rest.parse::<i64>().ok()
 }
 
 fn parse_http_request(stream: &mut TcpStream) -> Option<HttpRequest> {
@@ -103,7 +126,7 @@ fn parse_http_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     let mut parts = request_line.split_whitespace();
     let method = parts.next()?.to_string();
     let raw_path = parts.next()?;
-    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+    let (path, query) = parse_path_and_query(raw_path);
 
     let mut headers = HashMap::new();
     for line in lines {
@@ -133,6 +156,7 @@ fn parse_http_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     Some(HttpRequest {
         method,
         path,
+        query,
         headers,
         body,
     })
@@ -157,7 +181,7 @@ fn write_response(
         Some(o) => format!(
             "Access-Control-Allow-Origin: {o}\r\n\
              Access-Control-Allow-Headers: Content-Type, X-Bookmarks-Token\r\n\
-             Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
+             Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n\
              Vary: Origin\r\n"
         ),
         None => String::new(),
@@ -179,6 +203,42 @@ fn write_response(
 #[serde(rename_all = "camelCase")]
 struct ErrorBody {
     error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeUpdateInput {
+    title: String,
+    url: String,
+    folder_id: Option<i64>,
+    icon_uri: Option<String>,
+    thumbnail_uri: Option<String>,
+    tags: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateFolderRequest {
+    name: String,
+    parent_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchBookmarkItem {
+    title: String,
+    url: String,
+    icon_uri: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchBookmarkRequest {
+    folder_name: Option<String>,
+    parent_id: Option<i64>,
+    folder_id: Option<i64>,
+    tags: Option<Vec<String>>,
+    items: Vec<BatchBookmarkItem>,
 }
 
 fn json_err(msg: impl Into<String>) -> String {
@@ -255,6 +315,301 @@ fn handle_client(
             let tags = db::list_tags(conn).unwrap_or_default();
             let body = serde_json::json!({ "folders": folders, "tags": tags }).to_string();
             write_response(&mut stream, "200 OK", &body, origin);
+        }
+        ("GET", "/bookmarks/lookup") => {
+            let Some(url) = req.query.get("url").map(String::as_str) else {
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    &json_err("Missing url query parameter."),
+                    origin,
+                );
+                return;
+            };
+            let Ok(mut guard) = session.lock() else {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err("database lock poisoned"),
+                    origin,
+                );
+                return;
+            };
+            let conn = match guard.conn_mut() {
+                Ok(c) => c,
+                Err(msg) => {
+                    write_response(&mut stream, "423 Locked", &json_err(msg), origin);
+                    return;
+                }
+            };
+            match db::find_bookmark_by_url(conn, url) {
+                Ok(bookmark) => {
+                    let body = serde_json::json!({ "bookmark": bookmark }).to_string();
+                    write_response(&mut stream, "200 OK", &body, origin);
+                }
+                Err(err) => {
+                    write_response(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &json_err(err.to_string()),
+                        origin,
+                    );
+                }
+            }
+        }
+        ("GET", "/bookmarks") => {
+            let q = req.query.get("q").cloned().unwrap_or_default();
+            let limit: usize = req
+                .query
+                .get("limit")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(10)
+                .clamp(1, 50);
+            let Ok(mut guard) = session.lock() else {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err("database lock poisoned"),
+                    origin,
+                );
+                return;
+            };
+            let conn = match guard.conn_mut() {
+                Ok(c) => c,
+                Err(msg) => {
+                    write_response(&mut stream, "423 Locked", &json_err(msg), origin);
+                    return;
+                }
+            };
+            let filter = BookmarkFilter {
+                collection: CollectionFilter::All,
+                query: q,
+                tags: Vec::new(),
+                domain: None,
+            };
+            match db::query_bookmarks(conn, &filter) {
+                Ok(mut bookmarks) => {
+                    bookmarks.truncate(limit);
+                    let body = serde_json::json!({ "bookmarks": bookmarks }).to_string();
+                    write_response(&mut stream, "200 OK", &body, origin);
+                }
+                Err(err) => {
+                    write_response(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &json_err(err.to_string()),
+                        origin,
+                    );
+                }
+            }
+        }
+        ("POST", "/folders") => {
+            let input: CreateFolderRequest = match serde_json::from_slice(&req.body) {
+                Ok(i) => i,
+                Err(e) => {
+                    write_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        &json_err(format!("Invalid JSON: {e}")),
+                        origin,
+                    );
+                    return;
+                }
+            };
+            let Ok(mut guard) = session.lock() else {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err("database lock poisoned"),
+                    origin,
+                );
+                return;
+            };
+            let conn = match guard.conn_mut() {
+                Ok(c) => c,
+                Err(msg) => {
+                    write_response(&mut stream, "423 Locked", &json_err(msg), origin);
+                    return;
+                }
+            };
+            match db::create_folder(conn, input.parent_id, &input.name) {
+                Ok(id) => {
+                    let _ = guard.flush_if_encrypted();
+                    let _ = app.emit("bookmarks-changed", ());
+                    let body =
+                        serde_json::json!({ "id": id, "name": input.name.trim() }).to_string();
+                    write_response(&mut stream, "201 Created", &body, origin);
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let status = if msg.contains("already exists") {
+                        "409 Conflict"
+                    } else {
+                        "400 Bad Request"
+                    };
+                    write_response(&mut stream, status, &json_err(msg), origin);
+                }
+            }
+        }
+        ("POST", "/bookmarks/batch") => {
+            let batch: BatchBookmarkRequest = match serde_json::from_slice(&req.body) {
+                Ok(b) => b,
+                Err(e) => {
+                    write_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        &json_err(format!("Invalid JSON: {e}")),
+                        origin,
+                    );
+                    return;
+                }
+            };
+
+            let shared_tags = batch.tags.unwrap_or_default();
+            let mut saved_items: Vec<(i64, String, String, Option<i64>, Option<String>, bool)> =
+                Vec::new();
+            let mut skipped_existing = 0usize;
+            let mut skipped_invalid = 0usize;
+            let mut resolved_folder_id = batch.folder_id;
+            let mut resolved_folder_name: Option<String> = None;
+
+            {
+                let Ok(mut guard) = session.lock() else {
+                    write_response(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &json_err("database lock poisoned"),
+                        origin,
+                    );
+                    return;
+                };
+                let conn = match guard.conn_mut() {
+                    Ok(c) => c,
+                    Err(msg) => {
+                        write_response(&mut stream, "423 Locked", &json_err(msg), origin);
+                        return;
+                    }
+                };
+
+                if let Some(name) = batch.folder_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    match db::create_unique_folder(conn, batch.parent_id, name) {
+                        Ok((fid, final_name)) => {
+                            resolved_folder_id = Some(fid);
+                            resolved_folder_name = Some(final_name);
+                        }
+                        Err(err) => {
+                            write_response(
+                                &mut stream,
+                                "400 Bad Request",
+                                &json_err(err.to_string()),
+                                origin,
+                            );
+                            return;
+                        }
+                    }
+                }
+
+                for item in batch.items {
+                    let trimmed_url = item.url.trim();
+                    if !trimmed_url.starts_with("http://") && !trimmed_url.starts_with("https://") {
+                        skipped_invalid += 1;
+                        continue;
+                    }
+                    let create_input = CreateBookmarkInput {
+                        title: item.title.clone(),
+                        url: trimmed_url.to_string(),
+                        folder_id: resolved_folder_id,
+                        icon_uri: item.icon_uri.clone(),
+                        thumbnail_uri: None,
+                        tags: shared_tags.clone(),
+                    };
+                    match db::create_bookmark(conn, &create_input) {
+                        Ok(id) => {
+                            let has_icon: Option<i64> = conn
+                                .query_row(
+                                    "SELECT icon_id FROM bookmarks WHERE id = ?1",
+                                    [id],
+                                    |r| r.get(0),
+                                )
+                                .ok()
+                                .flatten();
+                            saved_items.push((
+                                id,
+                                trimmed_url.to_string(),
+                                item.title,
+                                resolved_folder_id,
+                                item.icon_uri,
+                                has_icon.is_none(),
+                            ));
+                        }
+                        Err(err) => {
+                            let msg = err.to_string();
+                            if msg.contains("already exists") {
+                                skipped_existing += 1;
+                            } else {
+                                skipped_invalid += 1;
+                            }
+                        }
+                    }
+                }
+
+                let _ = guard.flush_if_encrypted();
+            }
+
+            let saved_count = saved_items.len();
+            let _ = app.emit("bookmarks-changed", ());
+            let body = serde_json::json!({
+                "folderId": resolved_folder_id,
+                "folderName": resolved_folder_name,
+                "saved": saved_count,
+                "skippedExisting": skipped_existing,
+                "skippedInvalid": skipped_invalid,
+            })
+            .to_string();
+            write_response(&mut stream, "201 Created", &body, origin);
+
+            if !saved_items.is_empty() {
+                let app_bg = app.clone();
+                let session_bg = Arc::clone(session);
+                tauri::async_runtime::spawn(async move {
+                    let mut updated_any = false;
+                    for (id, saved_url, saved_title, saved_folder, saved_icon, needs_icon) in
+                        saved_items.into_iter().take(MAX_BATCH_METADATA_FETCH)
+                    {
+                        let fetched_icon = if needs_icon {
+                            favicon::fetch_favicon_data_uri(&saved_url).await.ok()
+                        } else {
+                            None
+                        };
+                        let fetched_cover = favicon::fetch_cover_uri(&saved_url).await.ok();
+                        if fetched_icon.is_none() && fetched_cover.is_none() {
+                            continue;
+                        }
+                        if let Ok(mut guard) = session_bg.lock()
+                            && let Ok(conn) = guard.conn_mut()
+                        {
+                            let _ = db::update_bookmark(
+                                conn,
+                                id,
+                                &UpdateBookmarkInput {
+                                    title: saved_title,
+                                    url: saved_url,
+                                    folder_id: saved_folder,
+                                    icon_uri: fetched_icon.or(saved_icon),
+                                    thumbnail_uri: fetched_cover,
+                                },
+                            );
+                            updated_any = true;
+                        }
+                    }
+                    if updated_any {
+                        if let Ok(mut guard) = session_bg.lock() {
+                            let _ = guard.flush_if_encrypted();
+                        }
+                        let _ = app_bg.emit("bookmarks-changed", ());
+                    }
+                });
+            }
         }
         ("POST", "/bookmarks") => {
             let input: CreateBookmarkInput = match serde_json::from_slice(&req.body) {
@@ -363,6 +718,125 @@ fn handle_client(
                 });
             }
         }
+        (method, path) if method == "PUT" && parse_bookmark_id_path(path).is_some() => {
+            let id = parse_bookmark_id_path(path).unwrap();
+            let input: BridgeUpdateInput = match serde_json::from_slice(&req.body) {
+                Ok(i) => i,
+                Err(e) => {
+                    write_response(
+                        &mut stream,
+                        "400 Bad Request",
+                        &json_err(format!("Invalid JSON: {e}")),
+                        origin,
+                    );
+                    return;
+                }
+            };
+            let Ok(mut guard) = session.lock() else {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err("database lock poisoned"),
+                    origin,
+                );
+                return;
+            };
+            let conn = match guard.conn_mut() {
+                Ok(c) => c,
+                Err(msg) => {
+                    write_response(&mut stream, "423 Locked", &json_err(msg), origin);
+                    return;
+                }
+            };
+            let existing = match db::find_bookmark_by_id(conn, id) {
+                Ok(Some(bm)) => bm,
+                Ok(None) => {
+                    write_response(
+                        &mut stream,
+                        "404 Not Found",
+                        &json_err("Bookmark not found."),
+                        origin,
+                    );
+                    return;
+                }
+                Err(err) => {
+                    write_response(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        &json_err(err.to_string()),
+                        origin,
+                    );
+                    return;
+                }
+            };
+            let update_input = UpdateBookmarkInput {
+                title: input.title,
+                url: input.url,
+                folder_id: input.folder_id,
+                icon_uri: input.icon_uri.or(existing.icon_uri),
+                thumbnail_uri: input.thumbnail_uri.or(existing.thumbnail_uri),
+            };
+            if let Err(err) = db::update_bookmark(conn, id, &update_input) {
+                let msg = err.to_string();
+                let status = if msg.contains("already exists") {
+                    "409 Conflict"
+                } else {
+                    "400 Bad Request"
+                };
+                write_response(&mut stream, status, &json_err(msg), origin);
+                return;
+            }
+            if let Some(tags) = input.tags
+                && let Err(err) = db::set_bookmark_tags(conn, id, &tags)
+            {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err(err.to_string()),
+                    origin,
+                );
+                return;
+            }
+            let _ = guard.flush_if_encrypted();
+            let _ = app.emit("bookmarks-changed", ());
+            write_response(
+                &mut stream,
+                "200 OK",
+                &format!("{{\"id\":{id}}}"),
+                origin,
+            );
+        }
+        (method, path) if method == "DELETE" && parse_bookmark_id_path(path).is_some() => {
+            let id = parse_bookmark_id_path(path).unwrap();
+            let Ok(mut guard) = session.lock() else {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err("database lock poisoned"),
+                    origin,
+                );
+                return;
+            };
+            let conn = match guard.conn_mut() {
+                Ok(c) => c,
+                Err(msg) => {
+                    write_response(&mut stream, "423 Locked", &json_err(msg), origin);
+                    return;
+                }
+            };
+            if let Err(err) = db::delete_bookmark(conn, id) {
+                write_response(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    &json_err(err.to_string()),
+                    origin,
+                );
+                return;
+            }
+            let _ = guard.flush_if_encrypted();
+            let _ = app.emit("bookmarks-changed", ());
+            write_response(&mut stream, "200 OK", "{\"deleted\":true}", origin);
+        }
         _ => {
             write_response(
                 &mut stream,
@@ -415,5 +889,26 @@ mod tests {
         );
         assert_eq!(allowed_origin(Some("https://evil.example.com")), None);
         assert_eq!(allowed_origin(None), None);
+    }
+
+    #[test]
+    fn parse_path_and_query_decodes_url_and_limit() {
+        let (path, query) =
+            parse_path_and_query("/bookmarks/lookup?url=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&limit=5");
+        assert_eq!(path, "/bookmarks/lookup");
+        assert_eq!(
+            query.get("url").map(String::as_str),
+            Some("https://example.com/a?b=1")
+        );
+        assert_eq!(query.get("limit").map(String::as_str), Some("5"));
+    }
+
+    #[test]
+    fn parse_bookmark_id_path_matches_numeric_ids_only() {
+        assert_eq!(parse_bookmark_id_path("/bookmarks/42"), Some(42));
+        assert_eq!(parse_bookmark_id_path("/bookmarks/lookup"), None);
+        assert_eq!(parse_bookmark_id_path("/bookmarks/batch"), None);
+        assert_eq!(parse_bookmark_id_path("/bookmarks/abc"), None);
+        assert_eq!(parse_bookmark_id_path("/bookmarks/"), None);
     }
 }

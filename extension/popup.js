@@ -1,6 +1,9 @@
+const ext = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_PORT = 47821;
 
 const els = {
+  popupHeading: document.getElementById("popup-heading"),
+  savedBadge: document.getElementById("saved-badge"),
   btnSettings: document.getElementById("btn-settings"),
   settingsPanel: document.getElementById("settings-panel"),
   inputToken: document.getElementById("input-token"),
@@ -18,11 +21,24 @@ const els = {
   inputTags: document.getElementById("input-tags"),
   tagSuggestions: document.getElementById("tag-suggestions"),
   formStatus: document.getElementById("form-status"),
+  btnRemove: document.getElementById("btn-remove"),
   btnSave: document.getElementById("btn-save"),
+  btnWindowToggle: document.getElementById("btn-window-toggle"),
+  windowPanel: document.getElementById("window-panel"),
+  inputWindowFolder: document.getElementById("input-window-folder"),
+  inputWindowTags: document.getElementById("input-window-tags"),
+  windowStatus: document.getElementById("window-status"),
+  btnWindowCancel: document.getElementById("btn-window-cancel"),
+  btnWindowSave: document.getElementById("btn-window-save"),
 };
 
 let currentConfig = { token: "", port: DEFAULT_PORT };
 let activeIconUri = null;
+let activeTabId = null;
+let activeTabUrl = "";
+let editingBookmark = null;
+let removeConfirmTimer = null;
+let confirmingRemove = false;
 
 function showOnly(panel) {
   els.settingsPanel.classList.toggle("hidden", panel !== "settings");
@@ -34,6 +50,52 @@ function setFormStatus(text, ok = false) {
   els.formStatus.textContent = text;
   els.formStatus.classList.toggle("ok", ok);
   els.formStatus.classList.remove("hidden");
+}
+
+function setWindowStatus(text, ok = false) {
+  els.windowStatus.textContent = text;
+  els.windowStatus.classList.toggle("ok", ok);
+  els.windowStatus.classList.remove("hidden");
+}
+
+function resetRemoveConfirm() {
+  clearTimeout(removeConfirmTimer);
+  confirmingRemove = false;
+  els.btnRemove.textContent = "Remove";
+  els.btnRemove.classList.remove("confirming");
+}
+
+function setEditMode(bookmark) {
+  editingBookmark = bookmark;
+  resetRemoveConfirm();
+  if (bookmark) {
+    els.popupHeading.textContent = "EDIT BOOKMARK";
+    els.savedBadge.classList.remove("hidden");
+    els.btnRemove.classList.remove("hidden");
+    els.btnSave.textContent = "Update bookmark";
+    els.inputTitle.value = bookmark.title || "";
+    els.inputUrl.value = bookmark.url || activeTabUrl;
+    els.inputFolder.value = bookmark.folderId != null ? String(bookmark.folderId) : "";
+    els.inputTags.value = Array.isArray(bookmark.tags) ? bookmark.tags.join(", ") : "";
+  } else {
+    els.popupHeading.textContent = "SAVE BOOKMARK";
+    els.savedBadge.classList.add("hidden");
+    els.btnRemove.classList.add("hidden");
+    els.btnSave.textContent = "Save bookmark";
+  }
+}
+
+function defaultWindowFolderName() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `Window — ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function parseTags(raw) {
+  return raw
+    .split(",")
+    .map((s) => s.trim().replace(/^#/, ""))
+    .filter(Boolean);
 }
 
 function buildFolderOptions(folders) {
@@ -72,10 +134,7 @@ function renderTagSuggestions(tags) {
     btn.className = "tag-chip";
     btn.textContent = `#${t.name}`;
     btn.addEventListener("click", () => {
-      const existing = els.inputTags.value
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const existing = parseTags(els.inputTags.value);
       if (!existing.some((x) => x.toLowerCase() === t.name.toLowerCase())) {
         existing.push(t.name);
         els.inputTags.value = existing.join(", ");
@@ -98,12 +157,23 @@ async function apiFetch(path, options = {}) {
   });
 }
 
+function notifyBadgeRefresh(url) {
+  if (typeof activeTabId !== "number") return;
+  try {
+    ext.runtime.sendMessage({ type: "refresh-badge", tabId: activeTabId, url });
+  } catch {
+    // Background worker may be inactive.
+  }
+}
+
 async function loadTabInfo() {
-  const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+  const tabs = await ext.tabs.query({ active: true, currentWindow: true });
   const tab = tabs[0];
   if (!tab) return;
+  activeTabId = tab.id ?? null;
+  activeTabUrl = tab.url || "";
   els.inputTitle.value = tab.title || "";
-  els.inputUrl.value = tab.url || "";
+  els.inputUrl.value = activeTabUrl;
   const rawIcon = tab.favIconUrl || "";
   activeIconUri =
     rawIcon.startsWith("http://") ||
@@ -114,7 +184,7 @@ async function loadTabInfo() {
 
   let ch = "•";
   try {
-    ch = (new URL(tab.url).hostname.replace(/^www\./, "")[0] || "•").toUpperCase();
+    ch = (new URL(activeTabUrl).hostname.replace(/^www\./, "")[0] || "•").toUpperCase();
   } catch {
     ch = (tab.title?.[0] || "•").toUpperCase();
   }
@@ -132,6 +202,35 @@ async function loadTabInfo() {
     els.tabIcon.classList.add("hidden");
     els.tabMono.classList.remove("hidden");
   }
+}
+
+async function lookupCurrentTab() {
+  if (!activeTabUrl || (!activeTabUrl.startsWith("http://") && !activeTabUrl.startsWith("https://"))) {
+    setEditMode(null);
+    return;
+  }
+  try {
+    const resp = await apiFetch(`/bookmarks/lookup?url=${encodeURIComponent(activeTabUrl)}`);
+    if (!resp.ok) {
+      setEditMode(null);
+      return;
+    }
+    const data = await resp.json();
+    setEditMode(data.bookmark || null);
+  } catch {
+    setEditMode(null);
+  }
+}
+
+async function refreshWindowTabCount() {
+  const tabs = await ext.tabs.query({ currentWindow: true });
+  const saveable = tabs.filter(
+    (t) => t.url && (t.url.startsWith("http://") || t.url.startsWith("https://"))
+  );
+  els.btnWindowToggle.textContent =
+    saveable.length === 1
+      ? "Save 1 tab in window…"
+      : `Save all ${saveable.length} tabs in window…`;
 }
 
 async function connectAndLoad() {
@@ -154,7 +253,7 @@ async function connectAndLoad() {
 
   if (statusResp.status === 401) {
     els.stateMessage.textContent =
-      "Invalid extension token. Click 'Extension token' in the desktop app and paste it in Settings (⚙).";
+      "Invalid extension token. Click 'Token' in the desktop app and paste it in Settings (⚙).";
     showOnly("state");
     return;
   }
@@ -171,7 +270,11 @@ async function connectAndLoad() {
   buildFolderOptions(meta.folders || []);
   renderTagSuggestions(meta.tags || []);
   await loadTabInfo();
+  await lookupCurrentTab();
+  await refreshWindowTabCount();
   els.formStatus.classList.add("hidden");
+  els.windowPanel.classList.add("hidden");
+  els.windowStatus.classList.add("hidden");
   showOnly("form");
   els.inputTitle.focus();
 }
@@ -192,42 +295,97 @@ els.btnSaveSettings.addEventListener("click", async () => {
     token: els.inputToken.value.trim(),
     port: Number(els.inputPort.value) || DEFAULT_PORT,
   };
-  await browser.storage.local.set(currentConfig);
+  await ext.storage.local.set(currentConfig);
   await connectAndLoad();
 });
 
 els.btnRetry.addEventListener("click", connectAndLoad);
 
+els.btnRemove.addEventListener("click", async () => {
+  if (!editingBookmark) return;
+  if (!confirmingRemove) {
+    confirmingRemove = true;
+    els.btnRemove.textContent = "Confirm remove?";
+    els.btnRemove.classList.add("confirming");
+    clearTimeout(removeConfirmTimer);
+    removeConfirmTimer = setTimeout(resetRemoveConfirm, 3000);
+    return;
+  }
+
+  resetRemoveConfirm();
+  els.btnRemove.disabled = true;
+  try {
+    const resp = await apiFetch(`/bookmarks/${editingBookmark.id}`, {
+      method: "DELETE",
+    });
+    if (resp.ok) {
+      setEditMode(null);
+      setFormStatus("Removed.", true);
+      notifyBadgeRefresh(activeTabUrl);
+    } else {
+      const data = await resp.json().catch(() => ({}));
+      setFormStatus(data.error || "Could not remove bookmark.");
+    }
+  } catch {
+    setFormStatus("Connection lost. Is Bookmarks Manager running?");
+  } finally {
+    els.btnRemove.disabled = false;
+  }
+});
+
 els.saveForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const tags = els.inputTags.value
-    .split(",")
-    .map((s) => s.trim().replace(/^#/, ""))
-    .filter(Boolean);
+  const title = els.inputTitle.value.trim();
+  const url = els.inputUrl.value.trim();
+  const tags = parseTags(els.inputTags.value);
   const folderId = els.inputFolder.value ? Number(els.inputFolder.value) : null;
 
   els.btnSave.disabled = true;
   try {
-    const resp = await apiFetch("/bookmarks", {
-      method: "POST",
-      body: JSON.stringify({
-        title: els.inputTitle.value.trim(),
-        url: els.inputUrl.value.trim(),
-        folderId,
-        iconUri: activeIconUri,
-        thumbnailUri: null,
-        tags,
-      }),
-    });
-
-    if (resp.status === 201) {
-      setFormStatus("Saved!", true);
-      setTimeout(() => window.close(), 700);
-    } else if (resp.status === 409) {
-      setFormStatus("Already saved in Bookmarks.");
+    if (editingBookmark) {
+      const resp = await apiFetch(`/bookmarks/${editingBookmark.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          title,
+          url,
+          folderId,
+          tags,
+        }),
+      });
+      if (resp.ok) {
+        setFormStatus("Updated!", true);
+        notifyBadgeRefresh(url);
+        setTimeout(() => window.close(), 700);
+      } else if (resp.status === 409) {
+        setFormStatus("Another bookmark already uses that URL.");
+      } else {
+        const data = await resp.json().catch(() => ({}));
+        setFormStatus(data.error || "Could not update bookmark.");
+      }
     } else {
-      const data = await resp.json().catch(() => ({}));
-      setFormStatus(data.error || "Could not save bookmark.");
+      const resp = await apiFetch("/bookmarks", {
+        method: "POST",
+        body: JSON.stringify({
+          title,
+          url,
+          folderId,
+          iconUri: activeIconUri,
+          thumbnailUri: null,
+          tags,
+        }),
+      });
+
+      if (resp.status === 201) {
+        setFormStatus("Saved!", true);
+        notifyBadgeRefresh(url);
+        setTimeout(() => window.close(), 700);
+      } else if (resp.status === 409) {
+        setFormStatus("Already saved in Bookmarks.");
+        await lookupCurrentTab();
+      } else {
+        const data = await resp.json().catch(() => ({}));
+        setFormStatus(data.error || "Could not save bookmark.");
+      }
     }
   } catch {
     setFormStatus("Connection lost. Is Bookmarks Manager running?");
@@ -236,8 +394,67 @@ els.saveForm.addEventListener("submit", async (e) => {
   }
 });
 
+els.btnWindowToggle.addEventListener("click", () => {
+  const willOpen = els.windowPanel.classList.contains("hidden");
+  els.windowPanel.classList.toggle("hidden", !willOpen);
+  if (willOpen) {
+    els.inputWindowFolder.value = defaultWindowFolderName();
+    els.windowStatus.classList.add("hidden");
+    els.inputWindowFolder.focus();
+  }
+});
+
+els.btnWindowCancel.addEventListener("click", () => {
+  els.windowPanel.classList.add("hidden");
+});
+
+els.btnWindowSave.addEventListener("click", async () => {
+  const folderName = els.inputWindowFolder.value.trim() || defaultWindowFolderName();
+  const tags = parseTags(els.inputWindowTags.value);
+  const tabs = await ext.tabs.query({ currentWindow: true });
+  const items = tabs
+    .filter((t) => t.url && (t.url.startsWith("http://") || t.url.startsWith("https://")))
+    .map((t) => {
+      const rawIcon = t.favIconUrl || "";
+      const iconUri =
+        rawIcon.startsWith("http://") ||
+        rawIcon.startsWith("https://") ||
+        rawIcon.startsWith("data:image/")
+          ? rawIcon
+          : null;
+      return { title: t.title || "", url: t.url, iconUri };
+    });
+
+  if (items.length === 0) {
+    setWindowStatus("No http(s) tabs in this window.");
+    return;
+  }
+
+  els.btnWindowSave.disabled = true;
+  try {
+    const resp = await apiFetch("/bookmarks/batch", {
+      method: "POST",
+      body: JSON.stringify({ folderName, tags, items }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok) {
+      const name = data.folderName || folderName;
+      const skipped = data.skippedExisting ? ` (${data.skippedExisting} already saved)` : "";
+      setWindowStatus(`Saved ${data.saved} tabs${skipped} in "${name}".`, true);
+      notifyBadgeRefresh(activeTabUrl);
+      await lookupCurrentTab();
+    } else {
+      setWindowStatus(data.error || "Could not save window tabs.");
+    }
+  } catch {
+    setWindowStatus("Connection lost. Is Bookmarks Manager running?");
+  } finally {
+    els.btnWindowSave.disabled = false;
+  }
+});
+
 (async () => {
-  const stored = await browser.storage.local.get({ token: "", port: DEFAULT_PORT });
+  const stored = await ext.storage.local.get({ token: "", port: DEFAULT_PORT });
   currentConfig = { token: stored.token || "", port: stored.port || DEFAULT_PORT };
   await connectAndLoad();
 })();

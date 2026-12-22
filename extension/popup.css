@@ -58,6 +58,23 @@ body {
   justify-content: space-between;
 }
 
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saved-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ok);
+  border: 1px solid var(--ok);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
 .heading {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -216,6 +233,34 @@ select:focus {
   gap: 8px;
 }
 
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row-between > .btn-primary:only-child,
+.row-between > .hidden + .btn-primary {
+  margin-left: auto;
+}
+
+.divider {
+  height: 1px;
+  background: var(--border);
+  margin: 2px 0;
+}
+
+.window-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 .btn {
   appearance: none;
   border: 1px solid transparent;
@@ -227,6 +272,11 @@ select:focus {
   cursor: pointer;
 }
 
+.btn-full {
+  width: 100%;
+  text-align: center;
+}
+
 .btn-primary {
   background: var(--accent);
   color: #fff;
@@ -236,4 +286,16 @@ select:focus {
   background: var(--canvas);
   border-color: var(--border);
   color: var(--ink);
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--danger);
+}
+
+.btn-danger.confirming {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
 }

@@ -1166,6 +1166,175 @@ pub fn delete_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {
     Ok(())
 }
 
+fn load_bookmark_row(
+    conn: &Connection,
+    row: (
+        i64,
+        Option<i64>,
+        String,
+        String,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+    ),
+) -> Result<BookmarkRow, AppError> {
+    let (id, folder_id, title, url, icon_mime, icon_data, icon_url, thumbnail_uri, date_added, last_modified) =
+        row;
+    let icon_uri = decode_icon_row(icon_mime, icon_data, icon_url);
+    let mut tags_stmt = conn.prepare(
+        "SELECT t.name
+         FROM bookmark_tags bt
+         JOIN tags t ON t.id = bt.tag_id
+         WHERE bt.bookmark_id = ?1
+         ORDER BY t.name COLLATE NOCASE ASC",
+    )?;
+    let tag_rows = tags_stmt.query_map([id], |r| r.get::<_, String>(0))?;
+    let mut tags = Vec::new();
+    for t in tag_rows {
+        tags.push(t?);
+    }
+    let domain = extract_domain(&url);
+    let folder_path = if let Some(fid) = folder_id {
+        let folders = list_folders(conn)?;
+        build_folder_paths(&folders)
+            .get(&fid)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    Ok(BookmarkRow {
+        id,
+        folder_id,
+        folder_path,
+        title,
+        url,
+        domain,
+        icon_uri,
+        thumbnail_uri,
+        date_added,
+        last_modified,
+        tags,
+    })
+}
+
+pub fn find_bookmark_by_url(
+    conn: &Connection,
+    raw_url: &str,
+) -> Result<Option<BookmarkRow>, AppError> {
+    let Ok(valid_url) = validate_bookmark_url(raw_url) else {
+        return Ok(None);
+    };
+    let row = conn
+        .query_row(
+            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+             FROM bookmarks b
+             LEFT JOIN icons i ON i.id = b.icon_id
+             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
+             WHERE b.url = ?1",
+            [&valid_url],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                ))
+            },
+        )
+        .optional()?;
+    match row {
+        Some(r) => Ok(Some(load_bookmark_row(conn, r)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<BookmarkRow>, AppError> {
+    let row = conn
+        .query_row(
+            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+             FROM bookmarks b
+             LEFT JOIN icons i ON i.id = b.icon_id
+             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
+             WHERE b.id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                ))
+            },
+        )
+        .optional()?;
+    match row {
+        Some(r) => Ok(Some(load_bookmark_row(conn, r)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn set_bookmark_tags(
+    conn: &Connection,
+    bookmark_id: i64,
+    tags: &[String],
+) -> Result<(), AppError> {
+    conn.execute(
+        "DELETE FROM bookmark_tags WHERE bookmark_id = ?1",
+        [bookmark_id],
+    )?;
+    for tag in tags {
+        add_tag_to_bookmark(conn, bookmark_id, tag)?;
+    }
+    prune_orphans(conn)?;
+    let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+    Ok(())
+}
+
+pub fn create_unique_folder(
+    conn: &Connection,
+    parent_id: Option<i64>,
+    base_name: &str,
+) -> Result<(i64, String), AppError> {
+    let trimmed = base_name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Folder name cannot be empty.".to_string(),
+        ));
+    }
+    match create_folder(conn, parent_id, trimmed) {
+        Ok(id) => return Ok((id, trimmed.to_string())),
+        Err(AppError::InvalidInput(msg)) if msg.contains("already exists") => {}
+        Err(err) => return Err(err),
+    }
+    for n in 2..=100 {
+        let candidate = format!("{trimmed} ({n})");
+        match create_folder(conn, parent_id, &candidate) {
+            Ok(id) => return Ok((id, candidate)),
+            Err(AppError::InvalidInput(msg)) if msg.contains("already exists") => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(AppError::InvalidInput(format!(
+        "Could not create a unique folder name for \"{trimmed}\"."
+    )))
+}
+
 pub fn create_folder(
     conn: &Connection,
     parent_id: Option<i64>,
@@ -2128,5 +2297,82 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn find_bookmark_by_url_returns_match_and_ignores_non_http() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let fid = create_folder(&conn, None, "Reading").unwrap();
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Example".to_string(),
+                url: "https://example.com/post".to_string(),
+                folder_id: Some(fid),
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec!["rust".to_string(), "notes".to_string()],
+            },
+        )
+        .unwrap();
+
+        let found = find_bookmark_by_url(&conn, "https://example.com/post")
+            .unwrap()
+            .expect("expected bookmark");
+        assert_eq!(found.id, id);
+        assert_eq!(found.folder_path, "Reading");
+        assert_eq!(found.tags, vec!["notes", "rust"]);
+
+        assert!(find_bookmark_by_url(&conn, "about:blank").unwrap().is_none());
+        assert!(find_bookmark_by_url(&conn, "chrome://settings").unwrap().is_none());
+        assert!(
+            find_bookmark_by_url(&conn, "https://missing.example.com/")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn set_bookmark_tags_replaces_and_prunes_orphans() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Docs".to_string(),
+                url: "https://docs.example.com/".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec!["old".to_string(), "keep".to_string()],
+            },
+        )
+        .unwrap();
+
+        set_bookmark_tags(&conn, id, &["keep".to_string(), "new".to_string()]).unwrap();
+        let bm = find_bookmark_by_id(&conn, id).unwrap().unwrap();
+        assert_eq!(bm.tags, vec!["keep", "new"]);
+
+        let old_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tags WHERE name = 'old'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old_count, 0);
+    }
+
+    #[test]
+    fn create_unique_folder_deduplicates_name_collisions() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let (_, name1) = create_unique_folder(&conn, None, "Window").unwrap();
+        let (_, name2) = create_unique_folder(&conn, None, "Window").unwrap();
+        let (_, name3) = create_unique_folder(&conn, None, "Window").unwrap();
+
+        assert_eq!(name1, "Window");
+        assert_eq!(name2, "Window (2)");
+        assert_eq!(name3, "Window (3)");
     }
 }

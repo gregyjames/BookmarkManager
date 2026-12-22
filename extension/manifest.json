@@ -1,10 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Bookmarks Manager Clipper",
-  "version": "0.1.0",
-  "description": "Save the current tab to your local Bookmarks Manager desktop app.",
-  "permissions": ["activeTab", "storage"],
+  "version": "0.2.1",
+  "description": "Save, edit, search (bm), and capture windows to your local Bookmarks Manager desktop app.",
+  "permissions": ["tabs", "storage"],
   "host_permissions": ["http://127.0.0.1/*"],
+  "omnibox": {
+    "keyword": "bm"
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
   "action": {
     "default_title": "Save to Bookmarks Manager",
     "default_popup": "popup.html"
@@ -20,7 +26,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "bookmarks-manager@local",
-      "strict_min_version": "140.0",
+      "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": ["none"]
       }
