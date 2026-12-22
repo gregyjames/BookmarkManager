@@ -1766,7 +1766,7 @@ body {
 }
 
 .welcome-overlay {
-  --w-bg: #4a4d44;
+  --w-bg: #0B1215;
   --w-card: rgba(16, 20, 16, 0.72);
   --w-card-border: rgba(255, 255, 255, 0.14);
   --w-row: rgba(255, 255, 255, 0.06);
@@ -1807,7 +1807,7 @@ body {
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: #4a4d44;
+  background: linear-gradient(180deg, #0B1215 0%, #152326 34%, #263A36 66%, #4B6459 100%);
   overflow: hidden;
   pointer-events: auto;
 }
@@ -1819,7 +1819,7 @@ body {
   width: 100%;
   height: 100%;
   border: 0;
-  background: #4a4d44;
+  background: linear-gradient(180deg, #0B1215 0%, #152326 34%, #263A36 66%, #4B6459 100%);
   opacity: 0;
   transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1861,10 +1861,11 @@ body {
 
 .welcome-container {
   width: 100%;
-  max-width: 820px;
+  max-width: 640px;
   display: flex;
   flex-direction: column;
-  gap: 40px;
+  align-items: center;
+  gap: 32px;
   pointer-events: none;
   animation: welcomeRise 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -1873,7 +1874,8 @@ body {
   max-width: 680px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  text-align: center;
   gap: 16px;
   pointer-events: none;
 }
@@ -1895,6 +1897,7 @@ body {
 .welcome-cta-row {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
   margin-top: 8px;
   flex-wrap: wrap;
@@ -1945,10 +1948,9 @@ body {
   transform: scale(0.98);
 }
 
-.welcome-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 16px;
+.welcome-recents-wrap {
+  width: 100%;
+  max-width: 520px;
 }
 
 .welcome-card {
@@ -2073,29 +2075,6 @@ body {
 .welcome-recent-remove:hover {
   color: var(--w-ink);
   background: var(--w-card-border);
-}
-
-.welcome-pillars-card {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 16px;
-}
-
-.welcome-pillar {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.welcome-pillar-title {
-  color: var(--w-ink);
-}
-
-.welcome-pillar-desc {
-  margin: 0;
-  color: var(--w-muted);
 }
 
 @keyframes welcomeRise {

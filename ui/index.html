@@ -380,8 +380,7 @@
     <div
       id="sylva-backdrop"
       class="threeui-background sylva-living-world-scene sylva-backdrop hidden"
-      role="img"
-      aria-label="Sylva Living World with ferns, flowers, pollen, and a butterfly"
+      aria-hidden="true"
       data-variant="living-green"
       data-state="idle"
     ></div>
@@ -406,7 +405,7 @@
             <div id="welcome-error" class="field-error hidden" role="alert"></div>
           </section>
 
-          <section class="welcome-grid" aria-label="Recent libraries and details">
+          <section class="welcome-recents-wrap" aria-label="Recent libraries">
             <div id="welcome-recents" class="welcome-card welcome-recents-card">
               <div class="welcome-recents-header">
                 <span class="title-4">Recent libraries</span>
@@ -414,21 +413,6 @@
               </div>
               <div id="recent-db-list" class="welcome-recent-list"></div>
               <div id="welcome-recents-empty" class="welcome-recents-empty caption-2">Libraries you open appear here for one click access.</div>
-            </div>
-
-            <div class="welcome-card welcome-pillars-card">
-              <div class="welcome-pillar">
-                <div class="title-4 welcome-pillar-title">Local SQLite storage</div>
-                <p class="caption-2 welcome-pillar-desc">Every bookmark, folder, and tag lives in a single file you own.</p>
-              </div>
-              <div class="welcome-pillar">
-                <div class="title-4 welcome-pillar-title">Optional encryption</div>
-                <p class="caption-2 welcome-pillar-desc">Lock any library in memory with Argon2id and XChaCha20.</p>
-              </div>
-              <div class="welcome-pillar">
-                <div class="title-4 welcome-pillar-title">Firefox ready</div>
-                <p class="caption-2 welcome-pillar-desc">Import JSON backups or clip active tabs with the local extension.</p>
-              </div>
             </div>
           </section>
         </div>

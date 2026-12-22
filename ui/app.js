@@ -1953,7 +1953,7 @@ function syncSylvaBackdrop() {
     host.dataset.state = "loading";
     currentSylvaMood = desiredMood;
     const frame = document.createElement("iframe");
-    frame.title = "Sylva Living World";
+    frame.setAttribute("aria-hidden", "true");
     frame.src = `shaders/sylva-living-world/living-green.html?mood=${encodeURIComponent(desiredMood)}`;
     frame.setAttribute("sandbox", "allow-scripts");
     frame.loading = "eager";

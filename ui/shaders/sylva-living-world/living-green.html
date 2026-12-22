@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Sylva Living World</title>
+<title>Bookmarks</title>
 <meta name="description" content="Restoring wild places through patient design, native planting, and a deeper kind of stewardship.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 24'%3E%3Crect width='22' height='24' fill='%234a4d44'/%3E%3Cpath fill='%23fff' d='M11 1.3c-2.1 0-3.95 1.2-4.75 2.95C3.95 4.55 2.3 6.25 2.3 8.35c0 2.3 1.9 4.2 4.3 4.2h8.8c2.4 0 4.3-1.9 4.3-4.2 0-2.1-1.65-3.8-4-4.1C14.95 2.5 13.1 1.3 11 1.3Z'/%3E%3Cpath fill='%23fff' d='M9.6 12.55h2.8v4.2c1.35.3 2.45 1.15 3.15 2.4-1.35.4-2.4.15-3.15-.4v4.15H9.6v-4.15c-.75.55-1.8.8-3.15.4.7-1.25 1.8-2.1 3.15-2.4v-4.2Z'/%3E%3C/svg%3E">
 <script>document.documentElement.className += " js";</script>
@@ -35,12 +35,12 @@
 
   *,*::before,*::after{ box-sizing:border-box; margin:0; padding:0; }
 
-  html{ background:#383b34; }
+  html{ background:#0B1215; }
   body{
     font-family:'Lexend',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
     font-weight:300;
     color:var(--ink);
-    background:#383b34;
+    background:#0B1215;
     overflow-x:hidden;
     -webkit-font-smoothing:antialiased;
     -moz-osx-font-smoothing:grayscale;
@@ -56,21 +56,201 @@
     isolation:isolate;
     /* the reference screen reads a near-flat #4a4d44 corner to corner —
        all the modelling comes from the light pool the root sits in */
-    background:
-      radial-gradient(64% 52% at 27% 84%, rgba(232,238,222,.085) 0%, rgba(232,238,222,0) 72%),
-      radial-gradient(70% 60% at 92% 8%,  rgba(24,28,20,.10) 0%, rgba(24,28,20,0) 68%),
-      #4a4d44;
+    background:linear-gradient(180deg, #0B1215 0%, #152326 34%, #263A36 66%, #4B6459 100%);
   }
-  /* The floor of light the root stands in. Sampled off the reference: the
-     background climbs from 73 luma at the nav to ~128 at y 850, brightest
-     around the middle of the bottom edge. */
+  /* Soft ground mist sitting between the stylized forest backdrop (z 1)
+     and the 3D mossy foreground (z 3) to build natural atmospheric depth. */
   .hero::after{
     content:'';
     position:absolute; inset:0;
     background:
-      radial-gradient(72% 44% at 50% 117%, rgba(238,243,231,.50) 0%, rgba(238,243,231,.21) 42%, rgba(238,243,231,.04) 72%, rgba(238,243,231,0) 88%),
-      linear-gradient(180deg, rgba(238,243,231,0) 54%, rgba(238,243,231,.03) 78%, rgba(238,243,231,.085) 100%);
-    pointer-events:none; z-index:0;
+      radial-gradient(92% 30% at 50% 96%, rgba(146,186,166,.22) 0%, rgba(114,152,134,.10) 44%, rgba(92,126,112,0) 82%),
+      linear-gradient(180deg, rgba(10,17,19,0) 64%, rgba(126,164,146,.12) 86%, rgba(16,28,24,.30) 100%);
+    pointer-events:none; z-index:2;
+  }
+  .pnw-ground-mist{
+    position:absolute;
+    left:-22%; right:-22%; bottom:-2%;
+    height:30%;
+    z-index:2;
+    pointer-events:none;
+    border-radius:50%;
+    filter:blur(36px);
+    background:radial-gradient(ellipse 56% 52% at 50% 62%, rgba(158,196,178,.20) 0%, rgba(122,158,142,.08) 52%, rgba(100,136,122,0) 82%);
+    animation:groundMistDrift 32s ease-in-out infinite alternate;
+    will-change:transform;
+  }
+  @keyframes groundMistDrift{
+    from{ transform:translate3d(-5%, 2%, 0); }
+    to{ transform:translate3d(5%, -2%, 0); }
+  }
+
+  /* ── animated multi-layered Pacific Northwest twilight scene (z 1) ───── */
+  .pnw-scene{
+    position:absolute; inset:0; z-index:1;
+    overflow:hidden;
+    pointer-events:none;
+  }
+  #twilight-sky{
+    position:absolute; inset:0; z-index:2;
+    width:100%; height:100%;
+    display:block;
+    pointer-events:none;
+  }
+
+  /* Crescent moon with slowly breathing atmospheric halo */
+  .pnw-moon-wrap{
+    position:absolute;
+    right:15%; top:16%;
+    width:52px; height:52px;
+    z-index:3;
+    pointer-events:none;
+  }
+  .pnw-moon-halo{
+    position:absolute;
+    left:50%; top:50%;
+    width:280px; height:280px;
+    margin-left:-140px; margin-top:-140px;
+    border-radius:50%;
+    background:radial-gradient(circle, rgba(220,238,226,.22) 0%, rgba(176,208,192,.09) 34%, rgba(176,208,192,0) 72%);
+    animation:moonBreath 9s ease-in-out infinite;
+  }
+  .pnw-moon{
+    position:absolute; inset:0;
+    border-radius:50%;
+    background:radial-gradient(circle at 32% 32%, rgba(244,250,242,.95) 0%, rgba(198,222,208,.76) 100%);
+    box-shadow:0 0 26px rgba(214,236,220,.35);
+    -webkit-mask-image:radial-gradient(circle at 72% 34%, transparent 0 43%, #000 46%);
+    mask-image:radial-gradient(circle at 72% 34%, transparent 0 43%, #000 46%);
+  }
+  @keyframes moonBreath{
+    0%, 100%{ transform:scale(.95); opacity:.86; }
+    50%{ transform:scale(1.08); opacity:1; }
+  }
+
+  /* High moonlit cloud wisps drifting across upper sky */
+  .pnw-cloud{
+    position:absolute;
+    width:56%; height:14%;
+    z-index:2;
+    border-radius:50%;
+    background:radial-gradient(ellipse 50% 50% at 50% 50%, rgba(196,222,208,.075) 0%, rgba(164,196,182,.03) 56%, rgba(164,196,182,0) 82%);
+    filter:blur(28px);
+    will-change:transform;
+  }
+  .pnw-cloud-a{
+    top:12%; left:-12%;
+    animation:cloudDriftA 44s ease-in-out infinite alternate;
+  }
+  .pnw-cloud-b{
+    top:24%; right:-18%;
+    width:48%; height:12%;
+    animation:cloudDriftB 62s ease-in-out infinite alternate;
+  }
+  @keyframes cloudDriftA{
+    from{ transform:translate3d(-6%, 0, 0); }
+    to{ transform:translate3d(18%, 2%, 0); }
+  }
+  @keyframes cloudDriftB{
+    from{ transform:translate3d(8%, 0, 0); }
+    to{ transform:translate3d(-16%, -2%, 0); }
+  }
+
+  /* Stylized painterly PNW forest artwork (full bleed — preserves top-right pine bough and bottom-corner flora) */
+  .pnw-forest-wrap{
+    position:absolute;
+    left:-3%; right:-3%; bottom:-3%; top:-3%;
+    z-index:1;
+    will-change:transform;
+  }
+  .pnw-forest-img{
+    position:absolute; inset:0;
+    width:100%; height:100%;
+    object-fit:cover;
+    object-position:center center;
+  }
+  .pnw-scrim{
+    position:absolute; inset:0;
+    z-index:2;
+    background:
+      radial-gradient(66% 58% at 50% 34%, rgba(11,17,15,.40) 0%, rgba(11,17,15,.14) 54%, rgba(11,17,15,0) 100%),
+      linear-gradient(180deg, rgba(9,14,12,.10) 0%, rgba(9,14,12,0) 40%, rgba(9,14,12,.14) 82%, rgba(9,14,12,.30) 100%);
+    pointer-events:none;
+  }
+
+  /* Two slow-drifting valley fog banks weaving between the ridges */
+  .pnw-fog{
+    position:absolute;
+    width:155%; left:-27.5%;
+    z-index:2;
+    border-radius:50%;
+    filter:blur(42px);
+    will-change:transform;
+  }
+  .pnw-fog-far{
+    top:52%; height:28%;
+    background:radial-gradient(ellipse 52% 48% at 50% 50%, rgba(178,208,192,.16) 0%, rgba(146,178,162,.06) 54%, rgba(146,178,162,0) 82%);
+    animation:fogDriftFar 38s ease-in-out infinite alternate;
+  }
+  .pnw-fog-near{
+    top:68%; height:26%;
+    background:radial-gradient(ellipse 46% 46% at 48% 50%, rgba(192,220,202,.14) 0%, rgba(154,186,166,.05) 56%, rgba(154,186,166,0) 84%);
+    animation:fogDriftNear 28s ease-in-out infinite alternate;
+  }
+  @keyframes fogDriftFar{
+    from{ transform:translate3d(-7%, 0, 0); }
+    to{ transform:translate3d(7%, -2%, 0); }
+  }
+  @keyframes fogDriftNear{
+    from{ transform:translate3d(8%, 1%, 0); }
+    to{ transform:translate3d(-8%, -2%, 0); }
+  }
+
+  .twilight-fireflies{
+    position:absolute; inset:0;
+    z-index:2;
+    pointer-events:none;
+  }
+  .firefly{
+    position:absolute;
+    border-radius:50%;
+    background:radial-gradient(circle, #F4F9D2 0%, rgba(214,240,152,.62) 38%, rgba(210,236,152,0) 76%);
+    box-shadow:0 0 8px 1px rgba(214,240,152,.35);
+    opacity:0;
+    animation:fireflyDrift var(--dur, 10s) ease-in-out var(--delay, 0s) infinite;
+    will-change:transform, opacity;
+  }
+  @keyframes fireflyDrift{
+    0%, 100%{
+      transform:translate3d(0, 0, 0) scale(.85);
+      opacity:.14;
+    }
+    28%{
+      transform:translate3d(var(--dx, 10px), var(--dy, -12px), 0) scale(1.1);
+      opacity:.85;
+    }
+    62%{
+      transform:translate3d(calc(var(--dx, 10px) * -.6), calc(var(--dy, -12px) * .5), 0) scale(.92);
+      opacity:.28;
+    }
+    82%{
+      transform:translate3d(calc(var(--dx, 10px) * .35), calc(var(--dy, -12px) * 1.15), 0) scale(1.05);
+      opacity:.76;
+    }
+  }
+  @media (prefers-reduced-motion: reduce){
+    .pnw-moon-halo,
+    .pnw-cloud-a,
+    .pnw-cloud-b,
+    .pnw-fog-far,
+    .pnw-fog-near,
+    .pnw-ground-mist{
+      animation:none;
+    }
+    .firefly{
+      animation:none;
+      opacity:.38;
+    }
   }
 
   /* The whole composition lives on a centred 1600 × 880 stage.
@@ -738,9 +918,125 @@ body {
 <body>
 
 <main class="hero" id="hero">
-  <canvas id="scene" role="img" aria-label="Sylva Living World"></canvas>
+  <div class="pnw-scene" aria-hidden="true">
+    <canvas id="twilight-sky"></canvas>
+    <div class="pnw-cloud pnw-cloud-a"></div>
+    <div class="pnw-cloud pnw-cloud-b"></div>
+    <div class="pnw-moon-wrap" id="pnw-moon">
+      <div class="pnw-moon-halo"></div>
+      <div class="pnw-moon"></div>
+    </div>
+
+    <div class="pnw-forest-wrap" id="pnw-forest">
+      <img class="pnw-forest-img" src="inner-green-assets/pnw-forest-stylized.jpg" alt="" />
+    </div>
+    <div class="pnw-scrim"></div>
+
+    <div class="pnw-fog pnw-fog-far"></div>
+    <div class="pnw-fog pnw-fog-near"></div>
+
+    <div class="twilight-fireflies">
+      <span class="firefly" style="left:8%; top:62%; width:5px; height:5px; --dur:11s; --delay:-2s; --dx:12px; --dy:-14px;"></span>
+      <span class="firefly" style="left:17%; top:73%; width:4px; height:4px; --dur:13s; --delay:-6s; --dx:-10px; --dy:-11px;"></span>
+      <span class="firefly" style="left:28%; top:68%; width:6px; height:6px; --dur:9.5s; --delay:-1s; --dx:14px; --dy:-10px;"></span>
+      <span class="firefly" style="left:41%; top:80%; width:4px; height:4px; --dur:12.5s; --delay:-4.5s; --dx:-8px; --dy:-13px;"></span>
+      <span class="firefly" style="left:53%; top:64%; width:5px; height:5px; --dur:10.5s; --delay:-7s; --dx:11px; --dy:-16px;"></span>
+      <span class="firefly" style="left:62%; top:55%; width:6px; height:6px; --dur:14s; --delay:-3s; --dx:-12px; --dy:-12px;"></span>
+      <span class="firefly" style="left:70%; top:70%; width:4px; height:4px; --dur:9s; --delay:-5.5s; --dx:9px; --dy:-15px;"></span>
+      <span class="firefly" style="left:77%; top:59%; width:6px; height:6px; --dur:11.5s; --delay:-8.5s; --dx:-13px; --dy:-10px;"></span>
+      <span class="firefly" style="left:85%; top:52%; width:5px; height:5px; --dur:13.5s; --delay:-2.5s; --dx:10px; --dy:-14px;"></span>
+      <span class="firefly" style="left:90%; top:72%; width:6px; height:6px; --dur:10s; --delay:-6.5s; --dx:-11px; --dy:-11px;"></span>
+      <span class="firefly" style="left:95%; top:63%; width:4px; height:4px; --dur:12s; --delay:-4s; --dx:-9px; --dy:-13px;"></span>
+    </div>
+  </div>
+  <div class="pnw-ground-mist" aria-hidden="true"></div>
+  <canvas id="scene" aria-hidden="true"></canvas>
   <div class="stage" id="stage" aria-hidden="true"></div>
 </main>
+
+<script>
+(function () {
+  'use strict';
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const canvas = document.getElementById('twilight-sky');
+  const ctx = canvas ? canvas.getContext('2d') : null;
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  let w = 0, h = 0;
+  const starRand = mulberry32(4207);
+  const stars = Array.from({ length: 56 }, () => ({
+    ux: starRand(),
+    uy: Math.pow(starRand(), 1.45) * 0.48,
+    r: 0.55 + starRand() * 0.85,
+    base: 0.14 + starRand() * 0.34,
+    phase: starRand() * Math.PI * 2,
+    speed: 0.55 + starRand() * 0.9,
+  }));
+
+  function resize() {
+    if (!canvas || !ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.max(1, Math.floor(w * dpr));
+    canvas.height = Math.max(1, Math.floor(h * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function drawSky(tSec) {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+
+    for (const s of stars) {
+      const fade = Math.max(0, 1 - s.uy / 0.46);
+      const twinkle = reduced ? 1 : (0.68 + 0.32 * Math.sin(tSec * s.speed + s.phase));
+      const alpha = s.base * fade * twinkle;
+      ctx.fillStyle = `rgba(226, 240, 232, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(s.ux * w, s.uy * h, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  resize();
+  drawSky(0);
+  window.addEventListener('resize', () => {
+    resize();
+    if (reduced) drawSky(0);
+  });
+
+  if (reduced) return;
+
+  const forest = document.getElementById('pnw-forest');
+  const moon = document.getElementById('pnw-moon');
+  let tx = 0, ty = 0, cx = 0, cy = 0;
+
+  window.addEventListener('pointermove', (e) => {
+    tx = (e.clientX / Math.max(1, window.innerWidth)) - 0.5;
+    ty = (e.clientY / Math.max(1, window.innerHeight)) - 0.5;
+  }, { passive: true });
+
+  function frame(now) {
+    cx += (tx - cx) * 0.05;
+    cy += (ty - cy) * 0.05;
+    if (forest) forest.style.transform = `translate3d(${(-cx * 24).toFixed(2)}px, ${(-cy * 12).toFixed(2)}px, 0)`;
+    if (moon) moon.style.transform = `translate3d(${(-cx * 8).toFixed(2)}px, ${(-cy * 4).toFixed(2)}px, 0)`;
+    drawSky(now * 0.001);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
 
 <script src="inner-green-assets/three.min.js"></script>
 <script>
@@ -1667,8 +1963,8 @@ window.__seek   = v => { clock = v; drawn = null; };
      lands exactly where the layout was drawn around it. */
   var ARCH   = { w: 1900, left: -180, top: 306, aspect: 2800 / 1377 };
   var ARCH_N = { w: 1120, left: -290, top: 555, aspect: 2800 / 1377 };
-  var FAR    = { w: 1150, left:  -40, top: 320, aspect: 1600 /  757, z: -260 };
-  var FAR_N  = { w:  780, left: -110, top: 600, aspect: 1600 /  757, z: -260 };
+  var FAR    = { w: 1150, left:  -40, top: 390, aspect: 1600 /  757, z: -260 };
+  var FAR_N  = { w:  780, left: -110, top: 640, aspect: 1600 /  757, z: -260 };
 
   var renderer, scene, camera;
   var nearGroup, farGroup, motes, shadowMesh, glowMesh;
@@ -2116,7 +2412,7 @@ window.__seek   = v => { clock = v; drawn = null; };
        On a limb standing UP there is no upward face at all — every
        cross-section normal is horizontal — so the criterion has to roll over
        to "faces the light", or the arch's legs come out bald. */
-    var upness = n.y + n.z * (0.10 + 0.42 * steep) - n.x * (0.05 + 0.45 * steep);
+    var upness = n.y + n.z * (0.10 + 0.42 * steep) - n.x * (0.03 + 0.20 * steep);
     /* Two scales on the moss line. The fine one keeps it from reading as a
        painted stripe; the coarse one is what makes moss send tongues down the
        flank and lets bare wood push up through the cushion. */
@@ -2414,33 +2710,33 @@ window.__seek   = v => { clock = v; drawn = null; };
        that is two steep legs fused at the top, not a hoop. Built as two limbs
        that interpenetrate at the peak, which is also how the reference reads:
        different bark and a different moss line on each side. */
-    var legRw   = table([0.30, 0.28, 0.26, 0.25, 0.24, 0.23, 0.22]);
-    var legMoss = table([0.24, 0.24, 0.23, 0.22, 0.21, 0.20, 0.19]);
+    var legRw   = table([0.26, 0.25, 0.23, 0.22, 0.21, 0.20, 0.20]);
+    var legMoss = table([0.21, 0.21, 0.20, 0.19, 0.19, 0.18, 0.18]);
     limbs.push(makeLimb(P, [
       [0.532, 0.860,  0.20],
-      [0.572, 0.700,  0.28],
-      [0.612, 0.540,  0.34],
-      [0.652, 0.390,  0.33],
-      [0.690, 0.263,  0.26],
-      [0.722, 0.180,  0.15],
-      [0.752, 0.163,  0.02]
+      [0.572, 0.738,  0.28],
+      [0.612, 0.617,  0.34],
+      [0.652, 0.503,  0.33],
+      [0.692, 0.404,  0.26],
+      [0.742, 0.328,  0.14],
+      [0.768, 0.352,  0.02]
     ], {
       segs: 130, radial: 20, vScale: 22,
       rw:   function (t) { return legRw(t) * knot(t, 0.05, 0.022); },
       moss: legMoss
     }));
 
-    var legR   = table([0.23, 0.25, 0.27, 0.30, 0.33, 0.36, 0.40]);
-    var legRm  = table([0.19, 0.20, 0.21, 0.22, 0.24, 0.25, 0.26]);
+    var legR   = table([0.20, 0.22, 0.24, 0.26, 0.29, 0.32, 0.35]);
+    var legRm  = table([0.18, 0.19, 0.19, 0.20, 0.21, 0.22, 0.23]);
     limbs.push(makeLimb(P, [
-      [0.706, 0.176, -0.02],
-      [0.740, 0.158,  0.02],
-      [0.772, 0.245, -0.08],
-      [0.797, 0.400, -0.18],
-      [0.816, 0.570, -0.22],
-      [0.836, 0.760, -0.18],
-      [0.858, 0.950, -0.08],
-      [0.888, 1.180,  0.04]
+      [0.720, 0.344, -0.02],
+      [0.756, 0.332,  0.02],
+      [0.794, 0.408, -0.08],
+      [0.820, 0.530, -0.18],
+      [0.842, 0.665, -0.22],
+      [0.860, 0.810, -0.18],
+      [0.878, 0.965, -0.08],
+      [0.900, 1.180,  0.04]
     ], {
       segs: 150, radial: 20, vScale: 22,
       rw:   function (t) { return legR(t) * knot(t, 0.05, 0.022); },
@@ -2453,20 +2749,21 @@ window.__seek   = v => { clock = v; drawn = null; };
   function buildFarRoot() {
     var P = makeP(FAR.aspect);
     return [makeLimb(P, [
-      [-0.060, 0.880, -0.35],
-      [ 0.100, 0.762, -0.05],
-      [ 0.210, 0.698,  0.22],
-      [ 0.300, 0.570,  0.30],
-      [ 0.410, 0.467,  0.18],
-      [ 0.500, 0.500, -0.05],
-      [ 0.600, 0.622, -0.22],
-      [ 0.720, 0.748, -0.26],
-      [ 0.800, 0.788, -0.08],
-      [ 0.900, 0.660,  0.14],
-      [ 0.990, 0.454,  0.28]
+      [-0.060, 0.900, -0.35],
+      [ 0.100, 0.850, -0.05],
+      [ 0.220, 0.810,  0.20],
+      [ 0.340, 0.770,  0.28],
+      [ 0.460, 0.790,  0.14],
+      [ 0.580, 0.835, -0.08],
+      [ 0.700, 0.865, -0.22],
+      [ 0.840, 0.880, -0.14],
+      [ 0.980, 0.885,  0.04],
+      [ 1.160, 0.880,  0.10],
+      [ 1.360, 0.890, -0.10],
+      [ 1.500, 0.910, -0.30]
     ], {
-      segs: 220, radial: 20, vScale: 26,
-      rt: [0.760, 0.900, 0.900, 0.960, 0.925, 0.950, 1.020, 1.020, 0.990, 1.100, 1.300], sink: 0.5
+      segs: 240, radial: 20, vScale: 26,
+      rt: [0.460, 0.520, 0.540, 0.520, 0.480, 0.460, 0.480, 0.500, 0.520, 0.520, 0.500], sink: 0.5
     })];
   }
 
@@ -3037,8 +3334,8 @@ window.__seek   = v => { clock = v; drawn = null; };
   var uSharedHazeCol = { value: new THREE.Color(0.176, 0.195, 0.145) };
   var farHazeCol = null;
 
-  var KEY  = new THREE.Vector3(-0.30, 0.92, 0.28).normalize();
-  var FILL = new THREE.Vector3( 0.12, -0.86, 0.50).normalize();
+  var KEY  = new THREE.Vector3(0.06, 0.96, 0.27).normalize();
+  var FILL = new THREE.Vector3(0.12, -0.86, 0.50).normalize();
 
   function lightUniforms(extra) {
     var u = {
@@ -3074,72 +3371,33 @@ window.__seek   = v => { clock = v; drawn = null; };
 
   var targetAtmo = null;
   function applyAtmosphere(mood, immediate) {
-    var h = new Date().getHours();
     var p;
     if (mood === 'auth') {
       p = {
-        bg: '#32362F',
-        key: [1.02, 0.86, 0.62],
-        fill: [0.58, 0.52, 0.40],
-        amb: [0.068, 0.066, 0.058],
-        haze: [0.120, 0.115, 0.095],
-        scanA: [0.78, 0.56, 0.24],
-        scanB: [1.00, 0.92, 0.74],
-        exposure: 1.06,
-        wind: 0.32
-      };
-    } else if (h >= 5 && h < 11) {
-      p = {
-        bg: '#4E564F',
-        key: [1.06, 1.10, 1.02],
-        fill: [0.76, 0.82, 0.76],
-        amb: [0.095, 0.105, 0.100],
-        haze: [0.190, 0.220, 0.200],
+        bg: '#0B1215',
+        key: [0.60, 0.80, 0.70],
+        fill: [0.24, 0.38, 0.34],
+        amb: [0.046, 0.066, 0.060],
+        haze: [0.078, 0.116, 0.104],
         scanA: [0.30, 0.72, 0.46],
-        scanB: [0.86, 1.00, 0.90],
-        exposure: 1.28,
-        wind: 0.58
-      };
-    } else if (h >= 11 && h < 17) {
-      p = {
-        bg: '#4a4d44',
-        key: [1.14, 1.06, 0.88],
-        fill: [0.78, 0.78, 0.62],
-        amb: [0.086, 0.090, 0.080],
-        haze: [0.176, 0.195, 0.145],
-        scanA: [0.30, 0.72, 0.46],
-        scanB: [0.86, 1.00, 0.90],
-        exposure: 1.28,
-        wind: 0.62
-      };
-    } else if (h >= 17 && h < 21) {
-      p = {
-        bg: '#3D3A32',
-        key: [1.32, 0.94, 0.62],
-        fill: [0.84, 0.64, 0.44],
-        amb: [0.092, 0.078, 0.064],
-        haze: [0.200, 0.160, 0.120],
-        scanA: [0.30, 0.72, 0.46],
-        scanB: [0.86, 1.00, 0.90],
-        exposure: 1.24,
-        wind: 0.55
+        scanB: [0.80, 0.96, 0.86],
+        exposure: 1.02,
+        wind: 0.34
       };
     } else {
       p = {
-        bg: '#252C28',
-        key: [0.76, 0.90, 0.98],
-        fill: [0.44, 0.64, 0.58],
-        amb: [0.062, 0.078, 0.076],
-        haze: [0.095, 0.125, 0.118],
+        bg: '#0B1215',
+        key: [0.68, 0.90, 0.78],
+        fill: [0.28, 0.44, 0.39],
+        amb: [0.052, 0.076, 0.068],
+        haze: [0.088, 0.134, 0.118],
         scanA: [0.30, 0.72, 0.46],
-        scanB: [0.86, 1.00, 0.90],
-        exposure: 1.18,
-        wind: 0.48
+        scanB: [0.84, 0.98, 0.88],
+        exposure: 1.08,
+        wind: 0.46
       };
     }
     targetAtmo = p;
-    document.documentElement.style.setProperty('background', p.bg, 'important');
-    document.body.style.setProperty('background', p.bg, 'important');
     if (immediate || REDUCED) {
       uSharedKeyCol.value.setRGB(p.key[0], p.key[1], p.key[2]);
       uSharedFillCol.value.setRGB(p.fill[0], p.fill[1], p.fill[2]);
@@ -3364,7 +3622,7 @@ window.__seek   = v => { clock = v; drawn = null; };
     var extra = [];
     for (var i = 0; i < 14; i++) {
       var r = rng();
-      var src = nearLimbs[r < 0.62 ? 0 : (r < 0.82 ? 1 : 2)];
+      var src = nearLimbs[Math.min(mainCount - 1, r < 0.62 ? 0 : (r < 0.82 ? 1 : 2))];
       var t = rand(0.04, 0.96), th = rng() * TAU;
       limbSurface(src, t, th, hp, hn);
       if (hn.y < -0.35) continue;
@@ -3379,8 +3637,8 @@ window.__seek   = v => { clock = v; drawn = null; };
 
     nearGroup = assembleRoot(nearLimbs, {
       aspect: ARCH.aspect, haze: 0.15, fog: 0.0, alpha: 1.0, order: 2,
-      blades: BLADES_NEAR, ferns: small ? 26 : 46, flowers: small ? 120 : 260,
-      fernSize: [0.22, 0.50], flowerSize: [0.055, 0.118], mainLimbs: mainCount, wire: true,
+      blades: BLADES_NEAR, ferns: small ? 34 : 72, flowers: small ? 40 : 85,
+      fernSize: [0.26, 0.58], flowerSize: [0.055, 0.120], mainLimbs: mainCount, wire: true,
       mouse: uMouseNear, mouseR: 1.20
     });
     scene.add(nearGroup);
@@ -3395,9 +3653,9 @@ window.__seek   = v => { clock = v; drawn = null; };
       /* dimmer air than the near root's: at 0.46 of the pale tone the ridge
          lost its silhouette entirely and read as a smudge on the background */
       hazeCol: [0.150, 0.164, 0.120], hazeLift: 0.92,
-      blades: BLADES_FAR, ferns: small ? 8 : 16, flowers: small ? 40 : 90,
+      blades: BLADES_FAR, ferns: small ? 8 : 16, flowers: small ? 16 : 36,
       fernSize: [0.26, 0.56], flowerSize: [0.034, 0.062],
-      mask: [0.4, 3.4, 0.0, 0.42], wire: true,
+      wire: true,
       mouse: uMouseFar, mouseR: 1.4
     });
     scene.add(farGroup);
@@ -3444,6 +3702,7 @@ window.__seek   = v => { clock = v; drawn = null; };
     }));
     glowMesh.renderOrder = -1;
     glowMesh.position.z = -320;
+    glowMesh.visible = false;
     scene.add(glowMesh);
 
     /* ---- drifting pollen --------------------------------------------
