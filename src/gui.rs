@@ -15,6 +15,7 @@ use crate::db::{
     UpdateBookmarkInput,
 };
 use crate::firefox::{self, ImportStats};
+use crate::netscape::{self, ExportStats};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -357,6 +358,84 @@ fn import_firefox_json_content(
 }
 
 #[tauri::command]
+async fn pick_and_import_bookmarks(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<ImportStats>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Bookmarks (JSON, HTML)", &["json", "html", "htm"])
+        .blocking_pick_file();
+
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("invalid file path: {e}"))?;
+    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let filename = path.file_name().and_then(|s| s.to_str());
+
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let stats = {
+        let conn = session.conn_mut()?;
+        if netscape::is_netscape_html(&content, filename) {
+            netscape::import_netscape_html_str(conn, &content).map_err(|e| e.to_string())?
+        } else {
+            firefox::import_firefox_json_str(conn, &content).map_err(|e| e.to_string())?
+        }
+    };
+    session.flush_if_encrypted()?;
+    Ok(Some(stats))
+}
+
+#[tauri::command]
+fn import_bookmarks_content(
+    state: State<'_, AppState>,
+    content: String,
+    filename: Option<String>,
+) -> Result<ImportStats, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let stats = {
+        let conn = session.conn_mut()?;
+        if netscape::is_netscape_html(&content, filename.as_deref()) {
+            netscape::import_netscape_html_str(conn, &content).map_err(|e| e.to_string())?
+        } else {
+            firefox::import_firefox_json_str(conn, &content).map_err(|e| e.to_string())?
+        }
+    };
+    session.flush_if_encrypted()?;
+    Ok(stats)
+}
+
+#[tauri::command]
+async fn pick_and_export_netscape_html(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<ExportStats>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Netscape Bookmarks HTML", &["html", "htm"])
+        .set_file_name("bookmarks.html")
+        .blocking_save_file();
+
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("invalid file path: {e}"))?;
+
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let stats = netscape::export_netscape_html_file(session.conn_mut()?, &path)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(stats))
+}
+
+#[tauri::command]
 async fn pick_icon_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let picked = app
         .dialog()
@@ -566,6 +645,9 @@ pub fn launch_gui(db_path: Option<String>) {
             query_bookmarks,
             pick_and_import_firefox_json,
             import_firefox_json_content,
+            pick_and_import_bookmarks,
+            import_bookmarks_content,
+            pick_and_export_netscape_html,
             pick_icon_file,
             fetch_icon_for_url,
             fetch_cover_for_url,

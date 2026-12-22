@@ -19,6 +19,7 @@
       <symbol id="ic-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
       <symbol id="ic-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" /><path d="M10.25 10.25 13.5 13.5" /></symbol>
       <symbol id="ic-import" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 7.25 8 10.25l3-3M2.5 12v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1" /></symbol>
+      <symbol id="ic-export" viewBox="0 0 16 16"><path d="M8 10V2.5M5 5.25 8 2.25l3 3M2.5 12v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1" /></symbol>
       <symbol id="ic-inspect" viewBox="0 0 16 16"><rect x="2" y="2.75" width="12" height="10.5" rx="1.5" /><path d="M9.75 2.75v10.5" /></symbol>
       <symbol id="ic-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></symbol>
       <symbol id="ic-unlock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1" /></symbol>
@@ -112,6 +113,10 @@
                   <svg class="ico ico-sm"><use href="#ic-compact" /></svg>
                   <span>Compact database</span>
                 </button>
+                <button id="btn-db-export-html" class="db-menu-item" type="button" role="menuitem">
+                  <svg class="ico ico-sm"><use href="#ic-export" /></svg>
+                  <span>Export HTML…</span>
+                </button>
               </div>
               <div class="db-menu-sep" role="separator"></div>
               <div class="db-menu-group">
@@ -184,7 +189,7 @@
               <svg class="ico ico-sm"><use href="#ic-plus" /></svg>
               <span>New</span>
             </button>
-            <button id="btn-import" class="btn btn-primary" type="button" title="Import Firefox JSON (⌘I)">
+            <button id="btn-import" class="btn btn-primary" type="button" title="Import Firefox JSON or Netscape HTML (⌘I)">
               <svg class="ico ico-sm"><use href="#ic-import" /></svg>
               <span>Import…</span>
             </button>
@@ -360,7 +365,7 @@
     </div>
 
     <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
-      <div class="drop-card">Drop Firefox JSON export to import</div>
+      <div class="drop-card">Drop Firefox JSON or Netscape HTML to import</div>
     </div>
 
     <div

@@ -105,6 +105,7 @@ const els = {
   btnDbLock: document.getElementById("btn-db-lock"),
   btnDbDecrypt: document.getElementById("btn-db-decrypt"),
   btnDbCompact: document.getElementById("btn-db-compact"),
+  btnDbExportHtml: document.getElementById("btn-db-export-html"),
   sylvaBackdrop: document.getElementById("sylva-backdrop"),
   authOverlay: document.getElementById("auth-overlay"),
   authForm: document.getElementById("auth-form"),
@@ -805,9 +806,9 @@ function renderMain() {
 
     if (state.totalCount === 0) {
       title.textContent = "Your archive is empty";
-      msg.textContent = "Import a Firefox JSON export or drop a .json file anywhere on this window.";
+      msg.textContent = "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window.";
       action.className = "btn btn-primary";
-      action.textContent = "Import Firefox JSON…";
+      action.textContent = "Import Bookmarks…";
       action.addEventListener("click", importViaDialog);
     } else {
       title.textContent = "No matching bookmarks";
@@ -1269,7 +1270,7 @@ function showImportSummary(stats) {
 
 async function importViaDialog() {
   try {
-    const stats = await invoke("pick_and_import_firefox_json");
+    const stats = await invoke("pick_and_import_bookmarks");
     if (stats) {
       showImportSummary(stats);
       await reloadAll();
@@ -1705,8 +1706,11 @@ window.addEventListener("drop", async (e) => {
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
   try {
-    const json = await file.text();
-    const stats = await invoke("import_firefox_json_content", { json });
+    const content = await file.text();
+    const stats = await invoke("import_bookmarks_content", {
+      content,
+      filename: file.name,
+    });
     showImportSummary(stats);
     await reloadAll();
   } catch (err) {
@@ -2093,6 +2097,22 @@ if (els.btnDbCompact) {
       setStatus("Compacted database");
     } catch (err) {
       setStatus(`Compact failed: ${err}`);
+    }
+  });
+}
+
+if (els.btnDbExportHtml) {
+  els.btnDbExportHtml.addEventListener("click", async () => {
+    setDbMenuOpen(false);
+    try {
+      const stats = await invoke("pick_and_export_netscape_html");
+      if (stats) {
+        setStatus(
+          `Exported ${stats.bookmarksExported} bookmarks in ${stats.foldersExported} folders`
+        );
+      }
+    } catch (err) {
+      setStatus(`Export failed: ${err}`);
     }
   });
 }
