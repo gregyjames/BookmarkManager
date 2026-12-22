@@ -915,8 +915,13 @@ function renderMain() {
 
     row.append(main, meta);
     row.addEventListener("click", () => {
-      if (state.selectedIndex !== ix) resetDeleteConfirm();
-      state.selectedIndex = ix;
+      if (state.selectedIndex === ix && state.inspectorMode === "edit") {
+        state.inspectorMode = "closed";
+      } else {
+        if (state.selectedIndex !== ix) resetDeleteConfirm();
+        state.selectedIndex = ix;
+        state.inspectorMode = "edit";
+      }
       state.iconPopoverOpen = false;
       state.coverPopoverOpen = false;
       renderMain();
