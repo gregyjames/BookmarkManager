@@ -56,6 +56,7 @@ impl DerivedKey {
         Ok(Self { salt, key })
     }
 
+    #[cfg(test)]
     pub fn salt(&self) -> &[u8; SALT_LEN] {
         &self.salt
     }
@@ -93,6 +94,7 @@ pub fn encrypt_bytes_with_key(
     Ok(out)
 }
 
+#[cfg(test)]
 pub fn encrypt_bytes(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
     let derived = DerivedKey::derive_new(passphrase)?;
     encrypt_bytes_with_key(plaintext, &derived)
@@ -141,6 +143,7 @@ pub fn decrypt_bytes_with_key(
     }
 }
 
+#[cfg(test)]
 pub fn decrypt_bytes(data: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError> {
     let (plaintext, _) = decrypt_bytes_with_key(data, passphrase)?;
     Ok(plaintext.to_vec())
@@ -191,6 +194,7 @@ pub fn open_encrypted_connection_with_key(
     Ok((conn, derived))
 }
 
+#[cfg(test)]
 pub fn open_encrypted_connection(path: &Path, passphrase: &str) -> Result<Connection, AppError> {
     let (conn, _) = open_encrypted_connection_with_key(path, passphrase)?;
     Ok(conn)
@@ -206,6 +210,7 @@ pub fn save_encrypted_connection_with_key(
     atomic_write(path, &encrypted)
 }
 
+#[cfg(test)]
 pub fn save_encrypted_connection(
     conn: &mut Connection,
     path: &Path,
