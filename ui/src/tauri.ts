@@ -7,6 +7,7 @@ import type {
   ExportStats,
   ImportStats,
   OverviewData,
+  PageMetadata,
   UpdateBookmarkInput,
 } from "./types";
 
@@ -39,6 +40,7 @@ export const tauri = {
   fetchIconForUrl: (url: string) => invoke<string>("fetch_icon_for_url", { url }),
   pickIconFile: () => invoke<string | null>("pick_icon_file"),
   fetchCoverForUrl: (url: string) => invoke<string | null>("fetch_cover_for_url", { url }),
+  fetchMetadataForUrl: (url: string) => invoke<PageMetadata>("fetch_metadata_for_url", { url }),
   pickAndImportBookmarks: () => invoke<ImportStats | null>("pick_and_import_bookmarks"),
   importBookmarksContent: (content: string, filename: string) =>
     invoke<ImportStats>("import_bookmarks_content", { content, filename }),
