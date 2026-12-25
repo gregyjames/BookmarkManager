@@ -3,6 +3,9 @@
   "files": {
     "includes": [
       "ui/src/**/*.ts",
+      "ui/src/**/*.css",
+      "ui/styles.css",
+      "ui/styles/**/*.css",
       "scripts/**/*.ts",
       "!ui/src/sylva-scene.ts",
       "!extension/**",
@@ -30,6 +33,14 @@
     "enabled": true,
     "rules": {
       "preset": "recommended"
+    }
+  },
+  "css": {
+    "formatter": {
+      "enabled": true
+    },
+    "linter": {
+      "enabled": true
     }
   }
 }
