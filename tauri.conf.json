@@ -4,7 +4,9 @@
   "version": "1.2.0",
   "identifier": "com.local.bookmarks",
   "build": {
-    "frontendDist": "./ui"
+    "beforeDevCommand": "bun run build:ui",
+    "beforeBuildCommand": "bun run build:ui",
+    "frontendDist": "./ui/dist"
   },
   "app": {
     "withGlobalTauri": true,
