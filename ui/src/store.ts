@@ -140,7 +140,7 @@ export function setFlushError(err: string | null): void {
 }
 
 export function activeStatusMessage(): string | null {
-  return statusMessage() ?? flushErrorMessage();
+  return flushErrorMessage() ?? statusMessage();
 }
 
 export function setStatus(msg: string): void {
