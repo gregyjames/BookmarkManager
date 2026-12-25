@@ -210,6 +210,12 @@
   gap: 8px;
 }
 
+.field-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .field-input {
   width: 100%;
   border: 1px solid var(--border);

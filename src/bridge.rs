@@ -253,8 +253,6 @@ struct BridgeUpdateInput {
     url: String,
     folder_id: Option<i64>,
     #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
     notes: Option<String>,
     icon_uri: Option<String>,
     thumbnail_uri: Option<String>,
@@ -565,7 +563,6 @@ fn handle_client(
                         title: item.title.clone(),
                         url: trimmed_url.to_string(),
                         folder_id: resolved_folder_id,
-                        description: None,
                         notes: None,
                         icon_uri: item.icon_uri.clone(),
                         thumbnail_uri: None,
@@ -684,8 +681,8 @@ fn handle_client(
             let saved_url = input.url.clone();
             let saved_title = input.title.clone();
             let needs_cover = input.thumbnail_uri.is_none();
-            let needs_description = input
-                .description
+            let needs_notes = input
+                .notes
                 .as_deref()
                 .map(str::trim)
                 .unwrap_or("")
@@ -744,7 +741,7 @@ fn handle_client(
                 origin,
             );
 
-            if needs_cover || needs_icon || needs_description || generated_title.is_some() {
+            if needs_cover || needs_icon || needs_notes || generated_title.is_some() {
                 let app_bg = app.clone();
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
@@ -841,7 +838,6 @@ fn handle_client(
                 title: input.title,
                 url: input.url,
                 folder_id: input.folder_id,
-                description: input.description,
                 notes: input.notes,
                 icon_uri: input.icon_uri.map(Some),
                 thumbnail_uri: input.thumbnail_uri.map(Some),

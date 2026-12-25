@@ -37,7 +37,6 @@ export function Inspector() {
   const [urlError, setUrlError] = createSignal("");
   const [titleInput, setTitleInput] = createSignal("");
   const [urlInput, setUrlInput] = createSignal("");
-  const [descriptionInput, setDescriptionInput] = createSignal("");
   const [notesInput, setNotesInput] = createSignal("");
   const [iconUrlInput, setIconUrlInput] = createSignal("");
   const [coverUrlInput, setCoverUrlInput] = createSignal("");
@@ -116,7 +115,6 @@ export function Inspector() {
       }
       setTitleInput(state.draft.title);
       setUrlInput(state.draft.url);
-      setDescriptionInput(state.draft.description);
       setNotesInput(state.draft.notes);
       setIconUrlInput(state.draft.iconUri ?? "");
       setCoverUri(state.draft.thumbnailUri);
@@ -135,7 +133,6 @@ export function Inspector() {
     if (!bm) return;
     setTitleInput(bm.title);
     setUrlInput(bm.url);
-    setDescriptionInput(bm.description);
     setNotesInput(bm.notes);
     setIconUrlInput(bm.iconUri ?? "");
     if (!bm.hasThumbnail) {
@@ -184,8 +181,6 @@ export function Inspector() {
       title: overrides.title !== undefined ? overrides.title : titleInput().trim(),
       url: overrides.url !== undefined ? overrides.url : urlInput().trim(),
       folderId: overrides.folderId !== undefined ? overrides.folderId : bm.folderId,
-      description:
-        overrides.description !== undefined ? overrides.description : descriptionInput().trim(),
       notes: overrides.notes !== undefined ? overrides.notes : notesInput().trim(),
     };
     if (overrides.iconUri !== undefined) input.iconUri = overrides.iconUri;
@@ -206,7 +201,6 @@ export function Inspector() {
           title: input.title,
           url: input.url,
           domain: domainFromUrl(input.url),
-          description: input.description ?? prev.description,
           notes: input.notes ?? prev.notes,
           iconUri: overrides.iconUri !== undefined ? overrides.iconUri : prev.iconUri,
           iconId: overrides.iconUri !== undefined ? null : prev.iconId,
@@ -243,7 +237,7 @@ export function Inspector() {
     }
     if (
       titleInput().trim() &&
-      descriptionInput().trim() &&
+      notesInput().trim() &&
       state.draft.iconUri &&
       state.draft.thumbnailUri
     ) {
@@ -260,9 +254,9 @@ export function Inspector() {
         setTitleInput(meta.title);
         setState("draft", "title", meta.title);
       }
-      if (!descriptionInput().trim() && meta.description) {
-        setDescriptionInput(meta.description);
-        setState("draft", "description", meta.description);
+      if (!notesInput().trim() && meta.description) {
+        setNotesInput(meta.description);
+        setState("draft", "notes", meta.description);
       }
       if (!state.draft.iconUri && meta.iconUri) {
         setState("draft", "iconUri", meta.iconUri);
@@ -286,7 +280,6 @@ export function Inspector() {
   const saveCreate = async () => {
     const url = urlInput().trim();
     const title = titleInput().trim();
-    const description = descriptionInput().trim();
     const notes = notesInput().trim();
     const folderId = state.draft.folderId;
     try {
@@ -296,7 +289,6 @@ export function Inspector() {
         title,
         url,
         folderId,
-        description,
         notes,
         iconUri: savedIconUri,
         thumbnailUri: state.draft.thumbnailUri,
@@ -308,28 +300,22 @@ export function Inspector() {
       const idx = state.bookmarks.findIndex((b) => b.id === newId);
       if (idx >= 0) setState("selectedIndex", idx);
 
-      if (!hadThumbnail || !savedIconUri || !title || !description) {
+      if (!hadThumbnail || !savedIconUri || !title || !notes) {
         tauri
           .fetchMetadataForUrl(url)
           .then(async (meta) => {
             const nextTitle = title || meta.title || "";
-            const nextDescription = description || meta.description || "";
+            const nextNotes = notes || meta.description || "";
             const nextIcon = savedIconUri ?? meta.iconUri;
             const nextCover = hadThumbnail ? state.draft.thumbnailUri : meta.coverUri;
-            if (
-              !nextCover &&
-              !meta.iconUri &&
-              nextTitle === title &&
-              nextDescription === description
-            ) {
+            if (!nextCover && !meta.iconUri && nextTitle === title && nextNotes === notes) {
               return;
             }
             await tauri.updateBookmark(newId, {
               title: nextTitle,
               url,
               folderId,
-              description: nextDescription,
-              notes,
+              notes: nextNotes,
               iconUri: nextIcon,
               thumbnailUri: nextCover,
             });
@@ -341,14 +327,14 @@ export function Inspector() {
               setState("bookmarks", targetIdx, (prev) => ({
                 ...prev,
                 title: nextTitle,
-                description: nextDescription,
+                notes: nextNotes,
                 iconUri: nextIcon ?? prev.iconUri,
                 hasThumbnail: Boolean(nextCover) || prev.hasThumbnail,
               }));
             }
             if (selectedBookmark()?.id === newId) {
               if (!title && meta.title) setTitleInput(meta.title);
-              if (!description && meta.description) setDescriptionInput(meta.description);
+              if (!notes && meta.description) setNotesInput(meta.description);
               if (nextCover) {
                 setCoverUri(nextCover);
                 setCoverFailed(false);
@@ -830,78 +816,54 @@ export function Inspector() {
 
           <div class="field-group">
             <div class="field-label-row">
-              <label class="field-label" for="insp-description">
-                DESCRIPTION
-              </label>
-              <button
-                id="btn-desc-fetch"
-                class="btn-link"
-                type="button"
-                disabled={fetchingDesc()}
-                onClick={async () => {
-                  const url = urlInput().trim();
-                  if (!url) {
-                    setStatus("Enter a URL first");
-                    return;
-                  }
-                  setFetchingDesc(true);
-                  try {
-                    const desc = await tauri.fetchDescriptionForUrl(url);
-                    if (desc?.trim()) {
-                      const trimmed = desc.trim();
-                      setDescriptionInput(trimmed);
-                      if (isCreate()) {
-                        setState("draft", "description", trimmed);
-                        setStatus("Fetched description");
-                      } else {
-                        await saveEditPatch({ description: trimmed }, "Fetched description");
-                      }
-                    } else {
-                      setStatus("No description found on page");
-                    }
-                  } catch (err) {
-                    setStatus(`Description fetch failed: ${err}`);
-                  } finally {
-                    setFetchingDesc(false);
-                  }
-                }}
-              >
-                {fetchingDesc() ? "Fetching…" : "Fetch"}
-              </button>
-            </div>
-            <textarea
-              id="insp-description"
-              class="field-input field-textarea"
-              placeholder="Auto-captured page description…"
-              rows={2}
-              value={descriptionInput()}
-              onInput={(e) => {
-                setDescriptionInput(e.currentTarget.value);
-                if (isCreate()) setState("draft", "description", e.currentTarget.value);
-              }}
-              onBlur={() => {
-                if (state.inspectorMode !== "edit") return;
-                const bm = selectedBookmark();
-                if (bm && descriptionInput().trim() !== bm.description) {
-                  void saveEditPatch();
-                }
-              }}
-            />
-          </div>
-
-          <div class="field-group">
-            <div class="field-label-row">
               <label class="field-label" for="insp-notes">
                 NOTES
               </label>
-              <button
-                id="btn-notes-expand"
-                class="btn-link"
-                type="button"
-                onClick={() => setNotesModalOpen(true)}
-              >
-                {isCreate() ? "Expand" : "Edit"}
-              </button>
+              <div class="field-label-actions">
+                <button
+                  id="btn-notes-fetch"
+                  class="btn-link"
+                  type="button"
+                  disabled={fetchingDesc()}
+                  onClick={async () => {
+                    const url = urlInput().trim();
+                    if (!url) {
+                      setStatus("Enter a URL first");
+                      return;
+                    }
+                    setFetchingDesc(true);
+                    try {
+                      const desc = await tauri.fetchDescriptionForUrl(url);
+                      if (desc?.trim()) {
+                        const trimmed = desc.trim();
+                        setNotesInput(trimmed);
+                        if (isCreate()) {
+                          setState("draft", "notes", trimmed);
+                          setStatus("Fetched description into notes");
+                        } else {
+                          await saveEditPatch({ notes: trimmed }, "Fetched description into notes");
+                        }
+                      } else {
+                        setStatus("No description found on page");
+                      }
+                    } catch (err) {
+                      setStatus(`Description fetch failed: ${err}`);
+                    } finally {
+                      setFetchingDesc(false);
+                    }
+                  }}
+                >
+                  {fetchingDesc() ? "Fetching…" : "Fetch"}
+                </button>
+                <button
+                  id="btn-notes-expand"
+                  class="btn-link"
+                  type="button"
+                  onClick={() => setNotesModalOpen(true)}
+                >
+                  {isCreate() ? "Expand" : "Edit"}
+                </button>
+              </div>
             </div>
             <Show
               when={isCreate()}

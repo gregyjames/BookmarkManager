@@ -85,7 +85,6 @@ export function NotesModal() {
         title: bm.title,
         url: bm.url,
         folderId: bm.folderId,
-        description: bm.description,
         notes: trimmed,
       });
       setState("bookmarks", ix, (prev) => ({

@@ -60,7 +60,6 @@ pub struct BookmarkRow {
     pub title: String,
     pub url: String,
     pub domain: String,
-    pub description: String,
     pub notes: String,
     pub icon_id: Option<i64>,
     pub icon_uri: Option<String>,
@@ -85,8 +84,6 @@ pub struct UpdateBookmarkInput {
     pub url: String,
     pub folder_id: Option<i64>,
     #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
     pub notes: Option<String>,
     #[serde(default, deserialize_with = "deserialize_patch_opt")]
     pub icon_uri: Option<Option<String>>,
@@ -100,8 +97,6 @@ pub struct CreateBookmarkInput {
     pub title: String,
     pub url: String,
     pub folder_id: Option<i64>,
-    #[serde(default)]
-    pub description: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
     pub icon_uri: Option<String>,
@@ -205,7 +200,6 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             title         TEXT NOT NULL DEFAULT '',
             url           TEXT NOT NULL,
             domain        TEXT NOT NULL DEFAULT '',
-            description   TEXT NOT NULL DEFAULT '',
             notes         TEXT NOT NULL DEFAULT '',
             icon_id       INTEGER REFERENCES icons(id) ON DELETE SET NULL,
             thumbnail_id  INTEGER REFERENCES thumbnails(id) ON DELETE SET NULL,
@@ -464,18 +458,19 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
         migrated = true;
     }
 
-    if !bookmark_cols.iter().any(|c| c == "description") {
-        conn.execute(
-            "ALTER TABLE bookmarks ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-            [],
-        )?;
-        migrated = true;
-    }
     if !bookmark_cols.iter().any(|c| c == "notes") {
         conn.execute(
             "ALTER TABLE bookmarks ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
             [],
         )?;
+        migrated = true;
+    }
+    if bookmark_cols.iter().any(|c| c == "description") {
+        conn.execute(
+            "UPDATE bookmarks SET notes = description WHERE TRIM(notes) = '' AND TRIM(description) != ''",
+            [],
+        )?;
+        conn.execute("ALTER TABLE bookmarks DROP COLUMN description", [])?;
         migrated = true;
     }
     if !bookmark_cols.iter().any(|c| c == "deleted_at") {
@@ -879,7 +874,7 @@ pub fn query_bookmarks(
     let folder_sql: String;
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.deleted_at IS NULL
@@ -887,14 +882,14 @@ pub fn query_bookmarks(
              LIMIT 100"
         }
         CollectionFilter::Unfiled => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.folder_id IS NULL AND b.deleted_at IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.deleted_at IS NULL
@@ -902,7 +897,7 @@ pub fn query_bookmarks(
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Trash => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.deleted_at IS NOT NULL
@@ -921,7 +916,7 @@ pub fn query_bookmarks(
                 .collect::<Vec<_>>()
                 .join(",");
             folder_sql = format!(
-                "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+                "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
                  FROM bookmarks b
                  LEFT JOIN icons i ON i.id = b.icon_id
                  WHERE b.folder_id IN ({ids_csv}) AND b.deleted_at IS NULL
@@ -930,7 +925,7 @@ pub fn query_bookmarks(
             &folder_sql
         }
         CollectionFilter::All => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.deleted_at IS NULL
@@ -988,21 +983,19 @@ pub fn query_bookmarks(
         let title: String = row.get(2)?;
         let url: String = row.get(3)?;
         let domain: String = row.get(4)?;
-        let description: String = row.get(5)?;
-        let notes: String = row.get(6)?;
-        let icon_id: Option<i64> = row.get(7)?;
-        let icon_url: Option<String> = row.get(8)?;
-        let has_thumbnail: bool = row.get(9)?;
-        let date_added: Option<i64> = row.get(10)?;
-        let last_modified: Option<i64> = row.get(11)?;
-        let deleted_at: Option<i64> = row.get(12)?;
+        let notes: String = row.get(5)?;
+        let icon_id: Option<i64> = row.get(6)?;
+        let icon_url: Option<String> = row.get(7)?;
+        let has_thumbnail: bool = row.get(8)?;
+        let date_added: Option<i64> = row.get(9)?;
+        let last_modified: Option<i64> = row.get(10)?;
+        let deleted_at: Option<i64> = row.get(11)?;
         Ok((
             id,
             folder_id,
             title,
             url,
             domain,
-            description,
             notes,
             icon_id,
             icon_url,
@@ -1021,7 +1014,6 @@ pub fn query_bookmarks(
             title,
             url,
             domain,
-            description,
             notes,
             icon_id,
             icon_url,
@@ -1061,14 +1053,12 @@ pub fn query_bookmarks(
         if !text_terms.is_empty() {
             let title_l = title.to_lowercase();
             let url_l = url.to_lowercase();
-            let desc_l = description.to_lowercase();
             let notes_l = notes.to_lowercase();
             let path_l = folder_path.to_lowercase();
             let tags_l = tags.iter().map(|t| t.to_lowercase()).collect::<Vec<_>>();
             let matches_all = text_terms.iter().all(|term| {
                 title_l.contains(term)
                     || url_l.contains(term)
-                    || desc_l.contains(term)
                     || notes_l.contains(term)
                     || path_l.contains(term)
                     || tags_l.iter().any(|t| t.contains(term))
@@ -1085,7 +1075,6 @@ pub fn query_bookmarks(
             title,
             url,
             domain,
-            description,
             notes,
             icon_id,
             icon_uri: icon_url,
@@ -1208,13 +1197,13 @@ pub fn enrich_bookmark_metadata(
     expected_url: &str,
     replace_title_if: Option<&str>,
     title: Option<&str>,
-    description: Option<&str>,
+    notes: Option<&str>,
     icon_uri: Option<&str>,
     thumbnail_uri: Option<&str>,
 ) -> Result<bool, AppError> {
     let existing: Option<(String, String, String, Option<i64>, Option<i64>)> = conn
         .query_row(
-            "SELECT title, url, description, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+            "SELECT title, url, notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
@@ -1222,7 +1211,7 @@ pub fn enrich_bookmark_metadata(
     let Some((
         current_title,
         current_url,
-        current_description,
+        current_notes,
         current_icon_id,
         current_thumbnail_id,
     )) = existing
@@ -1245,13 +1234,13 @@ pub fn enrich_bookmark_metadata(
         (current_title, false)
     };
 
-    let (next_description, desc_changed) = if current_description.trim().is_empty() {
-        match description.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(d) => (d.to_string(), true),
-            None => (current_description, false),
+    let (next_notes, notes_changed) = if current_notes.trim().is_empty() {
+        match notes.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(n) => (n.to_string(), true),
+            None => (current_notes, false),
         }
     } else {
-        (current_description, false)
+        (current_notes, false)
     };
 
     let (next_icon_id, icon_changed) = if current_icon_id.is_none() {
@@ -1278,18 +1267,18 @@ pub fn enrich_bookmark_metadata(
         (current_thumbnail_id, false)
     };
 
-    if !title_changed && !desc_changed && !icon_changed && !thumb_changed {
+    if !title_changed && !notes_changed && !icon_changed && !thumb_changed {
         return Ok(false);
     }
 
     let now = now_micros();
     conn.execute(
         "UPDATE bookmarks
-         SET title = ?1, description = ?2, icon_id = ?3, thumbnail_id = ?4, last_modified = ?5
+         SET title = ?1, notes = ?2, icon_id = ?3, thumbnail_id = ?4, last_modified = ?5
          WHERE id = ?6",
         params![
             next_title,
-            next_description,
+            next_notes,
             next_icon_id,
             next_thumbnail_id,
             now,
@@ -1326,24 +1315,19 @@ pub fn update_bookmark(
         conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
     }
 
-    let (existing_description, existing_notes, existing_icon_id, existing_thumbnail_id): (
-        String,
+    let (existing_notes, existing_icon_id, existing_thumbnail_id): (
         String,
         Option<i64>,
         Option<i64>,
     ) = conn
         .query_row(
-            "SELECT description, notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+            "SELECT notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
-        .unwrap_or_else(|| (String::new(), String::new(), None, None));
+        .unwrap_or_else(|| (String::new(), None, None));
 
-    let description = match &input.description {
-        Some(s) => s.trim().to_string(),
-        None => existing_description,
-    };
     let notes = match &input.notes {
         Some(s) => s.trim().to_string(),
         None => existing_notes,
@@ -1368,13 +1352,12 @@ pub fn update_bookmark(
     let domain = extract_domain(&valid_url);
     conn.execute(
         "UPDATE bookmarks
-         SET title = ?1, url = ?2, domain = ?3, description = ?4, notes = ?5, folder_id = ?6, icon_id = ?7, thumbnail_id = ?8, last_modified = ?9
-         WHERE id = ?10",
+         SET title = ?1, url = ?2, domain = ?3, notes = ?4, folder_id = ?5, icon_id = ?6, thumbnail_id = ?7, last_modified = ?8
+         WHERE id = ?9",
         params![
             input.title.trim(),
             valid_url,
             domain,
-            description,
             notes,
             input.folder_id,
             icon_id,
@@ -1449,12 +1432,6 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
     } else {
         input.title.trim().to_string()
     };
-    let description = input
-        .description
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
     let notes = input
         .notes
         .as_deref()
@@ -1462,14 +1439,13 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
         .unwrap_or("")
         .to_string();
     conn.execute(
-        "INSERT INTO bookmarks (folder_id, title, url, domain, description, notes, icon_id, thumbnail_id, position, date_added, last_modified)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
+        "INSERT INTO bookmarks (folder_id, title, url, domain, notes, icon_id, thumbnail_id, position, date_added, last_modified)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
         params![
             input.folder_id,
             title,
             valid_url,
             domain,
-            description,
             notes,
             icon_id,
             thumbnail_id,
@@ -1540,7 +1516,6 @@ fn load_bookmark_row(
         String,
         String,
         String,
-        String,
         Option<i64>,
         Option<String>,
         bool,
@@ -1554,7 +1529,6 @@ fn load_bookmark_row(
         folder_id,
         title,
         url,
-        description,
         notes,
         icon_id,
         icon_uri,
@@ -1592,7 +1566,6 @@ fn load_bookmark_row(
         title,
         url,
         domain,
-        description,
         notes,
         icon_id,
         icon_uri,
@@ -1613,7 +1586,7 @@ pub fn find_bookmark_by_url(
     };
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.url = ?1 AND b.deleted_at IS NULL",
@@ -1631,7 +1604,6 @@ pub fn find_bookmark_by_url(
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
-                    row.get(11)?,
                 ))
             },
         )
@@ -1645,7 +1617,7 @@ pub fn find_bookmark_by_url(
 pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<BookmarkRow>, AppError> {
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+            "SELECT b.id, b.folder_id, b.title, b.url, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.id = ?1",
@@ -1663,7 +1635,6 @@ pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<Bookmark
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
-                    row.get(11)?,
                 ))
             },
         )
@@ -2018,7 +1989,6 @@ mod tests {
                 title: "The Rust Language".to_string(),
                 url: "https://www.rust-lang.org/learn".to_string(),
                 folder_id: Some(root_id),
-                description: None,
                 notes: None,
                 icon_uri: Some(Some("data:image/png;base64,abc".to_string())),
                 thumbnail_uri: Some(Some("https://i.ytimg.com/vi/abc/hqdefault.jpg".to_string())),
@@ -2032,7 +2002,6 @@ mod tests {
                 title: "Bad".to_string(),
                 url: "not-a-url".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2060,7 +2029,6 @@ mod tests {
                 title: "Cargo Book".to_string(),
                 url: "https://doc.rust-lang.org/cargo/".to_string(),
                 folder_id: Some(sub_id),
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2143,7 +2111,6 @@ mod tests {
                 title: "A".to_string(),
                 url: "https://example.com/a".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: Some(Some("data:image/png;base64,shared".to_string())),
                 thumbnail_uri: None,
@@ -2285,7 +2252,6 @@ mod tests {
                 title: "One".to_string(),
                 url: "https://one.example.com/".to_string(),
                 folder_id: Some(root),
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2299,7 +2265,6 @@ mod tests {
                 title: "Two".to_string(),
                 url: "https://two.example.com/".to_string(),
                 folder_id: Some(sub),
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2316,7 +2281,6 @@ mod tests {
                     title: "Dup".to_string(),
                     url: "https://one.example.com/".to_string(),
                     folder_id: None,
-                    description: None,
                     notes: None,
                     icon_uri: None,
                     thumbnail_uri: None,
@@ -2416,7 +2380,6 @@ mod tests {
                 title: "Link".to_string(),
                 url: "https://example.com/".to_string(),
                 folder_id: Some(f1),
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2441,7 +2404,6 @@ mod tests {
                 title: "First".to_string(),
                 url: "https://example.com/one".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: Some("data:image/png;base64,hosticon".to_string()),
                 thumbnail_uri: None,
@@ -2456,7 +2418,6 @@ mod tests {
                 title: "Second".to_string(),
                 url: "https://www.example.com/two".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2491,7 +2452,6 @@ mod tests {
                 title: "In folder".to_string(),
                 url: "https://example.com/in-folder".to_string(),
                 folder_id: Some(fid),
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2505,7 +2465,6 @@ mod tests {
                 title: "Loose link".to_string(),
                 url: "https://example.com/loose".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2683,7 +2642,6 @@ mod tests {
                 title: "Temp".to_string(),
                 url: "https://temp.example.com/".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: Some("data:image/png;base64,iVBORw0KGgo=".to_string()),
                 thumbnail_uri: Some("https://cdn.example.com/temp.jpg".to_string()),
@@ -2758,7 +2716,6 @@ mod tests {
                 title: "Example".to_string(),
                 url: "https://example.com/post".to_string(),
                 folder_id: Some(fid),
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2794,7 +2751,6 @@ mod tests {
                 title: "Docs".to_string(),
                 url: "https://docs.example.com/".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2838,7 +2794,6 @@ mod tests {
                 title: "Media Test".to_string(),
                 url: "https://media.example.com/".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: Some("data:image/png;base64,iVBORw0KGgo=".to_string()),
                 thumbnail_uri: Some("https://cdn.example.com/cover.jpg".to_string()),
@@ -2875,7 +2830,6 @@ mod tests {
                 title: "   ".to_string(),
                 url: "https://enrich.example.com/".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -2920,19 +2874,19 @@ mod tests {
         .unwrap();
         assert!(updated);
 
-        let (title, description, icon_id, thumb_id): (String, String, Option<i64>, Option<i64>) =
-            conn.query_row(
-                "SELECT title, description, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+        let (title, notes, icon_id, thumb_id): (String, String, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .unwrap();
         assert_eq!(title, "Fetched Title");
-        assert_eq!(description, "Fetched description");
+        assert_eq!(notes, "Fetched description");
         assert!(icon_id.is_some());
         assert!(thumb_id.is_some());
 
-        // Preserves existing title, description, icon_id, and thumbnail_id even when icon_uri is None.
+        // Preserves existing title, notes, icon_id, and thumbnail_id even when icon_uri is None.
         let updated_again = enrich_bookmark_metadata(
             &conn,
             id,
@@ -2946,20 +2900,15 @@ mod tests {
         .unwrap();
         assert!(!updated_again);
 
-        let (title2, description2, icon_id2, thumb_id2): (
-            String,
-            String,
-            Option<i64>,
-            Option<i64>,
-        ) = conn
+        let (title2, notes2, icon_id2, thumb_id2): (String, String, Option<i64>, Option<i64>) = conn
             .query_row(
-                "SELECT title, description, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+                "SELECT title, notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .unwrap();
         assert_eq!(title2, "Fetched Title");
-        assert_eq!(description2, "Fetched description");
+        assert_eq!(notes2, "Fetched description");
         assert_eq!(icon_id2, icon_id);
         assert_eq!(thumb_id2, thumb_id);
 
@@ -3105,7 +3054,6 @@ mod tests {
                 title: "Initial".to_string(),
                 url: "https://www.alpha.example/page".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: Some("data:image/png;base64,iVBORw0KGgo=".to_string()),
                 thumbnail_uri: None,
@@ -3121,7 +3069,6 @@ mod tests {
                 title: "Moved".to_string(),
                 url: "https://BETA.example/home".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -3140,7 +3087,7 @@ mod tests {
     }
 
     #[test]
-    fn description_and_notes_persist_and_are_searchable() {
+    fn notes_persist_and_are_searchable() {
         let conn = Connection::open_in_memory().unwrap();
         init_db(&conn).unwrap();
 
@@ -3150,7 +3097,6 @@ mod tests {
                 title: "Rust Async".to_string(),
                 url: "https://tokio.rs/".to_string(),
                 folder_id: None,
-                description: Some("An asynchronous runtime for Rust.".to_string()),
                 notes: Some("Check out the tracing integration.".to_string()),
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -3160,10 +3106,9 @@ mod tests {
         .unwrap();
 
         let bm = find_bookmark_by_id(&conn, id).unwrap().unwrap();
-        assert_eq!(bm.description, "An asynchronous runtime for Rust.");
         assert_eq!(bm.notes, "Check out the tracing integration.");
 
-        // None preserves existing description and notes.
+        // None preserves existing notes.
         update_bookmark(
             &conn,
             id,
@@ -3171,7 +3116,6 @@ mod tests {
                 title: "Tokio".to_string(),
                 url: "https://tokio.rs/".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -3179,18 +3123,7 @@ mod tests {
         )
         .unwrap();
         let bm = find_bookmark_by_id(&conn, id).unwrap().unwrap();
-        assert_eq!(bm.description, "An asynchronous runtime for Rust.");
         assert_eq!(bm.notes, "Check out the tracing integration.");
-
-        let by_desc = query_bookmarks(
-            &conn,
-            &BookmarkFilter {
-                query: "asynchronous".to_string(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(by_desc.len(), 1);
 
         let by_notes = query_bookmarks(
             &conn,
@@ -3214,7 +3147,6 @@ mod tests {
                 title: "Keep Me".to_string(),
                 url: "https://example.com/keep".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
@@ -3252,7 +3184,6 @@ mod tests {
                 title: "Recreated".to_string(),
                 url: "https://example.com/keep".to_string(),
                 folder_id: None,
-                description: None,
                 notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
