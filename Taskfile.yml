@@ -45,3 +45,9 @@ tasks:
     deps:
       - ext:firefox
       - ext:chrome
+
+  mac:unblock:
+    desc: Remove macOS quarantine attribute from /Applications/Evermark.app
+    platforms: [darwin]
+    cmds:
+      - xattr -cr /Applications/Evermark.app
