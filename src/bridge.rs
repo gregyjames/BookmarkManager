@@ -507,12 +507,12 @@ fn handle_client(
             };
 
             let shared_tags = batch.tags.unwrap_or_default();
-            let mut saved_items: Vec<(i64, String, String, Option<i64>, Option<String>, bool)> =
-                Vec::new();
+            let mut saved_items: Vec<(i64, String, String, bool)> = Vec::new();
             let mut skipped_existing = 0usize;
             let mut skipped_invalid = 0usize;
             let mut resolved_folder_id = batch.folder_id;
             let mut resolved_folder_name: Option<String> = None;
+            let expected_epoch: u64;
 
             {
                 let Ok(mut guard) = session.lock() else {
@@ -524,6 +524,7 @@ fn handle_client(
                     );
                     return;
                 };
+                expected_epoch = guard.epoch();
                 let conn = match guard.conn_mut() {
                     Ok(c) => c,
                     Err(msg) => {
@@ -578,8 +579,6 @@ fn handle_client(
                                 id,
                                 trimmed_url.to_string(),
                                 item.title,
-                                resolved_folder_id,
-                                item.icon_uri,
                                 has_icon.is_none(),
                             ));
                         }
@@ -614,7 +613,7 @@ fn handle_client(
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
                     let mut updated_any = false;
-                    for (id, saved_url, saved_title, saved_folder, saved_icon, needs_icon) in
+                    for (id, saved_url, saved_title, needs_icon) in
                         saved_items.into_iter().take(MAX_BATCH_METADATA_FETCH)
                     {
                         let Ok(meta) = favicon::fetch_page_metadata(&saved_url, needs_icon, true).await else {
@@ -624,27 +623,22 @@ fn handle_client(
                         if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
                             continue;
                         }
-                        let next_title = if saved_title.trim().is_empty() {
-                            meta.title.unwrap_or(saved_title)
-                        } else {
-                            saved_title
-                        };
-                        if let Ok(mut guard) = session_bg.lock()
-                            && let Ok(conn) = guard.conn_mut()
-                        {
-                            let _ = db::update_bookmark(
-                                conn,
-                                id,
-                                &UpdateBookmarkInput {
-                                    title: next_title,
-                                    url: saved_url,
-                                    folder_id: saved_folder,
-                                    icon_uri: Some(meta.icon_uri.or(saved_icon)),
-                                    thumbnail_uri: meta.cover_uri.map(Some),
-                                },
-                            );
-                            guard.schedule_flush_if_encrypted();
-                            updated_any = true;
+                        if let Ok(mut guard) = session_bg.lock() {
+                            if guard.epoch() != expected_epoch {
+                                break;
+                            }
+                            if let Ok(conn) = guard.conn_mut()
+                                && let Ok(true) = db::enrich_bookmark_metadata(
+                                    conn,
+                                    id,
+                                    meta.title.as_deref(),
+                                    meta.icon_uri.as_deref(),
+                                    meta.cover_uri.as_deref(),
+                                )
+                            {
+                                guard.schedule_flush_if_encrypted();
+                                updated_any = true;
+                            }
                         }
                     }
                     if updated_any {
@@ -669,12 +663,9 @@ fn handle_client(
 
             let saved_url = input.url.clone();
             let saved_title = input.title.clone();
-            let saved_folder = input.folder_id;
-            let saved_icon = input.icon_uri.clone();
-            let saved_cover = input.thumbnail_uri.clone();
-            let needs_cover = saved_cover.is_none();
+            let needs_cover = input.thumbnail_uri.is_none();
 
-            let (new_id, needs_icon) = {
+            let (new_id, needs_icon, expected_epoch) = {
                 let Ok(mut guard) = session.lock() else {
                     write_response(
                         &mut stream,
@@ -684,6 +675,7 @@ fn handle_client(
                     );
                     return;
                 };
+                let epoch = guard.epoch();
                 let conn = match guard.conn_mut() {
                     Ok(c) => c,
                     Err(msg) => {
@@ -700,7 +692,7 @@ fn handle_client(
                             .ok()
                             .flatten();
                         guard.schedule_flush_if_encrypted();
-                        (id, has_icon.is_none())
+                        (id, has_icon.is_none(), epoch)
                     }
                     Err(err) => {
                         let msg = err.to_string();
@@ -734,28 +726,27 @@ fn handle_client(
                     if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
                         return;
                     }
-                    let next_title = if saved_title.trim().is_empty() {
-                        meta.title.unwrap_or(saved_title)
-                    } else {
-                        saved_title
-                    };
-                    if let Ok(mut guard) = session_bg.lock()
-                        && let Ok(conn) = guard.conn_mut()
-                    {
-                        let _ = db::update_bookmark(
-                            conn,
-                            new_id,
-                            &UpdateBookmarkInput {
-                                title: next_title,
-                                url: saved_url,
-                                folder_id: saved_folder,
-                                icon_uri: Some(meta.icon_uri.or(saved_icon)),
-                                thumbnail_uri: Some(meta.cover_uri.or(saved_cover)),
-                            },
-                        );
-                        guard.schedule_flush_if_encrypted();
+                    let mut updated = false;
+                    if let Ok(mut guard) = session_bg.lock() {
+                        if guard.epoch() != expected_epoch {
+                            return;
+                        }
+                        if let Ok(conn) = guard.conn_mut()
+                            && let Ok(true) = db::enrich_bookmark_metadata(
+                                conn,
+                                new_id,
+                                meta.title.as_deref(),
+                                meta.icon_uri.as_deref(),
+                                meta.cover_uri.as_deref(),
+                            )
+                        {
+                            guard.schedule_flush_if_encrypted();
+                            updated = true;
+                        }
                     }
-                    let _ = app_bg.emit("bookmarks-changed", ());
+                    if updated {
+                        let _ = app_bg.emit("bookmarks-changed", ());
+                    }
                 });
             }
         }

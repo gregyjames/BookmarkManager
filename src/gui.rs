@@ -108,6 +108,10 @@ impl DbSession {
         }
     }
 
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     fn advance_epoch(&mut self) -> u64 {
         self.epoch += 1;
         self.flushed_gen = self.dirty_gen;

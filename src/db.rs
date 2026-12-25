@@ -1093,6 +1093,77 @@ fn propagate_icon_to_host_missing(
     Ok(matching_ids.len())
 }
 
+pub fn enrich_bookmark_metadata(
+    conn: &Connection,
+    id: i64,
+    title: Option<&str>,
+    icon_uri: Option<&str>,
+    thumbnail_uri: Option<&str>,
+) -> Result<bool, AppError> {
+    let existing: Option<(String, String, Option<i64>, Option<i64>)> = conn
+        .query_row(
+            "SELECT title, url, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((current_title, current_url, current_icon_id, current_thumbnail_id)) = existing
+    else {
+        return Ok(false);
+    };
+
+    let (next_title, title_changed) = if current_title.trim().is_empty() {
+        match title.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) => (t.to_string(), true),
+            None => (current_title, false),
+        }
+    } else {
+        (current_title, false)
+    };
+
+    let (next_icon_id, icon_changed) = if current_icon_id.is_none() {
+        match icon_uri.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(uri) => {
+                let iid = get_or_insert_icon(conn, uri)?;
+                (iid, iid.is_some())
+            }
+            None => (None, false),
+        }
+    } else {
+        (current_icon_id, false)
+    };
+
+    let (next_thumbnail_id, thumb_changed) = if current_thumbnail_id.is_none() {
+        match thumbnail_uri.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(uri) => {
+                let tid = get_or_insert_thumbnail(conn, uri)?;
+                (tid, tid.is_some())
+            }
+            None => (None, false),
+        }
+    } else {
+        (current_thumbnail_id, false)
+    };
+
+    if !title_changed && !icon_changed && !thumb_changed {
+        return Ok(false);
+    }
+
+    let now = now_micros();
+    conn.execute(
+        "UPDATE bookmarks
+         SET title = ?1, icon_id = ?2, thumbnail_id = ?3, last_modified = ?4
+         WHERE id = ?5",
+        params![next_title, next_icon_id, next_thumbnail_id, now, id],
+    )?;
+
+    if icon_changed && let Some(iid) = next_icon_id {
+        propagate_icon_to_host_missing(conn, &current_url, iid)?;
+    }
+
+    Ok(true)
+}
+
 pub fn update_bookmark(
     conn: &Connection,
     id: i64,
@@ -2491,5 +2562,75 @@ mod tests {
             Some("https://cdn.example.com/cover.jpg")
         );
         assert_eq!(get_bookmark_thumbnail(&conn, 9999).unwrap(), None);
+    }
+
+    #[test]
+    fn enrich_bookmark_metadata_fills_missing_fields_only() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "   ".to_string(),
+                url: "https://enrich.example.com/".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        conn.execute("UPDATE bookmarks SET title = '   ' WHERE id = ?1", [id])
+            .unwrap();
+
+        let updated = enrich_bookmark_metadata(
+            &conn,
+            id,
+            Some("Fetched Title"),
+            Some("data:image/png;base64,iVBORw0KGgo="),
+            Some("https://cdn.example.com/thumb.jpg"),
+        )
+        .unwrap();
+        assert!(updated);
+
+        let (title, icon_id, thumb_id): (String, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Fetched Title");
+        assert!(icon_id.is_some());
+        assert!(thumb_id.is_some());
+
+        // Preserves existing title, icon_id, and thumbnail_id even when icon_uri is None.
+        let updated_again = enrich_bookmark_metadata(
+            &conn,
+            id,
+            Some("Different Title"),
+            None,
+            Some("https://cdn.example.com/other.jpg"),
+        )
+        .unwrap();
+        assert!(!updated_again);
+
+        let (title2, icon_id2, thumb_id2): (String, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title2, "Fetched Title");
+        assert_eq!(icon_id2, icon_id);
+        assert_eq!(thumb_id2, thumb_id);
+
+        // Returns Ok(false) for deleted or nonexistent bookmark IDs.
+        assert!(
+            !enrich_bookmark_metadata(&conn, 9999, Some("Ghost"), None, None).unwrap()
+        );
     }
 }
