@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import appIconUrl from "../../app-icon.png";
 import {
   autoLockMinutes,
@@ -35,6 +35,9 @@ export function Sidebar() {
 
   const flatFolders = createMemo(() => flattenFolders(state.folders, expandedFolders()));
   const topTags = createMemo(() => state.tags.slice(0, 40));
+  const isActiveFolder = createSelector(() =>
+    state.filter.collection.type === "folder" ? state.filter.collection.value : null,
+  );
 
   const dbBadgeIcon = () => {
     const info = dbInfo();
@@ -311,6 +314,7 @@ export function Sidebar() {
             {(f) => (
               <FolderTreeItem
                 folder={f}
+                active={isActiveFolder(f.id)}
                 dropTarget={folderDropId() === f.id}
                 onSetDrop={(active) => setFolderDropId(active ? f.id : null)}
                 onSelect={() => selectCollection({ type: "folder", value: f.id })}
@@ -519,15 +523,13 @@ export function Sidebar() {
 
 function FolderTreeItem(props: {
   folder: FlatFolder;
+  active: boolean;
   dropTarget: boolean;
   onSetDrop: (active: boolean) => void;
   onSelect: () => void;
 }) {
   let committed = false;
   let moveSelectRef: HTMLSelectElement | undefined;
-
-  const isActive = () =>
-    state.filter.collection.type === "folder" && state.filter.collection.value === props.folder.id;
 
   const moveOptions = createMemo(() => {
     const blocked = subtreeIds(state.folders, props.folder.id);
@@ -546,9 +548,9 @@ function FolderTreeItem(props: {
         when={state.renamingFolderId === props.folder.id}
         fallback={
           <div
-            class={`nav-row${isActive() ? " active" : ""}${props.dropTarget ? " drop-target" : ""}`}
+            class={`nav-row${props.active ? " active" : ""}${props.dropTarget ? " drop-target" : ""}`}
             role="treeitem"
-            aria-selected={isActive()}
+            aria-selected={props.active}
             tabIndex={0}
             draggable={true}
             style={{ "padding-left": `${8 + props.folder.depth * 12}px` }}

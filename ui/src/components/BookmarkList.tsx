@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSelector, createSignal, For, Show } from "solid-js";
 import {
   clearFilters,
   importViaDialog,
@@ -39,6 +39,8 @@ function RowIcon(props: { bm: BookmarkRow }) {
 }
 
 export function BookmarkList() {
+  const isSelected = createSelector(() => state.selectedIndex);
+
   const sublineOf = (bm: BookmarkRow) => {
     const parts: string[] = [];
     if (bm.domain) parts.push(bm.domain);
@@ -84,10 +86,10 @@ export function BookmarkList() {
         <For each={state.bookmarks}>
           {(bm, ix) => (
             <div
-              class={`bm-row${ix() === state.selectedIndex ? " selected" : ""}`}
+              class={`bm-row${isSelected(ix()) ? " selected" : ""}`}
               role="option"
               tabIndex={0}
-              aria-selected={ix() === state.selectedIndex}
+              aria-selected={isSelected(ix())}
               draggable={true}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
