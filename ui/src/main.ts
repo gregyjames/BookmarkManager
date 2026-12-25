@@ -91,8 +91,23 @@ function clearFilters(): void {
   void refreshBookmarks();
 }
 
+const SEARCH_DEBOUNCE_MS = 100;
+let refreshSeq = 0;
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelSearchDebounce(): void {
+  if (searchDebounceTimer != null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
 async function refreshBookmarks(): Promise<void> {
-  state.bookmarks = await tauri.queryBookmarks(state.filter);
+  cancelSearchDebounce();
+  const seq = ++refreshSeq;
+  const rows = await tauri.queryBookmarks(state.filter);
+  if (seq !== refreshSeq) return;
+  state.bookmarks = rows;
   clampSelection();
   renderMain(listCb);
 }
@@ -135,7 +150,15 @@ const vaultCb: VaultCallbacks = {
 // Wire top-level controls
 els.searchInput.addEventListener("input", () => {
   state.filter.query = els.searchInput.value;
-  void refreshBookmarks();
+  cancelSearchDebounce();
+  if (state.filter.query === "") {
+    void refreshBookmarks();
+    return;
+  }
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    void refreshBookmarks();
+  }, SEARCH_DEBOUNCE_MS);
 });
 
 els.btnNew.addEventListener("click", () => openCreateMode(inspectorCb));
