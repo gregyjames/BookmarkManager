@@ -532,4 +532,24 @@ mod tests {
         flusher.shutdown();
         let _ = fs::remove_dir_all(&base_dir);
     }
+
+    #[test]
+    fn forced_snapshot_advances_generation_when_already_dirty() {
+        let flusher = FlushCoordinator::new();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("forced-gen-pass").unwrap();
+        let mut session = DbSession::new_encrypted_for_test(
+            "/tmp/forced_gen_test.db".to_string(),
+            conn,
+            "forced-gen-pass",
+            derived_key,
+            flusher.signal(),
+        );
+
+        session.schedule_flush_if_encrypted();
+        let snap1 = session.take_flush_snapshot(false).unwrap().unwrap();
+        let snap2 = session.take_flush_snapshot(true).unwrap().unwrap();
+        assert!(snap2.generation > snap1.generation);
+    }
 }

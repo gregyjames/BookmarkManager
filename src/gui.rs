@@ -85,7 +85,7 @@ impl DbSession {
         if !force && self.dirty_gen <= self.flushed_gen {
             return Ok(None);
         }
-        if force && self.dirty_gen == self.flushed_gen {
+        if force {
             self.dirty_gen += 1;
         }
         let plaintext = crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?;
