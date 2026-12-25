@@ -221,12 +221,11 @@ impl DbSession {
         }
     }
 
-    pub(crate) fn flush_if_encrypted(&mut self) -> Result<(), String> {
+    pub(crate) fn schedule_flush_if_encrypted(&mut self) {
         if matches!(self.mode, DbMode::EncryptedUnlocked { .. }) {
             self.dirty_gen += 1;
             self.flush_signal.notify_dirty();
         }
-        Ok(())
     }
 
     fn take_flush_snapshot(&mut self, force: bool) -> Result<Option<FlushSnapshot>, String> {
@@ -652,7 +651,7 @@ async fn pick_and_import_firefox_json(
         let conn = session.conn_mut()?;
         firefox::import_firefox_json_file(conn, &path).map_err(|e| e.to_string())?
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(Some(stats))
 }
 
@@ -666,7 +665,7 @@ fn import_firefox_json_content(
         let conn = session.conn_mut()?;
         firefox::import_firefox_json_str(conn, &json).map_err(|e| e.to_string())?
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(stats)
 }
 
@@ -700,7 +699,7 @@ async fn pick_and_import_bookmarks(
             firefox::import_firefox_json_str(conn, &content).map_err(|e| e.to_string())?
         }
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(Some(stats))
 }
 
@@ -719,7 +718,7 @@ fn import_bookmarks_content(
             firefox::import_firefox_json_str(conn, &content).map_err(|e| e.to_string())?
         }
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(stats)
 }
 
@@ -815,7 +814,8 @@ async fn fetch_metadata_for_url(url: String) -> Result<crate::favicon::PageMetad
 fn add_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::add_tag_to_bookmark(session.conn_mut()?, bookmark_id, &tag).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -823,7 +823,8 @@ fn remove_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Resu
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::remove_tag_from_bookmark(session.conn_mut()?, bookmark_id, &tag)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -835,7 +836,7 @@ fn update_bookmark(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let propagated = db::update_bookmark(session.conn_mut()?, bookmark_id, &input)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(propagated)
 }
 
@@ -846,7 +847,7 @@ fn create_bookmark(
 ) -> Result<i64, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let id = db::create_bookmark(session.conn_mut()?, &input).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(id)
 }
 
@@ -854,7 +855,8 @@ fn create_bookmark(
 fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::delete_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -866,7 +868,7 @@ fn create_folder(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let id =
         db::create_folder(session.conn_mut()?, parent_id, &name).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(id)
 }
 
@@ -874,7 +876,8 @@ fn create_folder(
 fn rename_folder(state: State<'_, AppState>, folder_id: i64, name: String) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::rename_folder(session.conn_mut()?, folder_id, &name).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -886,7 +889,7 @@ fn delete_folder(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let count = db::delete_folder(session.conn_mut()?, folder_id, delete_bookmarks)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(count)
 }
 
@@ -898,7 +901,8 @@ fn move_folder(
 ) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::move_folder(session.conn_mut()?, folder_id, new_parent_id).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -910,7 +914,8 @@ fn move_bookmark_to_folder(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::move_bookmark_to_folder(session.conn_mut()?, bookmark_id, folder_id)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]

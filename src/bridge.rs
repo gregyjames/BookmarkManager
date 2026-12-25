@@ -475,7 +475,7 @@ fn handle_client(
             };
             match db::create_folder(conn, input.parent_id, &input.name) {
                 Ok(id) => {
-                    let _ = guard.flush_if_encrypted();
+                    guard.schedule_flush_if_encrypted();
                     let _ = app.emit("bookmarks-changed", ());
                     let body =
                         serde_json::json!({ "id": id, "name": input.name.trim() }).to_string();
@@ -594,7 +594,7 @@ fn handle_client(
                     }
                 }
 
-                let _ = guard.flush_if_encrypted();
+                guard.schedule_flush_if_encrypted();
             }
 
             let saved_count = saved_items.len();
@@ -648,7 +648,7 @@ fn handle_client(
                     }
                     if updated_any {
                         if let Ok(mut guard) = session_bg.lock() {
-                            let _ = guard.flush_if_encrypted();
+                            guard.schedule_flush_if_encrypted();
                         }
                         let _ = app_bg.emit("bookmarks-changed", ());
                     }
@@ -701,7 +701,7 @@ fn handle_client(
                             })
                             .ok()
                             .flatten();
-                        let _ = guard.flush_if_encrypted();
+                        guard.schedule_flush_if_encrypted();
                         (id, has_icon.is_none())
                     }
                     Err(err) => {
@@ -755,7 +755,7 @@ fn handle_client(
                                 thumbnail_uri: Some(meta.cover_uri.or(saved_cover)),
                             },
                         );
-                        let _ = guard.flush_if_encrypted();
+                        guard.schedule_flush_if_encrypted();
                     }
                     let _ = app_bg.emit("bookmarks-changed", ());
                 });
@@ -840,7 +840,7 @@ fn handle_client(
                 );
                 return;
             }
-            let _ = guard.flush_if_encrypted();
+            guard.schedule_flush_if_encrypted();
             let _ = app.emit("bookmarks-changed", ());
             write_response(
                 &mut stream,
@@ -876,7 +876,7 @@ fn handle_client(
                 );
                 return;
             }
-            let _ = guard.flush_if_encrypted();
+            guard.schedule_flush_if_encrypted();
             let _ = app.emit("bookmarks-changed", ());
             write_response(&mut stream, "200 OK", "{\"deleted\":true}", origin);
         }
