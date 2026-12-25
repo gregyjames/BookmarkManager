@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::bridge;
 use crate::crypto;
 use crate::db::{
-    self, BookmarkFilter, BookmarkRow, CreateBookmarkInput, FolderRow, TagCount,
+    self, BookmarkFilter, BookmarkRow, CreateBookmarkInput, FolderRow, LinkedBookmarkRow, TagCount,
     UpdateBookmarkInput,
 };
 use crate::firefox::{self, ImportStats};
@@ -777,6 +777,53 @@ fn remove_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Resu
 }
 
 #[tauri::command]
+fn get_bookmark_links(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+) -> Result<Vec<LinkedBookmarkRow>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::list_bookmark_links(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_bookmark_link(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+    target_bookmark_id: i64,
+) -> Result<(), String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::add_bookmark_link(session.conn_mut()?, bookmark_id, target_bookmark_id)
+        .map_err(|e| e.to_string())?;
+    session.schedule_flush_if_encrypted();
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_bookmark_link(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+    target_bookmark_id: i64,
+) -> Result<(), String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::remove_bookmark_link(session.conn_mut()?, bookmark_id, target_bookmark_id)
+        .map_err(|e| e.to_string())?;
+    session.schedule_flush_if_encrypted();
+    Ok(())
+}
+
+#[tauri::command]
+fn search_linkable_bookmarks(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<LinkedBookmarkRow>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::search_linkable_bookmarks(session.conn_mut()?, bookmark_id, &query, limit.unwrap_or(8))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn update_bookmark(
     state: State<'_, AppState>,
     bookmark_id: i64,
@@ -1087,6 +1134,10 @@ pub fn launch_gui(db_path: Option<String>) {
             fetch_description_for_url,
             add_tag,
             remove_tag,
+            get_bookmark_links,
+            add_bookmark_link,
+            remove_bookmark_link,
+            search_linkable_bookmarks,
             update_bookmark,
             create_bookmark,
             delete_bookmark,
