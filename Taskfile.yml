@@ -19,6 +19,11 @@ tasks:
     cmds:
       - cargo check --all-targets
 
+  build:
+    desc: Build native Tauri app and installer bundle
+    cmds:
+      - cargo tauri build
+
   ext:firefox:
     desc: Package Firefox MV3 extension zip
     dir: extension
