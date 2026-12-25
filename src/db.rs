@@ -164,6 +164,10 @@ fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, AppError
 }
 
 pub fn init_db(conn: &Connection) -> Result<(), AppError> {
+    init_db_with_dirty(conn).map(|_| ())
+}
+
+pub fn init_db_with_dirty(conn: &Connection) -> Result<bool, AppError> {
     conn.execute_batch(
         "PRAGMA auto_vacuum = INCREMENTAL;
         PRAGMA foreign_keys = ON;
@@ -319,7 +323,7 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             migrated = true;
         } else {
             let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
-            return res;
+            res?;
         }
     }
 
@@ -389,7 +393,7 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             migrated = true;
         } else {
             let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
-            return res.map_err(AppError::from);
+            res.map_err(AppError::from)?;
         }
     }
 
@@ -487,13 +491,13 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
         CREATE INDEX IF NOT EXISTS idx_bookmarks_deleted_at ON bookmarks(deleted_at);",
     )?;
 
-    purge_expired_trash(conn, TRASH_RETENTION_DAYS)?;
+    let purged = purge_expired_trash(conn, TRASH_RETENTION_DAYS)?;
 
     if migrated {
         prune_orphans(conn)?;
         conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")?;
     }
-    Ok(())
+    Ok(migrated || purged > 0)
 }
 
 pub fn normalize_icon_uri(raw: &str) -> Option<String> {
@@ -1299,76 +1303,92 @@ pub fn update_bookmark(
     input: &UpdateBookmarkInput,
 ) -> Result<usize, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
-    let duplicate: Option<(i64, Option<i64>)> = conn
-        .query_row(
-            "SELECT id, deleted_at FROM bookmarks WHERE url = ?1 AND id != ?2",
-            params![valid_url, id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some((dup_id, deleted_at)) = duplicate {
-        if deleted_at.is_none() {
-            return Err(AppError::InvalidInput(
-                "A bookmark with this URL already exists.".to_string(),
-            ));
+    conn.execute_batch("SAVEPOINT update_bookmark;")?;
+    let res = (|| -> Result<usize, AppError> {
+        let duplicate: Option<(i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT id, deleted_at FROM bookmarks WHERE url = ?1 AND id != ?2",
+                params![valid_url, id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((dup_id, deleted_at)) = duplicate {
+            if deleted_at.is_none() {
+                return Err(AppError::InvalidInput(
+                    "A bookmark with this URL already exists.".to_string(),
+                ));
+            }
+            conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
         }
-        conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
-    }
 
-    let (existing_notes, existing_icon_id, existing_thumbnail_id): (
-        String,
-        Option<i64>,
-        Option<i64>,
-    ) = conn
-        .query_row(
-            "SELECT notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?
-        .unwrap_or_else(|| (String::new(), None, None));
+        let (existing_notes, existing_icon_id, existing_thumbnail_id): (
+            String,
+            Option<i64>,
+            Option<i64>,
+        ) = conn
+            .query_row(
+                "SELECT notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .unwrap_or_else(|| (String::new(), None, None));
 
-    let notes = match &input.notes {
-        Some(s) => s.trim().to_string(),
-        None => existing_notes,
-    };
-    let icon_id = match &input.icon_uri {
-        None => existing_icon_id,
-        Some(None) => None,
-        Some(Some(raw)) => match Some(raw.trim()).filter(|s| !s.is_empty()) {
-            Some(uri) => get_or_insert_icon(conn, uri)?,
-            None => None,
-        },
-    };
-    let thumbnail_id = match &input.thumbnail_uri {
-        None => existing_thumbnail_id,
-        Some(None) => None,
-        Some(Some(raw)) => match Some(raw.trim()).filter(|s| !s.is_empty()) {
-            Some(uri) => get_or_insert_thumbnail(conn, uri)?,
-            None => None,
-        },
-    };
-    let now = now_micros();
-    let domain = extract_domain(&valid_url);
-    conn.execute(
-        "UPDATE bookmarks
-         SET title = ?1, url = ?2, domain = ?3, notes = ?4, folder_id = ?5, icon_id = ?6, thumbnail_id = ?7, last_modified = ?8
-         WHERE id = ?9",
-        params![
-            input.title.trim(),
-            valid_url,
-            domain,
-            notes,
-            input.folder_id,
-            icon_id,
-            thumbnail_id,
-            now,
-            id
-        ],
-    )?;
-    let propagated = match (input.icon_uri.is_some(), icon_id) {
-        (true, Some(iid)) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
-        _ => 0,
+        let notes = match &input.notes {
+            Some(s) => s.trim().to_string(),
+            None => existing_notes,
+        };
+        let icon_id = match &input.icon_uri {
+            None => existing_icon_id,
+            Some(None) => None,
+            Some(Some(raw)) => match Some(raw.trim()).filter(|s| !s.is_empty()) {
+                Some(uri) => get_or_insert_icon(conn, uri)?,
+                None => None,
+            },
+        };
+        let thumbnail_id = match &input.thumbnail_uri {
+            None => existing_thumbnail_id,
+            Some(None) => None,
+            Some(Some(raw)) => match Some(raw.trim()).filter(|s| !s.is_empty()) {
+                Some(uri) => get_or_insert_thumbnail(conn, uri)?,
+                None => None,
+            },
+        };
+        let now = now_micros();
+        let domain = extract_domain(&valid_url);
+        conn.execute(
+            "UPDATE bookmarks
+             SET title = ?1, url = ?2, domain = ?3, notes = ?4, folder_id = ?5, icon_id = ?6, thumbnail_id = ?7, last_modified = ?8
+             WHERE id = ?9",
+            params![
+                input.title.trim(),
+                valid_url,
+                domain,
+                notes,
+                input.folder_id,
+                icon_id,
+                thumbnail_id,
+                now,
+                id
+            ],
+        )?;
+        let propagated = match (input.icon_uri.is_some(), icon_id) {
+            (true, Some(iid)) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
+            _ => 0,
+        };
+        Ok(propagated)
+    })();
+    let propagated = match res {
+        Ok(p) => {
+            conn.execute_batch("RELEASE SAVEPOINT update_bookmark;")?;
+            p
+        }
+        Err(err) => {
+            let _ = conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT update_bookmark; RELEASE SAVEPOINT update_bookmark;",
+            );
+            return Err(err);
+        }
     };
     prune_orphans(conn)?;
     let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
@@ -1396,71 +1416,86 @@ pub fn find_host_icon_id(conn: &Connection, host_url: &str) -> Result<Option<i64
 
 pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result<i64, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
-    let duplicate: Option<(i64, Option<i64>)> = conn
-        .query_row(
-            "SELECT id, deleted_at FROM bookmarks WHERE url = ?1",
-            [&valid_url],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some((dup_id, deleted_at)) = duplicate {
-        if deleted_at.is_none() {
-            return Err(AppError::InvalidInput(
-                "A bookmark with this URL already exists.".to_string(),
-            ));
+    conn.execute_batch("SAVEPOINT create_bookmark;")?;
+    let res = (|| -> Result<i64, AppError> {
+        let duplicate: Option<(i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT id, deleted_at FROM bookmarks WHERE url = ?1",
+                [&valid_url],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((dup_id, deleted_at)) = duplicate {
+            if deleted_at.is_none() {
+                return Err(AppError::InvalidInput(
+                    "A bookmark with this URL already exists.".to_string(),
+                ));
+            }
+            conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
         }
-        conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
-    }
 
-    let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(uri) => get_or_insert_icon(conn, uri)?,
-        None => find_host_icon_id(conn, &valid_url)?,
-    };
-    let thumbnail_id = match input
-        .thumbnail_uri
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(uri) => get_or_insert_thumbnail(conn, uri)?,
-        None => None,
-    };
-    let now = now_micros();
-    let domain = extract_domain(&valid_url);
-    let title = if input.title.trim().is_empty() {
-        domain.clone()
-    } else {
-        input.title.trim().to_string()
-    };
-    let notes = input
-        .notes
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
-    conn.execute(
-        "INSERT INTO bookmarks (folder_id, title, url, domain, notes, icon_id, thumbnail_id, position, date_added, last_modified)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
-        params![
-            input.folder_id,
-            title,
-            valid_url,
-            domain,
-            notes,
-            icon_id,
-            thumbnail_id,
-            now,
-            now
-        ],
-    )?;
-    let id = conn.last_insert_rowid();
-    for tag in &input.tags {
-        add_tag_to_bookmark(conn, id, tag)?;
+        let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(uri) => get_or_insert_icon(conn, uri)?,
+            None => find_host_icon_id(conn, &valid_url)?,
+        };
+        let thumbnail_id = match input
+            .thumbnail_uri
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(uri) => get_or_insert_thumbnail(conn, uri)?,
+            None => None,
+        };
+        let now = now_micros();
+        let domain = extract_domain(&valid_url);
+        let title = if input.title.trim().is_empty() {
+            domain.clone()
+        } else {
+            input.title.trim().to_string()
+        };
+        let notes = input
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        conn.execute(
+            "INSERT INTO bookmarks (folder_id, title, url, domain, notes, icon_id, thumbnail_id, position, date_added, last_modified)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+            params![
+                input.folder_id,
+                title,
+                valid_url,
+                domain,
+                notes,
+                icon_id,
+                thumbnail_id,
+                now,
+                now
+            ],
+        )?;
+        let id = conn.last_insert_rowid();
+        for tag in &input.tags {
+            add_tag_to_bookmark(conn, id, tag)?;
+        }
+        if let Some(iid) = icon_id {
+            let _ = propagate_icon_to_host_missing(conn, &valid_url, iid)?;
+        }
+        Ok(id)
+    })();
+    match res {
+        Ok(id) => {
+            conn.execute_batch("RELEASE SAVEPOINT create_bookmark;")?;
+            Ok(id)
+        }
+        Err(err) => {
+            let _ = conn.execute_batch(
+                "ROLLBACK TO SAVEPOINT create_bookmark; RELEASE SAVEPOINT create_bookmark;",
+            );
+            Err(err)
+        }
     }
-    if let Some(iid) = icon_id {
-        let _ = propagate_icon_to_host_missing(conn, &valid_url, iid)?;
-    }
-    Ok(id)
 }
 
 pub fn delete_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {

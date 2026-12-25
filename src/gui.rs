@@ -346,7 +346,7 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
     };
 
     let passphrase = Zeroizing::new(passphrase);
-    let (conn, derived_key) =
+    let (conn, derived_key, dirty) =
         crypto::open_encrypted_connection_with_key(Path::new(&path_str), passphrase.as_str())
             .map_err(|e| e.to_string())?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
@@ -361,6 +361,9 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
         passphrase,
         derived_key,
     };
+    if dirty {
+        session.schedule_flush_if_encrypted();
+    }
     Ok(session.info())
 }
 

@@ -20,9 +20,9 @@ import {
   getLastActivityAt,
   importViaDialog,
   initVaultOnLoad,
+  isNotesModalVisible,
   lockVault,
   markUserActivity,
-  notesModalOpen,
   openCreateMode,
   openUrl,
   reloadAll,
@@ -77,7 +77,7 @@ export function App() {
           return;
         }
       }
-      if (notesModalOpen()) return;
+      if (isNotesModalVisible()) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchInputRef?.focus();

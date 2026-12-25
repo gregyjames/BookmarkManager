@@ -1,8 +1,9 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show, untrack } from "solid-js";
 import { renderMarkdown, wrapSelection } from "../markdown";
 import {
   notesModalOpen,
   openUrl,
+  refreshBookmarks,
   selectedBookmark,
   setNotesModalOpen,
   setState,
@@ -35,14 +36,13 @@ export function NotesModal() {
   };
 
   createEffect(() => {
-    if (!isOpen()) return;
-    if (isCreate()) {
-      setValue(state.draft.notes);
-    } else {
-      setValue(selectedBookmark()?.notes ?? "");
-    }
+    const open = isOpen();
+    const create = isCreate();
+    const _bmId = create ? null : (selectedBookmark()?.id ?? null);
+    if (!open) return;
+    setValue(untrack(() => (create ? state.draft.notes : (selectedBookmark()?.notes ?? ""))));
     setTimeout(() => {
-      if (mode() !== "preview") editorRef?.focus();
+      if (untrack(mode) !== "preview") editorRef?.focus();
     }, 0);
   });
 
@@ -78,20 +78,32 @@ export function NotesModal() {
       setNotesModalOpen(false);
       return;
     }
-    const ix = state.selectedIndex;
+    const reqGen = state.dbGeneration;
+    const targetId = bm.id;
     setSaving(true);
     try {
-      await tauri.updateBookmark(bm.id, {
+      await tauri.updateBookmark(targetId, {
         title: bm.title,
         url: bm.url,
         folderId: bm.folderId,
         notes: trimmed,
       });
-      setState("bookmarks", ix, (prev) => ({
-        ...prev,
-        notes: trimmed,
-        lastModified: Date.now() * 1000,
-      }));
+      if (state.dbGeneration !== reqGen) {
+        setNotesModalOpen(false);
+        return;
+      }
+      if (state.filter.query.trim()) {
+        await refreshBookmarks();
+      } else {
+        const currentIdx = state.bookmarks.findIndex((b) => b.id === targetId);
+        if (currentIdx >= 0) {
+          setState("bookmarks", currentIdx, (prev) => ({
+            ...prev,
+            notes: trimmed,
+            lastModified: Date.now() * 1000,
+          }));
+        }
+      }
       setStatus("Saved notes");
       setNotesModalOpen(false);
     } catch (err) {

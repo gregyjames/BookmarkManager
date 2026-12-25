@@ -301,24 +301,31 @@ export function Inspector() {
       if (idx >= 0) setState("selectedIndex", idx);
 
       if (!hadThumbnail || !savedIconUri || !title || !notes) {
+        const reqGen = state.dbGeneration;
         tauri
           .fetchMetadataForUrl(url)
           .then(async (meta) => {
+            if (state.dbGeneration !== reqGen) return;
+            const currentBm = state.bookmarks.find((b) => b.id === newId);
+            const currentNotes = currentBm?.notes ?? notes;
             const nextTitle = title || meta.title || "";
-            const nextNotes = notes || meta.description || "";
+            const shouldFillNotes = !currentNotes.trim() && Boolean(meta.description);
+            const nextNotes = shouldFillNotes ? (meta.description ?? "") : currentNotes;
             const nextIcon = savedIconUri ?? meta.iconUri;
             const nextCover = hadThumbnail ? state.draft.thumbnailUri : meta.coverUri;
-            if (!nextCover && !meta.iconUri && nextTitle === title && nextNotes === notes) {
+            if (!nextCover && !meta.iconUri && nextTitle === title && !shouldFillNotes) {
               return;
             }
-            await tauri.updateBookmark(newId, {
+            const updatePayload: UpdateBookmarkInput = {
               title: nextTitle,
               url,
               folderId,
-              notes: nextNotes,
               iconUri: nextIcon,
               thumbnailUri: nextCover,
-            });
+            };
+            if (shouldFillNotes) updatePayload.notes = nextNotes;
+            await tauri.updateBookmark(newId, updatePayload);
+            if (state.dbGeneration !== reqGen) return;
             if (nextCover) {
               thumbnailCache.set(newId, nextCover);
             }
@@ -327,14 +334,14 @@ export function Inspector() {
               setState("bookmarks", targetIdx, (prev) => ({
                 ...prev,
                 title: nextTitle,
-                notes: nextNotes,
+                notes: shouldFillNotes && !prev.notes.trim() ? nextNotes : prev.notes,
                 iconUri: nextIcon ?? prev.iconUri,
                 hasThumbnail: Boolean(nextCover) || prev.hasThumbnail,
               }));
             }
             if (selectedBookmark()?.id === newId) {
               if (!title && meta.title) setTitleInput(meta.title);
-              if (!notes && meta.description) setNotesInput(meta.description);
+              if (shouldFillNotes) setNotesInput(nextNotes);
               if (nextCover) {
                 setCoverUri(nextCover);
                 setCoverFailed(false);
@@ -831,13 +838,23 @@ export function Inspector() {
                       setStatus("Enter a URL first");
                       return;
                     }
+                    const reqMode = state.inspectorMode;
+                    const reqBmId = selectedBookmark()?.id ?? null;
+                    const reqUrl = url;
+                    const reqGen = state.dbGeneration;
                     setFetchingDesc(true);
                     try {
                       const desc = await tauri.fetchDescriptionForUrl(url);
+                      const stillSameTarget =
+                        state.dbGeneration === reqGen &&
+                        state.inspectorMode === reqMode &&
+                        urlInput().trim() === reqUrl &&
+                        (reqMode === "create" || selectedBookmark()?.id === reqBmId);
+                      if (!stillSameTarget) return;
                       if (desc?.trim()) {
                         const trimmed = desc.trim();
                         setNotesInput(trimmed);
-                        if (isCreate()) {
+                        if (reqMode === "create") {
                           setState("draft", "notes", trimmed);
                           setStatus("Fetched description into notes");
                         } else {
@@ -888,6 +905,7 @@ export function Inspector() {
                     setNotesModalOpen(true);
                   }}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       setNotesModalOpen(true);

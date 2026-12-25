@@ -183,9 +183,16 @@ export function selectedBookmark(): BookmarkRow | null {
   return state.bookmarks[state.selectedIndex] ?? null;
 }
 
+export function isNotesModalVisible(): boolean {
+  return notesModalOpen() && (state.inspectorMode === "create" || selectedBookmark() != null);
+}
+
 function clampSelection(): void {
   if (state.bookmarks.length === 0) {
     setState("selectedIndex", -1);
+    if (state.inspectorMode !== "create") {
+      setNotesModalOpen(false);
+    }
   } else if (state.selectedIndex >= state.bookmarks.length) {
     setState("selectedIndex", state.bookmarks.length - 1);
   } else if (state.selectedIndex < 0) {

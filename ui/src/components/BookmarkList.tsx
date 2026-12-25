@@ -13,6 +13,7 @@ import {
   clearFilters,
   importViaDialog,
   openUrl,
+  refreshBookmarks,
   reloadAll,
   resetDeleteConfirm,
   setState,
@@ -112,6 +113,7 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
   };
 
   const isTrashView = () => state.filter.collection.type === "trash";
+  const isTrashEmpty = () => isTrashView() && state.trashCount === 0;
 
   const sublineOf = (bm: BookmarkRow) => {
     const parts: string[] = [];
@@ -146,38 +148,43 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
             <div class="empty-emblem">
               <Icon
                 id={
-                  isTrashView() ? "ic-trash" : state.totalCount === 0 ? "ic-bookmark" : "ic-search"
+                  isTrashEmpty() ? "ic-trash" : state.totalCount === 0 ? "ic-bookmark" : "ic-search"
                 }
                 class="ico ico-lg"
               />
             </div>
             <h3 class="empty-title">
-              {isTrashView()
+              {isTrashEmpty()
                 ? "Trash is empty"
-                : state.totalCount === 0
+                : !isTrashView() && state.totalCount === 0
                   ? "Your archive is empty"
                   : "No matching bookmarks"}
             </h3>
             <p class="empty-subtitle">
-              {isTrashView()
+              {isTrashEmpty()
                 ? "Deleted bookmarks stay here for 30 days before being permanently removed."
-                : state.totalCount === 0
+                : !isTrashView() && state.totalCount === 0
                   ? "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window."
                   : "Try adjusting your search query or clearing the active filters."}
             </p>
-            <Show when={!isTrashView()}>
+            <Show when={!isTrashEmpty()}>
               <button
                 type="button"
-                class={state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"}
+                class={
+                  !isTrashView() && state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"
+                }
                 onClick={() => {
-                  if (state.totalCount === 0) {
+                  if (isTrashView()) {
+                    setState("filter", { query: "", tags: [], domain: null });
+                    void refreshBookmarks();
+                  } else if (state.totalCount === 0) {
                     void importViaDialog();
                   } else {
                     clearFilters();
                   }
                 }}
               >
-                {state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
+                {!isTrashView() && state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
               </button>
             </Show>
           </div>
@@ -264,9 +271,18 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                               title="Restore bookmark"
                               onClick={async (e) => {
                                 e.stopPropagation();
-                                await tauri.restoreBookmark(bm.id);
-                                setStatus("Restored bookmark");
-                                await reloadAll();
+                                try {
+                                  await tauri.restoreBookmark(bm.id);
+                                } catch (err) {
+                                  setStatus(`Restore failed: ${err}`);
+                                  return;
+                                }
+                                try {
+                                  await reloadAll();
+                                  setStatus("Restored bookmark");
+                                } catch (err) {
+                                  setStatus(`Restored bookmark, but refresh failed: ${err}`);
+                                }
                               }}
                             >
                               <Icon id="ic-restore" class="ico ico-sm" />
@@ -277,9 +293,20 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                               title="Delete permanently"
                               onClick={async (e) => {
                                 e.stopPropagation();
-                                await tauri.permanentlyDeleteBookmark(bm.id);
-                                setStatus("Permanently deleted bookmark");
-                                await reloadAll();
+                                try {
+                                  await tauri.permanentlyDeleteBookmark(bm.id);
+                                } catch (err) {
+                                  setStatus(`Delete failed: ${err}`);
+                                  return;
+                                }
+                                try {
+                                  await reloadAll();
+                                  setStatus("Permanently deleted bookmark");
+                                } catch (err) {
+                                  setStatus(
+                                    `Permanently deleted bookmark, but refresh failed: ${err}`,
+                                  );
+                                }
                               }}
                             >
                               <Icon id="ic-x" class="ico ico-sm" />

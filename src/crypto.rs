@@ -217,10 +217,16 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
 }
 
 pub fn load_sqlite_from_bytes(plaintext: &[u8]) -> Result<Connection, AppError> {
+    load_sqlite_from_bytes_with_dirty(plaintext).map(|(conn, _)| conn)
+}
+
+pub fn load_sqlite_from_bytes_with_dirty(
+    plaintext: &[u8],
+) -> Result<(Connection, bool), AppError> {
     let mut conn = Connection::open_in_memory()?;
     conn.deserialize_read_exact(MAIN_DB, Cursor::new(plaintext), plaintext.len(), false)?;
-    db::init_db(&conn)?;
-    Ok(conn)
+    let dirty = db::init_db_with_dirty(&conn)?;
+    Ok((conn, dirty))
 }
 
 pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Zeroizing<Vec<u8>>, AppError> {
@@ -242,16 +248,16 @@ pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Zeroizing<Vec<u8>
 pub fn open_encrypted_connection_with_key(
     path: &Path,
     passphrase: &str,
-) -> Result<(Connection, DerivedKey), AppError> {
+) -> Result<(Connection, DerivedKey, bool), AppError> {
     let raw = fs::read(path)?;
     let (plaintext, derived) = decrypt_bytes_with_key(&raw, passphrase)?;
-    let conn = load_sqlite_from_bytes(plaintext.as_slice())?;
-    Ok((conn, derived))
+    let (conn, dirty) = load_sqlite_from_bytes_with_dirty(plaintext.as_slice())?;
+    Ok((conn, derived, dirty))
 }
 
 #[cfg(test)]
 pub fn open_encrypted_connection(path: &Path, passphrase: &str) -> Result<Connection, AppError> {
-    let (conn, _) = open_encrypted_connection_with_key(path, passphrase)?;
+    let (conn, _, _) = open_encrypted_connection_with_key(path, passphrase)?;
     Ok(conn)
 }
 
