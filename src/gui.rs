@@ -64,11 +64,13 @@ struct FlushSnapshot {
     plaintext: Zeroizing<Vec<u8>>,
     derived_key: crypto::DerivedKey,
     generation: u64,
+    epoch: u64,
 }
 
 struct FlushWriteState {
     last_path: String,
     last_generation: u64,
+    min_epoch: u64,
 }
 
 impl FlushWriteState {
@@ -76,8 +78,26 @@ impl FlushWriteState {
         Self {
             last_path: String::new(),
             last_generation: 0,
+            min_epoch: 1,
         }
     }
+}
+
+fn write_flush_snapshot_locked(
+    guard: &mut FlushWriteState,
+    snap: FlushSnapshot,
+    encrypted: &[u8],
+) -> Result<(), String> {
+    if snap.epoch < guard.min_epoch {
+        return Ok(());
+    }
+    if guard.last_path == snap.path && snap.generation <= guard.last_generation {
+        return Ok(());
+    }
+    crypto::atomic_write(Path::new(&snap.path), encrypted).map_err(|e| e.to_string())?;
+    guard.last_path = snap.path;
+    guard.last_generation = snap.generation;
+    Ok(())
 }
 
 fn write_flush_snapshot(
@@ -87,13 +107,7 @@ fn write_flush_snapshot(
     let encrypted = crypto::encrypt_bytes_with_key(snap.plaintext.as_slice(), &snap.derived_key)
         .map_err(|e| e.to_string())?;
     let mut guard = io_state.lock().map_err(|_| "flush lock poisoned")?;
-    if guard.last_path == snap.path && snap.generation <= guard.last_generation {
-        return Ok(());
-    }
-    crypto::atomic_write(Path::new(&snap.path), &encrypted).map_err(|e| e.to_string())?;
-    guard.last_path = snap.path;
-    guard.last_generation = snap.generation;
-    Ok(())
+    write_flush_snapshot_locked(&mut guard, snap, &encrypted)
 }
 
 fn flush_session_now(
@@ -178,6 +192,7 @@ pub(crate) struct DbSession {
     mode: DbMode,
     dirty_gen: u64,
     flushed_gen: u64,
+    epoch: u64,
     flush_signal: Arc<FlushSignal>,
 }
 
@@ -217,6 +232,7 @@ impl DbSession {
             plaintext,
             derived_key: derived_key.clone(),
             generation: self.dirty_gen,
+            epoch: self.epoch,
         }))
     }
 
@@ -226,9 +242,10 @@ impl DbSession {
         }
     }
 
-    fn reset_flush_gens(&mut self) {
-        self.dirty_gen = 0;
-        self.flushed_gen = 0;
+    fn advance_epoch(&mut self) -> u64 {
+        self.epoch += 1;
+        self.flushed_gen = self.dirty_gen;
+        self.epoch
     }
 
     pub(crate) fn info(&self) -> DbInfo {
@@ -309,7 +326,7 @@ fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, Str
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     session.path = path_str;
     session.mode = mode;
-    session.reset_flush_gens();
+    session.advance_epoch();
     Ok(session.info())
 }
 
@@ -382,7 +399,7 @@ async fn pick_and_create_database(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     session.path = path.to_string_lossy().into_owned();
     session.mode = DbMode::Plain { conn };
-    session.reset_flush_gens();
+    session.advance_epoch();
     Ok(Some(session.info()))
 }
 
@@ -415,7 +432,7 @@ fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
         session.mode = DbMode::EncryptedLocked;
-        session.reset_flush_gens();
+        session.advance_epoch();
     }
     Ok(session.info())
 }
@@ -485,7 +502,7 @@ fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
     let conn = Connection::open(&path).map_err(|e| format!("failed to reopen database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
     session.mode = DbMode::Plain { conn };
-    session.reset_flush_gens();
+    session.advance_epoch();
     Ok(session.info())
 }
 
@@ -890,6 +907,7 @@ pub fn launch_gui(db_path: Option<String>) {
         mode,
         dirty_gen: 0,
         flushed_gen: 0,
+        epoch: 1,
         flush_signal: Arc::clone(&flush_signal),
     }));
     spawn_flush_worker(
@@ -1028,12 +1046,14 @@ mod tests {
             plaintext: Zeroizing::new(b"version-2".to_vec()),
             derived_key: derived_key.clone(),
             generation: 2,
+            epoch: 1,
         };
         let snap_v1 = FlushSnapshot {
             path: path_str,
             plaintext: Zeroizing::new(b"version-1".to_vec()),
             derived_key,
             generation: 1,
+            epoch: 1,
         };
 
         write_flush_snapshot(&io_state, snap_v2).unwrap();
@@ -1042,6 +1062,63 @@ mod tests {
         let raw = fs::read(&tmp).unwrap();
         let (decrypted, _) = crypto::decrypt_bytes_with_key(&raw, "flush-test-pass").unwrap();
         assert_eq!(decrypted.as_slice(), b"version-2");
+
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn write_flush_snapshot_persists_after_epoch_advance_and_rejects_old_epoch() {
+        let tmp = std::env::temp_dir().join(format!(
+            "bookmarks_flush_epoch_test_{}.db",
+            std::process::id()
+        ));
+        let path_str = tmp.to_string_lossy().into_owned();
+        let io_state = Mutex::new(FlushWriteState::new());
+        let derived_key = crypto::DerivedKey::derive_new("epoch-test-pass").unwrap();
+
+        write_flush_snapshot(
+            &io_state,
+            FlushSnapshot {
+                path: path_str.clone(),
+                plaintext: Zeroizing::new(b"epoch-1-gen-1".to_vec()),
+                derived_key: derived_key.clone(),
+                generation: 1,
+                epoch: 1,
+            },
+        )
+        .unwrap();
+
+        // Simulate epoch advance (e.g. lock/reopen/rekey) without resetting generation.
+        io_state.lock().unwrap().min_epoch = 2;
+
+        write_flush_snapshot(
+            &io_state,
+            FlushSnapshot {
+                path: path_str.clone(),
+                plaintext: Zeroizing::new(b"epoch-2-gen-2".to_vec()),
+                derived_key: derived_key.clone(),
+                generation: 2,
+                epoch: 2,
+            },
+        )
+        .unwrap();
+
+        // Late snapshot from epoch 1 with higher generation must be rejected.
+        write_flush_snapshot(
+            &io_state,
+            FlushSnapshot {
+                path: path_str,
+                plaintext: Zeroizing::new(b"stale-epoch-1".to_vec()),
+                derived_key,
+                generation: 99,
+                epoch: 1,
+            },
+        )
+        .unwrap();
+
+        let raw = fs::read(&tmp).unwrap();
+        let (decrypted, _) = crypto::decrypt_bytes_with_key(&raw, "epoch-test-pass").unwrap();
+        assert_eq!(decrypted.as_slice(), b"epoch-2-gen-2");
 
         let _ = fs::remove_file(&tmp);
     }
