@@ -33,6 +33,7 @@ export interface BookmarkRow {
   title: string;
   url: string;
   domain: string;
+  iconId: number | null;
   iconUri: string | null;
   thumbnailUri: string | null;
   dateAdded: number | null;
@@ -65,8 +66,8 @@ export interface UpdateBookmarkInput {
   title: string;
   url: string;
   folderId: number | null;
-  iconUri: string | null;
-  thumbnailUri: string | null;
+  iconUri?: string | null;
+  thumbnailUri?: string | null;
 }
 
 export interface CreateBookmarkInput {
@@ -133,6 +134,7 @@ export interface AppState {
   expandedFolders: Set<number>;
   tags: TagCount[];
   bookmarks: BookmarkRow[];
+  dbGeneration: number;
   filter: BookmarkFilter;
   selectedIndex: number;
   inspectorMode: InspectorMode;

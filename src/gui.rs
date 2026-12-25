@@ -688,11 +688,58 @@ pub fn launch_gui(db_path: Option<String>) {
     let session = Arc::new(Mutex::new(DbSession { path, mode }));
     let bridge_token = bridge::load_or_create_token();
     let session_for_bridge = Arc::clone(&session);
+    let session_for_icons = Arc::clone(&session);
     let token_for_bridge = bridge_token.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol("evermark-icon", move |_ctx, request| {
+            let icon_id = request
+                .uri()
+                .path()
+                .trim_start_matches('/')
+                .split('/')
+                .next()
+                .and_then(|s| s.parse::<i64>().ok());
+            let Some(icon_id) = icon_id else {
+                return tauri::http::Response::builder()
+                    .status(400)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+            let result = {
+                let Ok(mut guard) = session_for_icons.lock() else {
+                    return tauri::http::Response::builder()
+                        .status(500)
+                        .body(Vec::new())
+                        .unwrap();
+                };
+                let Ok(conn) = guard.conn_mut() else {
+                    return tauri::http::Response::builder()
+                        .status(423)
+                        .body(Vec::new())
+                        .unwrap();
+                };
+                db::get_icon_by_id(conn, icon_id)
+            };
+            match result {
+                Ok(Some((mime, bytes))) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("content-type", mime)
+                    .header("cache-control", "private, max-age=31536000, immutable")
+                    .body(bytes)
+                    .unwrap(),
+                Ok(None) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
+                Err(_) => tauri::http::Response::builder()
+                    .status(500)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        })
         .manage(AppState {
             session,
             bridge_token,

@@ -118,6 +118,7 @@ async function refreshOverview(): Promise<void> {
 }
 
 async function reloadAll(): Promise<void> {
+  state.dbGeneration += 1;
   await loadOverview();
   await refreshBookmarks();
   renderSidebar(sidebarCb);

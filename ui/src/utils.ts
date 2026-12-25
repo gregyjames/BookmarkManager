@@ -1,4 +1,4 @@
-import type { FlatFolder, FolderPathOption, FolderRow } from "./types";
+import type { BookmarkRow, FlatFolder, FolderPathOption, FolderRow } from "./types";
 
 export function svgIcon(id: string, cls = "ico"): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
@@ -103,4 +103,22 @@ export function subtreeIds(folders: FolderRow[], rootId: number): Set<number> {
 
 export function isFileDrag(e: DragEvent): boolean {
   return Array.from(e.dataTransfer?.types ?? []).includes("Files");
+}
+
+export function iconProtocolUrl(iconId: number, dbGeneration: number, isWindows?: boolean): string {
+  const win =
+    isWindows ?? (typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent || ""));
+  return win
+    ? `http://evermark-icon.localhost/${iconId}?v=${dbGeneration}`
+    : `evermark-icon://localhost/${iconId}?v=${dbGeneration}`;
+}
+
+export function resolveBookmarkIconSrc(
+  bm: Pick<BookmarkRow, "iconId" | "iconUri">,
+  dbGeneration: number,
+): string | null {
+  if (bm.iconId != null) {
+    return iconProtocolUrl(bm.iconId, dbGeneration);
+  }
+  return bm.iconUri;
 }
