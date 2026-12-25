@@ -10,7 +10,23 @@ permissions:
   pull-requests: read
 
 jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.id }}
+    steps:
+      - name: Create Release
+        id: create
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Evermark ${{ github.ref_name }}"
+          body: "See the assets below to download the macOS and Windows apps and the Firefox and Chrome extensions."
+          draft: true
+          prerelease: false
+          generate_release_notes: true
+
   release:
+    needs: create-release
     strategy:
       fail-fast: false
       matrix:
@@ -50,15 +66,22 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: "."
-          tagName: "${{ github.ref_name }}"
-          releaseName: "Evermark ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download the macOS and Windows apps and the Firefox and Chrome extensions."
-          generateReleaseNotes: true
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.create-release.outputs.release_id }}
 
       - name: Upload browser extension assets
         if: matrix.os == 'macos-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" evermark-firefox-extension.zip evermark-chrome-extension.zip --clobber
+
+  publish-release:
+    needs: [create-release, release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases/${{ needs.create-release.outputs.release_id }}" \
+            --method PATCH \
+            -F draft=false
