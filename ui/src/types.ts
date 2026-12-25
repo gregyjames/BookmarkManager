@@ -3,6 +3,7 @@ export type CollectionFilter =
   | { type: "unfiled" }
   | { type: "untagged" }
   | { type: "recent" }
+  | { type: "trash" }
   | { type: "folder"; value: number };
 
 export interface BookmarkFilter {
@@ -40,6 +41,7 @@ export interface BookmarkRow {
   hasThumbnail: boolean;
   dateAdded: number | null;
   lastModified: number | null;
+  deletedAt: number | null;
   tags: string[];
 }
 
@@ -47,6 +49,7 @@ export interface OverviewData {
   totalCount: number;
   unfiledCount: number;
   untaggedCount: number;
+  trashCount: number;
   folders: FolderRow[];
   tags: TagCount[];
 }

@@ -34,6 +34,10 @@ export const tauri = {
   updateBookmark: (bookmarkId: number, input: UpdateBookmarkInput) =>
     invoke<number>("update_bookmark", { bookmarkId, input }),
   deleteBookmark: (bookmarkId: number) => invoke<void>("delete_bookmark", { bookmarkId }),
+  restoreBookmark: (bookmarkId: number) => invoke<void>("restore_bookmark", { bookmarkId }),
+  permanentlyDeleteBookmark: (bookmarkId: number) =>
+    invoke<void>("permanently_delete_bookmark", { bookmarkId }),
+  emptyTrash: () => invoke<number>("empty_trash"),
   addTag: (bookmarkId: number, tag: string) => invoke<void>("add_tag", { bookmarkId, tag }),
   removeTag: (bookmarkId: number, tag: string) => invoke<void>("remove_tag", { bookmarkId, tag }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

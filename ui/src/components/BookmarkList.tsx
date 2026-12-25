@@ -13,12 +13,14 @@ import {
   clearFilters,
   importViaDialog,
   openUrl,
+  reloadAll,
   resetDeleteConfirm,
   setState,
   setStatus,
   state,
   toggleTagFilter,
 } from "../store";
+import { tauri } from "../tauri";
 import type { BookmarkRow } from "../types";
 import {
   BOOKMARK_ROW_STRIDE,
@@ -109,9 +111,16 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
     });
   };
 
+  const isTrashView = () => state.filter.collection.type === "trash";
+
   const sublineOf = (bm: BookmarkRow) => {
     const parts: string[] = [];
     if (bm.domain) parts.push(bm.domain);
+    if (bm.deletedAt != null) {
+      const deleted = formatDate(bm.deletedAt);
+      if (deleted) parts.push(`Deleted ${deleted}`);
+      return parts.join(" · ");
+    }
     if (bm.folderPath) parts.push(bm.folderPath);
     const added = formatDate(bm.dateAdded);
     if (added) parts.push(added);
@@ -135,29 +144,42 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
         fallback={
           <div class="empty-state">
             <div class="empty-emblem">
-              <Icon id={state.totalCount === 0 ? "ic-bookmark" : "ic-search"} class="ico ico-lg" />
+              <Icon
+                id={
+                  isTrashView() ? "ic-trash" : state.totalCount === 0 ? "ic-bookmark" : "ic-search"
+                }
+                class="ico ico-lg"
+              />
             </div>
             <h3 class="empty-title">
-              {state.totalCount === 0 ? "Your archive is empty" : "No matching bookmarks"}
+              {isTrashView()
+                ? "Trash is empty"
+                : state.totalCount === 0
+                  ? "Your archive is empty"
+                  : "No matching bookmarks"}
             </h3>
             <p class="empty-subtitle">
-              {state.totalCount === 0
-                ? "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window."
-                : "Try adjusting your search query or clearing the active filters."}
+              {isTrashView()
+                ? "Deleted bookmarks stay here for 30 days before being permanently removed."
+                : state.totalCount === 0
+                  ? "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window."
+                  : "Try adjusting your search query or clearing the active filters."}
             </p>
-            <button
-              type="button"
-              class={state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"}
-              onClick={() => {
-                if (state.totalCount === 0) {
-                  void importViaDialog();
-                } else {
-                  clearFilters();
-                }
-              }}
-            >
-              {state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
-            </button>
+            <Show when={!isTrashView()}>
+              <button
+                type="button"
+                class={state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"}
+                onClick={() => {
+                  if (state.totalCount === 0) {
+                    void importViaDialog();
+                  } else {
+                    clearFilters();
+                  }
+                }}
+              >
+                {state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
+              </button>
+            </Show>
           </div>
         }
       >
@@ -180,7 +202,7 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                   aria-selected={isSelected(ix())}
                   aria-posinset={ix() + 1}
                   aria-setsize={state.bookmarks.length}
-                  draggable={true}
+                  draggable={bm.deletedAt == null}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -232,33 +254,67 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                     </For>
 
                     <div class="bm-quick-actions">
-                      <button
-                        type="button"
-                        class="quick-act-btn"
-                        title="Copy URL"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          try {
-                            await navigator.clipboard.writeText(bm.url);
-                            setStatus(`Copied ${bm.domain || "URL"}`);
-                          } catch (err) {
-                            setStatus(`Copy failed: ${err}`);
-                          }
-                        }}
+                      <Show
+                        when={bm.deletedAt == null}
+                        fallback={
+                          <>
+                            <button
+                              type="button"
+                              class="quick-act-btn"
+                              title="Restore bookmark"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                await tauri.restoreBookmark(bm.id);
+                                setStatus("Restored bookmark");
+                                await reloadAll();
+                              }}
+                            >
+                              <Icon id="ic-restore" class="ico ico-sm" />
+                            </button>
+                            <button
+                              type="button"
+                              class="quick-act-btn"
+                              title="Delete permanently"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                await tauri.permanentlyDeleteBookmark(bm.id);
+                                setStatus("Permanently deleted bookmark");
+                                await reloadAll();
+                              }}
+                            >
+                              <Icon id="ic-x" class="ico ico-sm" />
+                            </button>
+                          </>
+                        }
                       >
-                        <Icon id="ic-copy" class="ico ico-sm" />
-                      </button>
-                      <button
-                        type="button"
-                        class="quick-act-btn"
-                        title="Open link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void openUrl(bm.url);
-                        }}
-                      >
-                        <Icon id="ic-external" class="ico ico-sm" />
-                      </button>
+                        <button
+                          type="button"
+                          class="quick-act-btn"
+                          title="Copy URL"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            try {
+                              await navigator.clipboard.writeText(bm.url);
+                              setStatus(`Copied ${bm.domain || "URL"}`);
+                            } catch (err) {
+                              setStatus(`Copy failed: ${err}`);
+                            }
+                          }}
+                        >
+                          <Icon id="ic-copy" class="ico ico-sm" />
+                        </button>
+                        <button
+                          type="button"
+                          class="quick-act-btn"
+                          title="Open link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openUrl(bm.url);
+                          }}
+                        >
+                          <Icon id="ic-external" class="ico ico-sm" />
+                        </button>
+                      </Show>
                     </div>
                   </div>
                 </div>

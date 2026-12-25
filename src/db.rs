@@ -9,6 +9,9 @@ use url::Url;
 use crate::error::AppError;
 use crate::favicon;
 
+pub const TRASH_RETENTION_DAYS: i64 = 30;
+const MICROS_PER_DAY: i64 = 86_400 * 1_000_000;
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum CollectionFilter {
@@ -17,6 +20,7 @@ pub enum CollectionFilter {
     Unfiled,
     Untagged,
     Recent,
+    Trash,
     Folder(i64),
 }
 
@@ -63,6 +67,7 @@ pub struct BookmarkRow {
     pub has_thumbnail: bool,
     pub date_added: Option<i64>,
     pub last_modified: Option<i64>,
+    pub deleted_at: Option<i64>,
     pub tags: Vec<String>,
 }
 
@@ -207,7 +212,8 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             source_guid   TEXT UNIQUE,
             position      INTEGER NOT NULL DEFAULT 0,
             date_added    INTEGER,
-            last_modified INTEGER
+            last_modified INTEGER,
+            deleted_at    INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS tags (
@@ -472,14 +478,21 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
         )?;
         migrated = true;
     }
+    if !bookmark_cols.iter().any(|c| c == "deleted_at") {
+        conn.execute("ALTER TABLE bookmarks ADD COLUMN deleted_at INTEGER", [])?;
+        migrated = true;
+    }
 
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_bookmarks_icon_id ON bookmarks(icon_id);
         CREATE INDEX IF NOT EXISTS idx_bookmarks_thumbnail_id ON bookmarks(thumbnail_id);
         CREATE INDEX IF NOT EXISTS idx_bookmark_tags_tag_id ON bookmark_tags(tag_id);
         CREATE INDEX IF NOT EXISTS idx_bookmarks_domain ON bookmarks(domain COLLATE NOCASE);
-        CREATE INDEX IF NOT EXISTS idx_bookmarks_date_added ON bookmarks(date_added DESC, id DESC);",
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_date_added ON bookmarks(date_added DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_deleted_at ON bookmarks(deleted_at);",
     )?;
+
+    purge_expired_trash(conn, TRASH_RETENTION_DAYS)?;
 
     if migrated {
         prune_orphans(conn)?;
@@ -662,7 +675,8 @@ pub fn upsert_bookmark(
                  icon_id = COALESCE(?4, icon_id),
                  position = ?5,
                  date_added = COALESCE(?6, date_added),
-                 last_modified = COALESCE(?7, last_modified)
+                 last_modified = COALESCE(?7, last_modified),
+                 deleted_at = NULL
              WHERE id = ?8",
             params![
                 input.title,
@@ -728,7 +742,16 @@ pub fn extract_domain(url: &str) -> String {
 
 pub fn count_unfiled_bookmarks(conn: &Connection) -> Result<usize, AppError> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM bookmarks WHERE folder_id IS NULL",
+        "SELECT COUNT(*) FROM bookmarks WHERE folder_id IS NULL AND deleted_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(count as usize)
+}
+
+pub fn count_trashed_bookmarks(conn: &Connection) -> Result<usize, AppError> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bookmarks WHERE deleted_at IS NOT NULL",
         [],
         |r| r.get(0),
     )?;
@@ -736,10 +759,15 @@ pub fn count_unfiled_bookmarks(conn: &Connection) -> Result<usize, AppError> {
 }
 
 pub fn count_bookmarks(conn: &Connection) -> Result<(usize, usize), AppError> {
-    let total: i64 = conn.query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get(0))?;
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bookmarks WHERE deleted_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
     let untagged: i64 = conn.query_row(
         "SELECT COUNT(*) FROM bookmarks b
-         WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)",
+         WHERE b.deleted_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)",
         [],
         |r| r.get(0),
     )?;
@@ -750,7 +778,7 @@ pub fn list_folders(conn: &Connection) -> Result<Vec<FolderRow>, AppError> {
     let mut stmt = conn.prepare(
         "SELECT f.id, f.parent_id, f.name, f.position, COUNT(b.id) AS bookmark_count
          FROM folders f
-         LEFT JOIN bookmarks b ON b.folder_id = f.id
+         LEFT JOIN bookmarks b ON b.folder_id = f.id AND b.deleted_at IS NULL
          GROUP BY f.id
          ORDER BY f.position ASC, f.name COLLATE NOCASE ASC",
     )?;
@@ -775,6 +803,7 @@ pub fn list_tags(conn: &Connection) -> Result<Vec<TagCount>, AppError> {
         "SELECT t.id, t.name, COUNT(bt.bookmark_id) AS bookmark_count
          FROM tags t
          JOIN bookmark_tags bt ON bt.tag_id = t.id
+         JOIN bookmarks b ON b.id = bt.bookmark_id AND b.deleted_at IS NULL
          GROUP BY t.id
          ORDER BY bookmark_count DESC, t.name COLLATE NOCASE ASC",
     )?;
@@ -850,25 +879,34 @@ pub fn query_bookmarks(
     let folder_sql: String;
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             WHERE b.deleted_at IS NULL
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
         }
         CollectionFilter::Unfiled => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             WHERE b.folder_id IS NULL
+             WHERE b.folder_id IS NULL AND b.deleted_at IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
+             WHERE b.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
              ORDER BY b.position ASC, b.id ASC"
+        }
+        CollectionFilter::Trash => {
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
+             FROM bookmarks b
+             LEFT JOIN icons i ON i.id = b.icon_id
+             WHERE b.deleted_at IS NOT NULL
+             ORDER BY b.deleted_at DESC, b.id DESC"
         }
         CollectionFilter::Folder(_) => {
             let Some(ref allowed) = subtree_ids else {
@@ -883,18 +921,19 @@ pub fn query_bookmarks(
                 .collect::<Vec<_>>()
                 .join(",");
             folder_sql = format!(
-                "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+                "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
                  FROM bookmarks b
                  LEFT JOIN icons i ON i.id = b.icon_id
-                 WHERE b.folder_id IN ({ids_csv})
+                 WHERE b.folder_id IN ({ids_csv}) AND b.deleted_at IS NULL
                  ORDER BY b.position ASC, b.id ASC"
             );
             &folder_sql
         }
         CollectionFilter::All => {
-            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             WHERE b.deleted_at IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
     };
@@ -956,6 +995,7 @@ pub fn query_bookmarks(
         let has_thumbnail: bool = row.get(9)?;
         let date_added: Option<i64> = row.get(10)?;
         let last_modified: Option<i64> = row.get(11)?;
+        let deleted_at: Option<i64> = row.get(12)?;
         Ok((
             id,
             folder_id,
@@ -969,6 +1009,7 @@ pub fn query_bookmarks(
             has_thumbnail,
             date_added,
             last_modified,
+            deleted_at,
         ))
     })?;
 
@@ -987,6 +1028,7 @@ pub fn query_bookmarks(
             has_thumbnail,
             date_added,
             last_modified,
+            deleted_at,
         ) = row?;
 
         let tags = tags_by_bookmark.remove(&id).unwrap_or_default();
@@ -1050,6 +1092,7 @@ pub fn query_bookmarks(
             has_thumbnail,
             date_added,
             last_modified,
+            deleted_at,
             tags,
         });
     }
@@ -1267,17 +1310,20 @@ pub fn update_bookmark(
     input: &UpdateBookmarkInput,
 ) -> Result<usize, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
-    let duplicate: Option<i64> = conn
+    let duplicate: Option<(i64, Option<i64>)> = conn
         .query_row(
-            "SELECT id FROM bookmarks WHERE url = ?1 AND id != ?2",
+            "SELECT id, deleted_at FROM bookmarks WHERE url = ?1 AND id != ?2",
             params![valid_url, id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if duplicate.is_some() {
-        return Err(AppError::InvalidInput(
-            "A bookmark with this URL already exists.".to_string(),
-        ));
+    if let Some((dup_id, deleted_at)) = duplicate {
+        if deleted_at.is_none() {
+            return Err(AppError::InvalidInput(
+                "A bookmark with this URL already exists.".to_string(),
+            ));
+        }
+        conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
     }
 
     let (existing_description, existing_notes, existing_icon_id, existing_thumbnail_id): (
@@ -1355,7 +1401,7 @@ pub fn find_host_icon_id(conn: &Connection, host_url: &str) -> Result<Option<i64
     conn.query_row(
         "SELECT icon_id
          FROM bookmarks
-         WHERE domain = ?1 COLLATE NOCASE AND icon_id IS NOT NULL
+         WHERE domain = ?1 COLLATE NOCASE AND icon_id IS NOT NULL AND deleted_at IS NULL
          ORDER BY id DESC
          LIMIT 1",
         [target_domain],
@@ -1367,17 +1413,20 @@ pub fn find_host_icon_id(conn: &Connection, host_url: &str) -> Result<Option<i64
 
 pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result<i64, AppError> {
     let valid_url = validate_bookmark_url(&input.url)?;
-    let duplicate: Option<i64> = conn
+    let duplicate: Option<(i64, Option<i64>)> = conn
         .query_row(
-            "SELECT id FROM bookmarks WHERE url = ?1",
+            "SELECT id, deleted_at FROM bookmarks WHERE url = ?1",
             [&valid_url],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if duplicate.is_some() {
-        return Err(AppError::InvalidInput(
-            "A bookmark with this URL already exists.".to_string(),
-        ));
+    if let Some((dup_id, deleted_at)) = duplicate {
+        if deleted_at.is_none() {
+            return Err(AppError::InvalidInput(
+                "A bookmark with this URL already exists.".to_string(),
+            ));
+        }
+        conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
     }
 
     let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1439,10 +1488,48 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
 }
 
 pub fn delete_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {
+    let now = now_micros();
+    conn.execute(
+        "UPDATE bookmarks SET deleted_at = ?1, last_modified = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+        params![now, id],
+    )?;
+    Ok(())
+}
+
+pub fn restore_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {
+    let now = now_micros();
+    conn.execute(
+        "UPDATE bookmarks SET deleted_at = NULL, last_modified = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL",
+        params![now, id],
+    )?;
+    Ok(())
+}
+
+pub fn permanently_delete_bookmark(conn: &Connection, id: i64) -> Result<(), AppError> {
     conn.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
     prune_orphans(conn)?;
     let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
     Ok(())
+}
+
+pub fn empty_trash(conn: &Connection) -> Result<usize, AppError> {
+    let deleted = conn.execute("DELETE FROM bookmarks WHERE deleted_at IS NOT NULL", [])?;
+    prune_orphans(conn)?;
+    let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+    Ok(deleted)
+}
+
+pub fn purge_expired_trash(conn: &Connection, retention_days: i64) -> Result<usize, AppError> {
+    let cutoff = now_micros().saturating_sub(retention_days * MICROS_PER_DAY);
+    let deleted = conn.execute(
+        "DELETE FROM bookmarks WHERE deleted_at IS NOT NULL AND deleted_at <= ?1",
+        [cutoff],
+    )?;
+    if deleted > 0 {
+        prune_orphans(conn)?;
+        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
+    }
+    Ok(deleted)
 }
 
 fn load_bookmark_row(
@@ -1459,6 +1546,7 @@ fn load_bookmark_row(
         bool,
         Option<i64>,
         Option<i64>,
+        Option<i64>,
     ),
 ) -> Result<BookmarkRow, AppError> {
     let (
@@ -1473,6 +1561,7 @@ fn load_bookmark_row(
         has_thumbnail,
         date_added,
         last_modified,
+        deleted_at,
     ) = row;
     let mut tags_stmt = conn.prepare(
         "SELECT t.name
@@ -1510,6 +1599,7 @@ fn load_bookmark_row(
         has_thumbnail,
         date_added,
         last_modified,
+        deleted_at,
         tags,
     })
 }
@@ -1523,10 +1613,10 @@ pub fn find_bookmark_by_url(
     };
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             WHERE b.url = ?1",
+             WHERE b.url = ?1 AND b.deleted_at IS NULL",
             [&valid_url],
             |row| {
                 Ok((
@@ -1541,6 +1631,7 @@ pub fn find_bookmark_by_url(
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
+                    row.get(11)?,
                 ))
             },
         )
@@ -1554,7 +1645,7 @@ pub fn find_bookmark_by_url(
 pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<BookmarkRow>, AppError> {
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.description, b.notes, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified, b.deleted_at
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.id = ?1",
@@ -1572,6 +1663,7 @@ pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<Bookmark
                     row.get(8)?,
                     row.get(9)?,
                     row.get(10)?,
+                    row.get(11)?,
                 ))
             },
         )
@@ -1706,13 +1798,15 @@ pub fn delete_folder(
     if delete_bookmarks {
         let folders = list_folders(conn)?;
         let subtree = collect_folder_subtree(&folders, id);
+        let now = now_micros();
         let mut deleted = 0;
         for fid in subtree {
-            deleted += conn.execute("DELETE FROM bookmarks WHERE folder_id = ?1", [fid])?;
+            deleted += conn.execute(
+                "UPDATE bookmarks SET deleted_at = ?1, folder_id = NULL, last_modified = ?1 WHERE folder_id = ?2 AND deleted_at IS NULL",
+                params![now, fid],
+            )?;
         }
         conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
-        prune_orphans(conn)?;
-        let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
         Ok(deleted)
     } else {
         conn.execute(
@@ -2616,6 +2710,25 @@ mod tests {
 
         delete_bookmark(&conn, id).unwrap();
 
+        // Soft delete preserves icon, thumbnail, and tags for restore.
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM icons", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM thumbnails", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+
+        permanently_delete_bookmark(&conn, id).unwrap();
+
         assert_eq!(
             conn.query_row::<i64, _, _>("SELECT COUNT(*) FROM icons", [], |r| r.get(0))
                 .unwrap(),
@@ -3088,5 +3201,82 @@ mod tests {
         )
         .unwrap();
         assert_eq!(by_notes.len(), 1);
+    }
+
+    #[test]
+    fn soft_delete_trash_restore_and_purge() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Keep Me".to_string(),
+                url: "https://example.com/keep".to_string(),
+                folder_id: None,
+                description: None,
+                notes: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec!["important".to_string()],
+            },
+        )
+        .unwrap();
+
+        delete_bookmark(&conn, id).unwrap();
+        assert_eq!(count_bookmarks(&conn).unwrap(), (0, 0));
+        assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 1);
+        assert!(find_bookmark_by_url(&conn, "https://example.com/keep").unwrap().is_none());
+
+        let trash = query_bookmarks(
+            &conn,
+            &BookmarkFilter {
+                collection: CollectionFilter::Trash,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(trash.len(), 1);
+        assert!(trash[0].deleted_at.is_some());
+
+        restore_bookmark(&conn, id).unwrap();
+        assert_eq!(count_bookmarks(&conn).unwrap(), (1, 0));
+        assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 0);
+        assert!(find_bookmark_by_url(&conn, "https://example.com/keep").unwrap().is_some());
+
+        // Soft-delete again, then re-create same URL (replaces trashed row cleanly).
+        delete_bookmark(&conn, id).unwrap();
+        let new_id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Recreated".to_string(),
+                url: "https://example.com/keep".to_string(),
+                folder_id: None,
+                description: None,
+                notes: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            find_bookmark_by_id(&conn, new_id).unwrap().unwrap().title,
+            "Recreated"
+        );
+        assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 0);
+        assert_eq!(count_bookmarks(&conn).unwrap(), (1, 1));
+
+        // Age a trashed bookmark past retention window and verify auto-purge.
+        delete_bookmark(&conn, new_id).unwrap();
+        let old_ts = now_micros() - (TRASH_RETENTION_DAYS + 1) * MICROS_PER_DAY;
+        conn.execute(
+            "UPDATE bookmarks SET deleted_at = ?1 WHERE id = ?2",
+            params![old_ts, new_id],
+        )
+        .unwrap();
+        let purged = purge_expired_trash(&conn, TRASH_RETENTION_DAYS).unwrap();
+        assert_eq!(purged, 1);
+        assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 0);
     }
 }

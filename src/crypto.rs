@@ -388,7 +388,7 @@ mod tests {
             ids.push(id);
         }
         for id in ids.into_iter().take(25) {
-            db::delete_bookmark(&conn, id).unwrap();
+            db::permanently_delete_bookmark(&conn, id).unwrap();
         }
         let raw_sqlite = serialize_sqlite_bytes(&mut conn).unwrap();
         let encrypted = encrypt_bytes(&raw_sqlite, "compress-pass").unwrap();

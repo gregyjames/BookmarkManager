@@ -81,6 +81,12 @@ export function SvgSprite() {
       <symbol id="ic-compact" viewBox="0 0 16 16">
         <path d="M8 2.25v3.5M6 4.25l2 1.75 2-1.75M8 13.75v-3.5M6 11.75l2-1.75 2 1.75M2.75 8h10.5" />
       </symbol>
+      <symbol id="ic-trash" viewBox="0 0 16 16">
+        <path d="M2.5 4h11M6 4V2.75a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75V4M4 4l.65 9a1 1 0 0 0 1 .93h4.7a1 1 0 0 0 1-.93L12 4" />
+      </symbol>
+      <symbol id="ic-restore" viewBox="0 0 16 16">
+        <path d="M3.5 8a4.5 4.5 0 1 0 1.32-3.18L3 6.5M3 3.5v3h3" />
+      </symbol>
     </svg>
   );
 }

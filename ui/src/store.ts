@@ -42,6 +42,7 @@ export interface ReactiveStore {
   totalCount: number;
   unfiledCount: number;
   untaggedCount: number;
+  trashCount: number;
   folders: FolderRow[];
   tags: TagCount[];
   bookmarks: BookmarkRow[];
@@ -65,6 +66,7 @@ export const [state, setState] = createStore<ReactiveStore>({
   totalCount: 0,
   unfiledCount: 0,
   untaggedCount: 0,
+  trashCount: 0,
   folders: [],
   tags: [],
   bookmarks: [],
@@ -207,6 +209,7 @@ export async function loadOverview(): Promise<void> {
       totalCount: data.totalCount,
       unfiledCount: data.unfiledCount ?? 0,
       untaggedCount: data.untaggedCount,
+      trashCount: data.trashCount ?? 0,
     });
     setState("folders", reconcile(data.folders, { key: "id" }));
     setState("tags", reconcile(data.tags, { key: "id" }));
@@ -365,6 +368,7 @@ export function clearUiForLock(): void {
     totalCount: 0,
     unfiledCount: 0,
     untaggedCount: 0,
+    trashCount: 0,
     folders: [],
     tags: [],
     bookmarks: [],

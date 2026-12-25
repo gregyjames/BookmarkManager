@@ -600,6 +600,7 @@ pub fn export_netscape_html_string(conn: &Connection) -> Result<(String, ExportS
             "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             WHERE b.deleted_at IS NULL
              ORDER BY b.position ASC, b.id ASC",
         )?;
         let rows = stmt.query_map([], |row| {

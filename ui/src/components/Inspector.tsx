@@ -95,6 +95,8 @@ export function Inspector() {
     const parts: string[] = [];
     const added = formatDate(bm.dateAdded);
     const edited = formatDate(bm.lastModified);
+    const deleted = formatDate(bm.deletedAt);
+    if (deleted) parts.push(`Deleted ${deleted}`);
     if (added) parts.push(`Added ${added}`);
     if (edited && edited !== added) parts.push(`Edited ${edited}`);
     return parts.join("  ·  ");
@@ -958,49 +960,94 @@ export function Inspector() {
             {timestamps()}
           </div>
           <div id="insp-edit-actions" class="insp-actions" classList={{ hidden: isCreate() }}>
-            <button
-              id="btn-delete"
-              class="btn-link btn-danger"
-              classList={{ confirming: isConfirmingDelete() }}
-              type="button"
-              onClick={async () => {
-                const bm = selectedBookmark();
-                if (!bm) return;
-                if (state.confirmingDeleteId !== bm.id) {
-                  armDeleteConfirm(bm.id);
-                  return;
-                }
-                resetDeleteConfirm();
-                await tauri.deleteBookmark(bm.id);
-                setStatus("Deleted bookmark");
-                await reloadAll();
-              }}
+            <Show
+              when={selectedBookmark()?.deletedAt == null}
+              fallback={
+                <>
+                  <button
+                    id="btn-delete-forever"
+                    class="btn-link btn-danger"
+                    classList={{ confirming: isConfirmingDelete() }}
+                    type="button"
+                    onClick={async () => {
+                      const bm = selectedBookmark();
+                      if (!bm) return;
+                      if (state.confirmingDeleteId !== bm.id) {
+                        armDeleteConfirm(bm.id);
+                        return;
+                      }
+                      resetDeleteConfirm();
+                      await tauri.permanentlyDeleteBookmark(bm.id);
+                      setStatus("Permanently deleted bookmark");
+                      await reloadAll();
+                    }}
+                  >
+                    {isConfirmingDelete() ? "Confirm delete" : "Delete forever"}
+                  </button>
+                  <div class="insp-actions-right">
+                    <button
+                      id="btn-restore"
+                      class="btn btn-primary"
+                      type="button"
+                      onClick={async () => {
+                        const bm = selectedBookmark();
+                        if (!bm) return;
+                        await tauri.restoreBookmark(bm.id);
+                        setStatus("Restored bookmark");
+                        await reloadAll();
+                      }}
+                    >
+                      <Icon id="ic-restore" class="ico ico-sm" />
+                      <span>Restore</span>
+                    </button>
+                  </div>
+                </>
+              }
             >
-              {isConfirmingDelete() ? "Confirm delete" : "Delete"}
-            </button>
-            <div class="insp-actions-right">
               <button
-                id="btn-copy"
-                class="btn btn-ghost"
+                id="btn-delete"
+                class="btn-link btn-danger"
+                classList={{ confirming: isConfirmingDelete() }}
                 type="button"
-                onClick={() => void copySelectedUrl()}
-              >
-                <Icon id="ic-copy" class="ico ico-sm" />
-                <span>Copy</span>
-              </button>
-              <button
-                id="btn-open"
-                class="btn btn-primary"
-                type="button"
-                onClick={() => {
+                onClick={async () => {
                   const bm = selectedBookmark();
-                  if (bm) void openUrl(bm.url);
+                  if (!bm) return;
+                  if (state.confirmingDeleteId !== bm.id) {
+                    armDeleteConfirm(bm.id);
+                    return;
+                  }
+                  resetDeleteConfirm();
+                  await tauri.deleteBookmark(bm.id);
+                  setStatus("Moved to Trash");
+                  await reloadAll();
                 }}
               >
-                <Icon id="ic-external" class="ico ico-sm" />
-                <span>Open</span>
+                {isConfirmingDelete() ? "Confirm delete" : "Delete"}
               </button>
-            </div>
+              <div class="insp-actions-right">
+                <button
+                  id="btn-copy"
+                  class="btn btn-ghost"
+                  type="button"
+                  onClick={() => void copySelectedUrl()}
+                >
+                  <Icon id="ic-copy" class="ico ico-sm" />
+                  <span>Copy</span>
+                </button>
+                <button
+                  id="btn-open"
+                  class="btn btn-primary"
+                  type="button"
+                  onClick={() => {
+                    const bm = selectedBookmark();
+                    if (bm) void openUrl(bm.url);
+                  }}
+                >
+                  <Icon id="ic-external" class="ico ico-sm" />
+                  <span>Open</span>
+                </button>
+              </div>
+            </Show>
           </div>
           <div id="insp-create-actions" class="insp-actions" classList={{ hidden: !isCreate() }}>
             <button
