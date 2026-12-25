@@ -1840,6 +1840,14 @@ body {
   pointer-events: auto;
 }
 
+:root[data-platform="other"] .sidebar-drag {
+  height: 12px;
+}
+
+:root[data-platform="other"] .welcome-topbar {
+  padding: 0 24px;
+}
+
 .welcome-brand {
   display: inline-flex;
   align-items: center;
