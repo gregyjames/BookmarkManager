@@ -3,7 +3,19 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "THIRD_PARTY_LICENSES.md"
+      - "assets/**"
+      - "extension/**"
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "THIRD_PARTY_LICENSES.md"
+      - "assets/**"
+      - "extension/**"
 
 jobs:
   check-and-test:
@@ -18,6 +30,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "evermark"
 
       - name: Run unit tests
         run: cargo test

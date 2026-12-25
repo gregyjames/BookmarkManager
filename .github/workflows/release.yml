@@ -21,6 +21,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "evermark"
 
       - name: Run unit tests
         run: cargo test
@@ -38,6 +40,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "evermark"
 
       - name: Package Firefox extension
         if: matrix.os == 'macos-latest'
