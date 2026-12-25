@@ -50,15 +50,16 @@ export function renderLensBar(cb: ListCallbacks): void {
   }
 
   els.lensBar.classList.remove("hidden");
-  els.lensChips.innerHTML = "";
+  const frag = document.createDocumentFragment();
   for (const c of chips) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "lens-chip";
     btn.textContent = c.label;
     btn.addEventListener("click", c.onClick);
-    els.lensChips.appendChild(btn);
+    frag.appendChild(btn);
   }
+  els.lensChips.replaceChildren(frag);
 }
 
 export function buildRowIcon(bm: BookmarkRow): HTMLImageElement | HTMLSpanElement {
@@ -121,12 +122,150 @@ export function renderStageHeader(): void {
   }
 }
 
+export function syncSelection(cb: ListCallbacks): void {
+  els.btnInspect.setAttribute("aria-pressed", String(state.inspectorMode === "edit"));
+  const prev = els.listContainer.querySelector<HTMLElement>(".bm-row.selected");
+  const next = els.listContainer.children[state.selectedIndex];
+  if (prev && prev !== next) {
+    prev.classList.remove("selected");
+    prev.setAttribute("aria-selected", "false");
+  }
+  if (next?.classList.contains("bm-row")) {
+    next.classList.add("selected");
+    next.setAttribute("aria-selected", "true");
+  }
+  cb.renderInspector();
+}
+
+function buildBookmarkRow(
+  bm: BookmarkRow,
+  ix: number,
+  cb: ListCallbacks,
+  animate: boolean,
+): HTMLDivElement {
+  const row = document.createElement("div");
+  row.className = "bm-row";
+  if (animate) {
+    row.classList.add("animate-in");
+    row.style.setProperty("--stagger-i", String(ix));
+  }
+  row.setAttribute("role", "option");
+  row.setAttribute("aria-selected", String(ix === state.selectedIndex));
+  row.draggable = true;
+  row.addEventListener("dragstart", (e) => {
+    state.draggingBookmarkId = bm.id;
+    state.draggingFolderId = null;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-bookmarks-item", String(bm.id));
+    }
+  });
+  row.addEventListener("dragend", () => {
+    state.draggingBookmarkId = null;
+    for (const el of document.querySelectorAll(".drop-target")) {
+      el.classList.remove("drop-target");
+    }
+  });
+  if (ix === state.selectedIndex) row.classList.add("selected");
+
+  const main = document.createElement("div");
+  main.className = "bm-main";
+  const textWrap = document.createElement("div");
+  textWrap.className = "bm-row-text";
+  const title = document.createElement("span");
+  title.className = "bm-title";
+  title.textContent = bm.title.trim() || bm.url;
+  const subline = document.createElement("span");
+  subline.className = "bm-subline";
+  const subParts: string[] = [];
+  if (bm.domain) subParts.push(bm.domain);
+  if (bm.folderPath) subParts.push(bm.folderPath);
+  const added = formatDate(bm.dateAdded);
+  if (added) subParts.push(added);
+  subline.textContent = subParts.join(" · ");
+  textWrap.append(title, subline);
+  main.append(buildRowIcon(bm), textWrap);
+
+  const meta = document.createElement("div");
+  meta.className = "bm-meta";
+
+  for (const tag of bm.tags.slice(0, 3)) {
+    const tBtn = document.createElement("button");
+    tBtn.type = "button";
+    tBtn.className = "chip-btn tag-chip";
+    tBtn.textContent = tag;
+    tBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cb.toggleTagFilter(tag);
+    });
+    meta.appendChild(tBtn);
+  }
+
+  const quick = document.createElement("div");
+  quick.className = "bm-quick-actions";
+  const copyQ = document.createElement("button");
+  copyQ.type = "button";
+  copyQ.className = "quick-act-btn";
+  copyQ.title = "Copy URL";
+  copyQ.appendChild(svgIcon("ic-copy", "ico ico-sm"));
+  copyQ.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(bm.url);
+      setStatus(`Copied ${bm.domain || "URL"}`);
+    } catch (err) {
+      setStatus(`Copy failed: ${err}`);
+    }
+  });
+  const openQ = document.createElement("button");
+  openQ.type = "button";
+  openQ.className = "quick-act-btn";
+  openQ.title = "Open link";
+  openQ.appendChild(svgIcon("ic-external", "ico ico-sm"));
+  openQ.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void cb.openUrl(bm.url);
+  });
+  quick.append(copyQ, openQ);
+  meta.appendChild(quick);
+
+  row.append(main, meta);
+  row.addEventListener("click", () => {
+    if (state.selectedIndex === ix && state.inspectorMode === "edit") {
+      state.inspectorMode = "closed";
+    } else {
+      if (state.selectedIndex !== ix) resetDeleteConfirm();
+      state.selectedIndex = ix;
+      state.inspectorMode = "edit";
+    }
+    state.iconPopoverOpen = false;
+    state.coverPopoverOpen = false;
+    syncSelection(cb);
+  });
+  row.addEventListener("dblclick", () => {
+    void cb.openUrl(bm.url);
+  });
+  return row;
+}
+
+export function updateRowInList(bookmarkId: number, cb: ListCallbacks): void {
+  const ix = state.bookmarks.findIndex((b) => b.id === bookmarkId);
+  if (ix < 0) {
+    cb.renderInspector();
+    return;
+  }
+  const existing = els.listContainer.children[ix];
+  if (existing?.classList.contains("bm-row")) {
+    existing.replaceWith(buildBookmarkRow(state.bookmarks[ix], ix, cb, false));
+  }
+  cb.renderInspector();
+}
+
 export function renderMain(cb: ListCallbacks): void {
   renderStageHeader();
   renderLensBar(cb);
   els.btnInspect.setAttribute("aria-pressed", String(state.inspectorMode === "edit"));
 
-  els.listContainer.innerHTML = "";
   if (state.bookmarks.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
@@ -158,116 +297,16 @@ export function renderMain(cb: ListCallbacks): void {
     }
 
     empty.append(emblem, title, msg, action);
-    els.listContainer.appendChild(empty);
+    els.listContainer.replaceChildren(empty);
     cb.renderInspector();
     return;
   }
 
+  const frag = document.createDocumentFragment();
   state.bookmarks.forEach((bm, ix) => {
-    const row = document.createElement("div");
-    row.className = "bm-row";
-    if (ix < 18) {
-      row.classList.add("animate-in");
-      row.style.setProperty("--stagger-i", String(ix));
-    }
-    row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", String(ix === state.selectedIndex));
-    row.draggable = true;
-    row.addEventListener("dragstart", (e) => {
-      state.draggingBookmarkId = bm.id;
-      state.draggingFolderId = null;
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("application/x-bookmarks-item", String(bm.id));
-      }
-    });
-    row.addEventListener("dragend", () => {
-      state.draggingBookmarkId = null;
-      for (const el of document.querySelectorAll(".drop-target")) {
-        el.classList.remove("drop-target");
-      }
-    });
-    if (ix === state.selectedIndex) row.classList.add("selected");
-
-    const main = document.createElement("div");
-    main.className = "bm-main";
-    const textWrap = document.createElement("div");
-    textWrap.className = "bm-row-text";
-    const title = document.createElement("span");
-    title.className = "bm-title";
-    title.textContent = bm.title.trim() || bm.url;
-    const subline = document.createElement("span");
-    subline.className = "bm-subline";
-    const subParts: string[] = [];
-    if (bm.domain) subParts.push(bm.domain);
-    if (bm.folderPath) subParts.push(bm.folderPath);
-    const added = formatDate(bm.dateAdded);
-    if (added) subParts.push(added);
-    subline.textContent = subParts.join(" · ");
-    textWrap.append(title, subline);
-    main.append(buildRowIcon(bm), textWrap);
-
-    const meta = document.createElement("div");
-    meta.className = "bm-meta";
-
-    for (const tag of bm.tags.slice(0, 3)) {
-      const tBtn = document.createElement("button");
-      tBtn.type = "button";
-      tBtn.className = "chip-btn tag-chip";
-      tBtn.textContent = tag;
-      tBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        cb.toggleTagFilter(tag);
-      });
-      meta.appendChild(tBtn);
-    }
-
-    const quick = document.createElement("div");
-    quick.className = "bm-quick-actions";
-    const copyQ = document.createElement("button");
-    copyQ.type = "button";
-    copyQ.className = "quick-act-btn";
-    copyQ.title = "Copy URL";
-    copyQ.appendChild(svgIcon("ic-copy", "ico ico-sm"));
-    copyQ.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      try {
-        await navigator.clipboard.writeText(bm.url);
-        setStatus(`Copied ${bm.domain || "URL"}`);
-      } catch (err) {
-        setStatus(`Copy failed: ${err}`);
-      }
-    });
-    const openQ = document.createElement("button");
-    openQ.type = "button";
-    openQ.className = "quick-act-btn";
-    openQ.title = "Open link";
-    openQ.appendChild(svgIcon("ic-external", "ico ico-sm"));
-    openQ.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void cb.openUrl(bm.url);
-    });
-    quick.append(copyQ, openQ);
-    meta.appendChild(quick);
-
-    row.append(main, meta);
-    row.addEventListener("click", () => {
-      if (state.selectedIndex === ix && state.inspectorMode === "edit") {
-        state.inspectorMode = "closed";
-      } else {
-        if (state.selectedIndex !== ix) resetDeleteConfirm();
-        state.selectedIndex = ix;
-        state.inspectorMode = "edit";
-      }
-      state.iconPopoverOpen = false;
-      state.coverPopoverOpen = false;
-      renderMain(cb);
-    });
-    row.addEventListener("dblclick", () => {
-      void cb.openUrl(bm.url);
-    });
-    els.listContainer.appendChild(row);
+    frag.appendChild(buildBookmarkRow(bm, ix, cb, ix < 18));
   });
 
+  els.listContainer.replaceChildren(frag);
   cb.renderInspector();
 }

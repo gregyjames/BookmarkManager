@@ -4,7 +4,7 @@ import {
   openCreateMode,
   renderInspector,
 } from "./inspector";
-import { type ListCallbacks, renderMain } from "./list";
+import { type ListCallbacks, renderMain, syncSelection, updateRowInList } from "./list";
 import { initSidebarListeners, renderSidebar, type SidebarCallbacks } from "./sidebar";
 import {
   clampSelection,
@@ -91,10 +91,30 @@ function clearFilters(): void {
   void refreshBookmarks();
 }
 
+const SEARCH_DEBOUNCE_MS = 100;
+let refreshSeq = 0;
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelSearchDebounce(): void {
+  if (searchDebounceTimer != null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
 async function refreshBookmarks(): Promise<void> {
-  state.bookmarks = await tauri.queryBookmarks(state.filter);
+  cancelSearchDebounce();
+  const seq = ++refreshSeq;
+  const rows = await tauri.queryBookmarks(state.filter);
+  if (seq !== refreshSeq) return;
+  state.bookmarks = rows;
   clampSelection();
   renderMain(listCb);
+}
+
+async function refreshOverview(): Promise<void> {
+  await loadOverview();
+  renderSidebar(sidebarCb);
 }
 
 async function reloadAll(): Promise<void> {
@@ -105,7 +125,10 @@ async function reloadAll(): Promise<void> {
 
 const inspectorCb: InspectorCallbacks = {
   reloadAll,
-  renderMain: () => renderMain(listCb),
+  refreshOverview,
+  refreshBookmarks,
+  updateRow: (bookmarkId) => updateRowInList(bookmarkId, listCb),
+  syncSelection: () => syncSelection(listCb),
   openUrl,
   copySelectedUrl,
 };
@@ -135,7 +158,15 @@ const vaultCb: VaultCallbacks = {
 // Wire top-level controls
 els.searchInput.addEventListener("input", () => {
   state.filter.query = els.searchInput.value;
-  void refreshBookmarks();
+  cancelSearchDebounce();
+  if (state.filter.query === "") {
+    void refreshBookmarks();
+    return;
+  }
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    void refreshBookmarks();
+  }, SEARCH_DEBOUNCE_MS);
 });
 
 els.btnNew.addEventListener("click", () => openCreateMode(inspectorCb));
@@ -180,7 +211,7 @@ document.addEventListener("keydown", (e) => {
       document.activeElement.blur();
     } else if (state.inspectorMode === "create") {
       state.inspectorMode = "closed";
-      renderMain(listCb);
+      syncSelection(listCb);
     } else {
       clearFilters();
     }
@@ -193,7 +224,7 @@ document.addEventListener("keydown", (e) => {
     if (state.bookmarks.length > 0) {
       resetDeleteConfirm();
       state.selectedIndex = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
-      renderMain(listCb);
+      syncSelection(listCb);
       els.listContainer.children[state.selectedIndex]?.scrollIntoView({ block: "nearest" });
     }
   } else if (e.key === "ArrowUp" || e.key === "k") {
@@ -201,7 +232,7 @@ document.addEventListener("keydown", (e) => {
     if (state.bookmarks.length > 0) {
       resetDeleteConfirm();
       state.selectedIndex = Math.max(state.selectedIndex - 1, 0);
-      renderMain(listCb);
+      syncSelection(listCb);
       els.listContainer.children[state.selectedIndex]?.scrollIntoView({ block: "nearest" });
     }
   } else if (e.key === "Enter") {
@@ -212,7 +243,7 @@ document.addEventListener("keydown", (e) => {
     state.inspectorMode = state.inspectorMode === "edit" ? "closed" : "edit";
     state.iconPopoverOpen = false;
     resetDeleteConfirm();
-    renderMain(listCb);
+    syncSelection(listCb);
   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
     void copySelectedUrl();
   }
