@@ -368,14 +368,22 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
             let mem_conn =
                 crypto::load_sqlite_from_bytes(plaintext.as_slice()).map_err(|e| e.to_string())?;
 
-            // Replace on-disk connection with in-memory connection before atomic write.
+            let path = session.path.clone();
+            // Close the on-disk SQLite handle before atomic_write (required on Windows),
+            // and only switch to EncryptedUnlocked after the write succeeds.
+            session.mode = DbMode::Unopened;
+            if let Err(err) = crypto::atomic_write(Path::new(&path), &encrypted) {
+                if let Ok(conn) = Connection::open(&path) {
+                    session.mode = DbMode::Plain { conn };
+                }
+                return Err(err.to_string());
+            }
+
             session.mode = DbMode::EncryptedUnlocked {
                 conn: mem_conn,
                 passphrase,
                 derived_key,
             };
-            let path = session.path.clone();
-            crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
             Ok(session.info())
