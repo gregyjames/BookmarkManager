@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -113,6 +114,7 @@ fn write_flush_snapshot(
 pub(crate) struct FlushCoordinator {
     io_state: Arc<Mutex<FlushWriteState>>,
     signal: Arc<FlushSignal>,
+    had_error: Arc<AtomicBool>,
 }
 
 impl FlushCoordinator {
@@ -120,7 +122,13 @@ impl FlushCoordinator {
         Self {
             io_state: Arc::new(Mutex::new(FlushWriteState::new())),
             signal: Arc::new(FlushSignal::new()),
+            had_error: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub(crate) fn record_flush_error(&self) {
+        self.had_error.store(true, Ordering::SeqCst);
+        self.signal.notify_dirty();
     }
 
     pub(crate) fn signal(&self) -> Arc<FlushSignal> {
@@ -168,14 +176,23 @@ impl FlushCoordinator {
     ) -> Result<(), String> {
         let snap = {
             let mut guard = session.lock().map_err(|_| "database lock poisoned")?;
-            guard.take_flush_snapshot(force)?
+            match guard.take_flush_snapshot(force) {
+                Ok(snap) => snap,
+                Err(err) => {
+                    self.had_error.store(true, Ordering::SeqCst);
+                    return Err(err);
+                }
+            }
         };
         let Some(snap) = snap else {
             return Ok(());
         };
         let path = snap.path.clone();
         let generation = snap.generation;
-        write_flush_snapshot(&self.io_state, snap)?;
+        if let Err(err) = write_flush_snapshot(&self.io_state, snap) {
+            self.had_error.store(true, Ordering::SeqCst);
+            return Err(err);
+        }
         if let Ok(mut guard) = session.lock() {
             guard.mark_flushed(&path, generation);
         }
@@ -208,7 +225,6 @@ impl FlushCoordinator {
         let flusher = self.clone();
         thread::spawn(move || {
             let mut retry_delay: Option<Duration> = None;
-            let mut had_error = false;
 
             loop {
                 let (should_shutdown, was_pending) = {
@@ -257,14 +273,13 @@ impl FlushCoordinator {
                     match flusher.flush_now(&session, false) {
                         Ok(()) => {
                             retry_delay = None;
-                            if had_error {
-                                had_error = false;
+                            if flusher.had_error.swap(false, Ordering::SeqCst) {
                                 on_error(None);
                             }
                         }
                         Err(err) => {
                             eprintln!("encrypted vault flush failed: {err}");
-                            had_error = true;
+                            flusher.had_error.store(true, Ordering::SeqCst);
                             on_error(Some(err));
                             if !should_shutdown {
                                 retry_delay = Some(retry_delay.map_or(
@@ -439,6 +454,57 @@ mod tests {
 
         let raw = fs::read(&db_path).unwrap();
         let _ = crypto::decrypt_bytes_with_key(&raw, "retry-test-pass").unwrap();
+
+        flusher.shutdown();
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn synchronous_flush_error_is_cleared_when_worker_recovers() {
+        use std::sync::mpsc;
+
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_sync_flush_recovery_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("sync-recovery-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "sync-recovery-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+        // Synchronous flush fails before worker starts.
+        assert!(flusher.flush_now(&session, false).is_err());
+
+        // Storage recovers before the worker's first attempt.
+        fs::create_dir_all(&base_dir).unwrap();
+        let (tx, rx) = mpsc::channel();
+        flusher.spawn_worker_with_delays(
+            Arc::clone(&session),
+            Duration::from_millis(10),
+            Duration::from_millis(20),
+            Duration::from_millis(80),
+            move |status| {
+                let _ = tx.send(status);
+            },
+        );
+
+        let status = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(status.is_none(), "expected recovery event after sync error");
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "sync-recovery-pass").unwrap();
 
         flusher.shutdown();
         let _ = fs::remove_dir_all(&base_dir);

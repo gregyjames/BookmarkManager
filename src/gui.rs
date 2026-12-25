@@ -982,6 +982,7 @@ pub fn launch_gui(db_path: Option<String>) {
                     && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
                 {
                     eprintln!("encrypted vault flush failed on close: {err}");
+                    flusher_for_exit.record_flush_error();
                     api.prevent_close();
                     prompt_discard_on_flush_error(
                         app,
@@ -996,6 +997,7 @@ pub fn launch_gui(db_path: Option<String>) {
                     && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
                 {
                     eprintln!("encrypted vault flush failed on exit request: {err}");
+                    flusher_for_exit.record_flush_error();
                     api.prevent_exit();
                     prompt_discard_on_flush_error(
                         app,
