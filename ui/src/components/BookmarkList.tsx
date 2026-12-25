@@ -1,0 +1,187 @@
+import { createEffect, createSelector, createSignal, For, Show } from "solid-js";
+import {
+  clearFilters,
+  importViaDialog,
+  openUrl,
+  resetDeleteConfirm,
+  setState,
+  setStatus,
+  state,
+  toggleTagFilter,
+} from "../store";
+import type { BookmarkRow } from "../types";
+import { formatDate, monogramChar, resolveBookmarkIconSrc } from "../utils";
+import { Icon } from "./Icon";
+
+function RowIcon(props: { bm: BookmarkRow }) {
+  const [failed, setFailed] = createSignal(false);
+  const src = () => resolveBookmarkIconSrc(props.bm, state.dbGeneration);
+
+  createEffect(() => {
+    src();
+    setFailed(false);
+  });
+
+  return (
+    <Show
+      when={src() && !failed()}
+      fallback={<span class="bm-monogram">{monogramChar(props.bm.domain, props.bm.title)}</span>}
+    >
+      <img
+        class="bm-favicon"
+        src={src() ?? ""}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    </Show>
+  );
+}
+
+export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) {
+  const isSelected = createSelector(() => state.selectedIndex);
+
+  const sublineOf = (bm: BookmarkRow) => {
+    const parts: string[] = [];
+    if (bm.domain) parts.push(bm.domain);
+    if (bm.folderPath) parts.push(bm.folderPath);
+    const added = formatDate(bm.dateAdded);
+    if (added) parts.push(added);
+    return parts.join(" · ");
+  };
+
+  return (
+    <div
+      ref={props.listRef}
+      id="list-container"
+      class="bookmark-list"
+      role="listbox"
+      aria-label="Bookmarks"
+    >
+      <Show
+        when={state.bookmarks.length > 0}
+        fallback={
+          <div class="empty-state">
+            <div class="empty-emblem">
+              <Icon id={state.totalCount === 0 ? "ic-bookmark" : "ic-search"} class="ico ico-lg" />
+            </div>
+            <h3 class="empty-title">
+              {state.totalCount === 0 ? "Your archive is empty" : "No matching bookmarks"}
+            </h3>
+            <p class="empty-subtitle">
+              {state.totalCount === 0
+                ? "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window."
+                : "Try adjusting your search query or clearing the active filters."}
+            </p>
+            <button
+              type="button"
+              class={state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"}
+              onClick={() => {
+                if (state.totalCount === 0) {
+                  void importViaDialog();
+                } else {
+                  clearFilters();
+                }
+              }}
+            >
+              {state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
+            </button>
+          </div>
+        }
+      >
+        <For each={state.bookmarks}>
+          {(bm, ix) => (
+            <div
+              class="bm-row"
+              classList={{ selected: isSelected(ix()) }}
+              role="option"
+              tabIndex={0}
+              aria-selected={isSelected(ix())}
+              draggable={true}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void openUrl(bm.url);
+                }
+              }}
+              onDragStart={(e) => {
+                setState({ draggingBookmarkId: bm.id, draggingFolderId: null });
+                if (e.dataTransfer) {
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("application/x-bookmarks-item", String(bm.id));
+                }
+              }}
+              onDragEnd={() => setState("draggingBookmarkId", null)}
+              onClick={() => {
+                const idx = ix();
+                if (state.selectedIndex === idx && state.inspectorMode === "edit") {
+                  setState("inspectorMode", "closed");
+                } else {
+                  if (state.selectedIndex !== idx) resetDeleteConfirm();
+                  setState({ selectedIndex: idx, inspectorMode: "edit" });
+                }
+                setState({ iconPopoverOpen: false, coverPopoverOpen: false });
+              }}
+              onDblClick={() => void openUrl(bm.url)}
+            >
+              <div class="bm-main">
+                <RowIcon bm={bm} />
+                <div class="bm-row-text">
+                  <span class="bm-title">{bm.title.trim() || bm.url}</span>
+                  <span class="bm-subline">{sublineOf(bm)}</span>
+                </div>
+              </div>
+
+              <div class="bm-meta">
+                <For each={bm.tags.slice(0, 3)}>
+                  {(tag) => (
+                    <button
+                      type="button"
+                      class="chip-btn tag-chip"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTagFilter(tag);
+                      }}
+                    >
+                      {tag}
+                    </button>
+                  )}
+                </For>
+
+                <div class="bm-quick-actions">
+                  <button
+                    type="button"
+                    class="quick-act-btn"
+                    title="Copy URL"
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      try {
+                        await navigator.clipboard.writeText(bm.url);
+                        setStatus(`Copied ${bm.domain || "URL"}`);
+                      } catch (err) {
+                        setStatus(`Copy failed: ${err}`);
+                      }
+                    }}
+                  >
+                    <Icon id="ic-copy" class="ico ico-sm" />
+                  </button>
+                  <button
+                    type="button"
+                    class="quick-act-btn"
+                    title="Open link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openUrl(bm.url);
+                    }}
+                  >
+                    <Icon id="ic-external" class="ico ico-sm" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </For>
+      </Show>
+    </div>
+  );
+}

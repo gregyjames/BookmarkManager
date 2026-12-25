@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:ui": "bun run scripts/build-ui.ts",
+    "build:ui": "vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check ui/src ui/styles ui/styles.css scripts",
-    "lint:fix": "biome check --write ui/src ui/styles ui/styles.css scripts",
+    "lint": "biome check ui/src ui/styles ui/styles.css vite.config.ts",
+    "lint:fix": "biome check --write ui/src ui/styles ui/styles.css vite.config.ts",
     "test": "bun test",
     "check": "bun run lint && bun run typecheck && bun test && bun run build:ui"
   },
@@ -14,9 +14,12 @@
     "@biomejs/biome": "^2.6.12",
     "@types/bun": "^1.5.0",
     "@types/three": "^0.188.0",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-solid": "^2.11.17"
   },
   "dependencies": {
+    "solid-js": "^1.9",
     "three": "^0.188.0"
   }
 }
