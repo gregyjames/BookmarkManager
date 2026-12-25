@@ -2,8 +2,8 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
-use argon2::Argon2;
-use chacha20poly1305::aead::{Aead, KeyInit};
+use argon2::{Algorithm, Argon2, Params, Version};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -16,9 +16,30 @@ use crate::error::AppError;
 
 const MAGIC_V1: &[u8; 8] = b"BMKENC01";
 const MAGIC_V2: &[u8; 8] = b"BMKENC02";
+const MAGIC_V3: &[u8; 8] = b"BMKENC03";
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
-const HEADER_LEN: usize = MAGIC_V2.len() + SALT_LEN + NONCE_LEN;
+const HEADER_LEN: usize = MAGIC_V3.len() + SALT_LEN + NONCE_LEN;
+
+// Pinned to argon2 0.6's current defaults so future crate upgrades cannot
+// silently change KDF parameters and break existing encrypted vaults.
+const ARGON2_M_COST_KIB: u32 = 19 * 1024;
+const ARGON2_T_COST: u32 = 2;
+const ARGON2_P_COST: u32 = 1;
+const KEY_LEN: usize = 32;
+
+fn argon2_kdf() -> Result<Argon2<'static>, AppError> {
+    let params = Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, Some(KEY_LEN))
+        .map_err(|e| AppError::InvalidInput(format!("Invalid KDF parameters: {e}")))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormatVersion {
+    V1,
+    V2,
+    V3,
+}
 
 pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     if !path.exists() {
@@ -27,12 +48,12 @@ pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     let mut file = File::open(path)?;
     let mut buf = [0u8; 8];
     let n = file.read(&mut buf)?;
-    Ok(n == MAGIC_V2.len() && (&buf == MAGIC_V2 || &buf == MAGIC_V1))
+    Ok(n == MAGIC_V3.len() && (&buf == MAGIC_V3 || &buf == MAGIC_V2 || &buf == MAGIC_V1))
 }
 
 pub struct DerivedKey {
     salt: [u8; SALT_LEN],
-    key: Zeroizing<[u8; 32]>,
+    key: Zeroizing<[u8; KEY_LEN]>,
 }
 
 impl DerivedKey {
@@ -49,8 +70,8 @@ impl DerivedKey {
     }
 
     pub fn derive_with_salt(passphrase: &str, salt: [u8; SALT_LEN]) -> Result<Self, AppError> {
-        let mut key = Zeroizing::new([0u8; 32]);
-        Argon2::default()
+        let mut key = Zeroizing::new([0u8; KEY_LEN]);
+        argon2_kdf()?
             .hash_password_into(passphrase.as_bytes(), &salt, key.as_mut())
             .map_err(|e| AppError::InvalidInput(format!("Key derivation failed: {e}")))?;
         Ok(Self { salt, key })
@@ -80,16 +101,27 @@ pub fn encrypt_bytes_with_key(
             .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?,
     );
 
+    let mut header = [0u8; HEADER_LEN];
+    let salt_start = MAGIC_V3.len();
+    let nonce_start = salt_start + SALT_LEN;
+    header[..salt_start].copy_from_slice(MAGIC_V3);
+    header[salt_start..nonce_start].copy_from_slice(&derived.salt);
+    header[nonce_start..HEADER_LEN].copy_from_slice(&nonce_bytes);
+
     let cipher = XChaCha20Poly1305::new((&*derived.key).into());
     let nonce = XNonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(&nonce, compressed.as_slice())
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: compressed.as_slice(),
+                aad: &header,
+            },
+        )
         .map_err(|_| AppError::InvalidInput("Encryption failed.".to_string()))?;
 
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
-    out.extend_from_slice(MAGIC_V2);
-    out.extend_from_slice(&derived.salt);
-    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&header);
     out.extend_from_slice(&ciphertext);
     Ok(out)
 }
@@ -109,38 +141,52 @@ pub fn decrypt_bytes_with_key(
             "File is not a valid encrypted bookmarks database.".to_string(),
         ));
     }
-    let magic = &data[..MAGIC_V2.len()];
-    let is_v2 = magic == MAGIC_V2;
-    let is_v1 = magic == MAGIC_V1;
-    if !is_v2 && !is_v1 {
+    let header = &data[..HEADER_LEN];
+    let magic = &header[..MAGIC_V3.len()];
+    let version = if magic == MAGIC_V3 {
+        FormatVersion::V3
+    } else if magic == MAGIC_V2 {
+        FormatVersion::V2
+    } else if magic == MAGIC_V1 {
+        FormatVersion::V1
+    } else {
         return Err(AppError::InvalidInput(
             "File is not a valid encrypted bookmarks database.".to_string(),
         ));
-    }
+    };
     let mut salt = [0u8; SALT_LEN];
-    salt.copy_from_slice(&data[MAGIC_V2.len()..MAGIC_V2.len() + SALT_LEN]);
-    let nonce_start = MAGIC_V2.len() + SALT_LEN;
-    let nonce = XNonce::try_from(&data[nonce_start..HEADER_LEN])
+    let salt_start = MAGIC_V3.len();
+    let nonce_start = salt_start + SALT_LEN;
+    salt.copy_from_slice(&header[salt_start..nonce_start]);
+    let nonce = XNonce::try_from(&header[nonce_start..HEADER_LEN])
         .map_err(|_| AppError::InvalidInput("Invalid nonce length.".to_string()))?;
     let ciphertext = &data[HEADER_LEN..];
 
     let derived = DerivedKey::derive_with_salt(passphrase, salt)?;
     let cipher = XChaCha20Poly1305::new((&*derived.key).into());
-    let decrypted = Zeroizing::new(
-        cipher
-            .decrypt(&nonce, ciphertext)
-            .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))?,
-    );
+    let decrypted_bytes = match version {
+        FormatVersion::V3 => cipher.decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad: header,
+            },
+        ),
+        FormatVersion::V2 | FormatVersion::V1 => cipher.decrypt(&nonce, ciphertext),
+    }
+    .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))?;
+    let decrypted = Zeroizing::new(decrypted_bytes);
 
-    if is_v2 {
-        let mut decoder = ZlibDecoder::new(Cursor::new(decrypted.as_slice()));
-        let mut plaintext = Zeroizing::new(Vec::new());
-        decoder
-            .read_to_end(&mut plaintext)
-            .map_err(|e| AppError::InvalidInput(format!("Decompression failed: {e}")))?;
-        Ok((plaintext, derived))
-    } else {
-        Ok((decrypted, derived))
+    match version {
+        FormatVersion::V3 | FormatVersion::V2 => {
+            let mut decoder = ZlibDecoder::new(Cursor::new(decrypted.as_slice()));
+            let mut plaintext = Zeroizing::new(Vec::new());
+            decoder
+                .read_to_end(&mut plaintext)
+                .map_err(|e| AppError::InvalidInput(format!("Decompression failed: {e}")))?;
+            Ok((plaintext, derived))
+        }
+        FormatVersion::V1 => Ok((decrypted, derived)),
     }
 }
 
@@ -230,10 +276,64 @@ mod tests {
     fn encrypt_and_decrypt_roundtrip() {
         let msg = b"hello bookmarks secret";
         let enc = encrypt_bytes(msg, "correct horse battery staple").unwrap();
-        assert_eq!(&enc[..MAGIC_V2.len()], MAGIC_V2);
+        assert_eq!(&enc[..MAGIC_V3.len()], MAGIC_V3);
         assert_ne!(&enc[HEADER_LEN..], msg);
         let dec = decrypt_bytes(&enc, "correct horse battery staple").unwrap();
         assert_eq!(dec, msg);
+    }
+
+    #[test]
+    fn decrypt_supports_legacy_v2_compressed_without_aad() {
+        let msg = b"legacy v2 compressed bookmarks payload";
+        let passphrase = "legacy-v2-password";
+        let salt = [9u8; SALT_LEN];
+        let nonce_bytes = [5u8; NONCE_LEN];
+        let derived = DerivedKey::derive_with_salt(passphrase, salt).unwrap();
+
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(msg).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let cipher = XChaCha20Poly1305::new((&*derived.key).into());
+        let ct = cipher
+            .encrypt(&XNonce::from(nonce_bytes), compressed.as_slice())
+            .unwrap();
+        let mut legacy = Vec::with_capacity(HEADER_LEN + ct.len());
+        legacy.extend_from_slice(MAGIC_V2);
+        legacy.extend_from_slice(&salt);
+        legacy.extend_from_slice(&nonce_bytes);
+        legacy.extend_from_slice(&ct);
+
+        let dec = decrypt_bytes(&legacy, passphrase).unwrap();
+        assert_eq!(dec, msg);
+    }
+
+    #[test]
+    fn decrypt_v3_rejects_header_downgrade_or_tampering() {
+        let passphrase = "header-aad-password";
+        let enc = encrypt_bytes(b"secret payload", passphrase).unwrap();
+
+        // Downgrading the magic header from BMKENC03 to BMKENC02 must fail.
+        let mut downgraded = enc.clone();
+        downgraded[..MAGIC_V2.len()].copy_from_slice(MAGIC_V2);
+        assert!(decrypt_bytes(&downgraded, passphrase).is_err());
+
+        // Flipping a salt byte in the header must fail AEAD verification.
+        let mut tampered_salt = enc;
+        tampered_salt[MAGIC_V3.len()] ^= 0x01;
+        assert!(decrypt_bytes(&tampered_salt, passphrase).is_err());
+    }
+
+    #[test]
+    fn pinned_argon2_matches_current_default() {
+        let passphrase = "compat-check-passphrase";
+        let salt = [42u8; SALT_LEN];
+        let pinned = DerivedKey::derive_with_salt(passphrase, salt).unwrap();
+        let mut default_key = [0u8; KEY_LEN];
+        Argon2::default()
+            .hash_password_into(passphrase.as_bytes(), &salt, &mut default_key)
+            .unwrap();
+        assert_eq!(*pinned.key, default_key);
     }
 
     #[test]
