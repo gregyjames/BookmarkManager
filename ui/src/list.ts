@@ -121,6 +121,21 @@ export function renderStageHeader(): void {
   }
 }
 
+export function syncSelection(cb: ListCallbacks): void {
+  els.btnInspect.setAttribute("aria-pressed", String(state.inspectorMode === "edit"));
+  const prev = els.listContainer.querySelector<HTMLElement>(".bm-row.selected");
+  const next = els.listContainer.children[state.selectedIndex];
+  if (prev && prev !== next) {
+    prev.classList.remove("selected");
+    prev.setAttribute("aria-selected", "false");
+  }
+  if (next?.classList.contains("bm-row")) {
+    next.classList.add("selected");
+    next.setAttribute("aria-selected", "true");
+  }
+  cb.renderInspector();
+}
+
 export function renderMain(cb: ListCallbacks): void {
   renderStageHeader();
   renderLensBar(cb);
@@ -261,7 +276,7 @@ export function renderMain(cb: ListCallbacks): void {
       }
       state.iconPopoverOpen = false;
       state.coverPopoverOpen = false;
-      renderMain(cb);
+      syncSelection(cb);
     });
     row.addEventListener("dblclick", () => {
       void cb.openUrl(bm.url);

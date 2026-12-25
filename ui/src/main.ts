@@ -4,7 +4,7 @@ import {
   openCreateMode,
   renderInspector,
 } from "./inspector";
-import { type ListCallbacks, renderMain } from "./list";
+import { type ListCallbacks, renderMain, syncSelection } from "./list";
 import { initSidebarListeners, renderSidebar, type SidebarCallbacks } from "./sidebar";
 import {
   clampSelection,
@@ -105,7 +105,7 @@ async function reloadAll(): Promise<void> {
 
 const inspectorCb: InspectorCallbacks = {
   reloadAll,
-  renderMain: () => renderMain(listCb),
+  syncSelection: () => syncSelection(listCb),
   openUrl,
   copySelectedUrl,
 };
@@ -180,7 +180,7 @@ document.addEventListener("keydown", (e) => {
       document.activeElement.blur();
     } else if (state.inspectorMode === "create") {
       state.inspectorMode = "closed";
-      renderMain(listCb);
+      syncSelection(listCb);
     } else {
       clearFilters();
     }
@@ -193,7 +193,7 @@ document.addEventListener("keydown", (e) => {
     if (state.bookmarks.length > 0) {
       resetDeleteConfirm();
       state.selectedIndex = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
-      renderMain(listCb);
+      syncSelection(listCb);
       els.listContainer.children[state.selectedIndex]?.scrollIntoView({ block: "nearest" });
     }
   } else if (e.key === "ArrowUp" || e.key === "k") {
@@ -201,7 +201,7 @@ document.addEventListener("keydown", (e) => {
     if (state.bookmarks.length > 0) {
       resetDeleteConfirm();
       state.selectedIndex = Math.max(state.selectedIndex - 1, 0);
-      renderMain(listCb);
+      syncSelection(listCb);
       els.listContainer.children[state.selectedIndex]?.scrollIntoView({ block: "nearest" });
     }
   } else if (e.key === "Enter") {
@@ -212,7 +212,7 @@ document.addEventListener("keydown", (e) => {
     state.inspectorMode = state.inspectorMode === "edit" ? "closed" : "edit";
     state.iconPopoverOpen = false;
     resetDeleteConfirm();
-    renderMain(listCb);
+    syncSelection(listCb);
   } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {
     void copySelectedUrl();
   }

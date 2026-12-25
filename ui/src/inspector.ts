@@ -5,7 +5,7 @@ import { allFolderPaths, domainFromUrl, formatDate, monogramChar, svgIcon } from
 
 export interface InspectorCallbacks {
   reloadAll: () => Promise<void>;
-  renderMain: () => void;
+  syncSelection: () => void;
   openUrl: (url: string) => Promise<void>;
   copySelectedUrl: () => Promise<void>;
 }
@@ -256,7 +256,7 @@ export function openCreateMode(cb: InspectorCallbacks): void {
     thumbnailUri: null,
     tags: [],
   };
-  cb.renderMain();
+  cb.syncSelection();
   els.inspUrl.focus();
 }
 
@@ -284,7 +284,7 @@ export async function saveCreate(cb: InspectorCallbacks): Promise<void> {
     await cb.reloadAll();
     const idx = state.bookmarks.findIndex((b) => b.id === newId);
     if (idx >= 0) state.selectedIndex = idx;
-    cb.renderMain();
+    cb.syncSelection();
 
     if (!hadThumbnail) {
       tauri
@@ -336,7 +336,7 @@ export function initInspectorListeners(cb: InspectorCallbacks): void {
     state.iconPopoverOpen = false;
     state.coverPopoverOpen = false;
     resetDeleteConfirm();
-    cb.renderMain();
+    cb.syncSelection();
   });
 
   els.btnCloseInspector.addEventListener("click", () => {
@@ -344,7 +344,7 @@ export function initInspectorListeners(cb: InspectorCallbacks): void {
     state.iconPopoverOpen = false;
     state.coverPopoverOpen = false;
     resetDeleteConfirm();
-    cb.renderMain();
+    cb.syncSelection();
   });
 
   els.iconSwatch.addEventListener("click", () => {
@@ -558,7 +558,7 @@ export function initInspectorListeners(cb: InspectorCallbacks): void {
   els.btnCancelCreate.addEventListener("click", () => {
     state.inspectorMode = "closed";
     state.iconPopoverOpen = false;
-    cb.renderMain();
+    cb.syncSelection();
   });
   els.btnSaveCreate.addEventListener("click", () => {
     void saveCreate(cb);
