@@ -43,9 +43,13 @@ jobs:
         with:
           shared-key: "evermark"
 
+      - name: Setup Task
+        if: matrix.os == 'macos-latest'
+        uses: arduino/setup-task@v2
+
       - name: Package browser extensions
         if: matrix.os == 'macos-latest'
-        run: ./extension/package.sh
+        run: task ext:package
 
       - name: Build app and upload release assets
         uses: tauri-apps/tauri-action@v0

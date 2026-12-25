@@ -17,14 +17,14 @@ A cross-browser Manifest V3 extension (Firefox, Chrome, Chromium, Brave, Edge) t
 
 ### Chrome / Chromium / Brave / Edge
 Chrome MV3 requires `background.service_worker` instead of `background.scripts`. Use the pre-built Chrome package:
-1. Run `./extension/package.sh` (or download `evermark-chrome-extension.zip` from GitHub Releases) and unzip `evermark-chrome-extension.zip`.
+1. Run `task ext:package` (or download `evermark-chrome-extension.zip` from GitHub Releases) and unzip `evermark-chrome-extension.zip`.
 2. Start the Evermark desktop app (`cargo run`).
 3. Open `chrome://extensions` and enable **Developer mode**.
 4. Click **Load unpacked** and select the unzipped folder.
 5. Click **Token** in the desktop app sidebar footer, open the extension popup, paste the token, and click **Save & connect**.
 
 ## Packaging
-Run `./extension/package.sh` from the repository root to build both archives:
+Run `task ext:package` from the repository root to build both archives (or `task ext:firefox` / `task ext:chrome` individually):
 - `evermark-firefox-extension.zip` (Firefox MV3)
 - `evermark-chrome-extension.zip` (Chrome / Chromium MV3 with `service_worker` manifest)
 
