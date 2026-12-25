@@ -376,6 +376,15 @@ fn get_overview(state: State<'_, AppState>) -> Result<OverviewData, String> {
 }
 
 #[tauri::command]
+fn get_bookmark_thumbnail(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+) -> Result<Option<String>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::get_bookmark_thumbnail(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn query_bookmarks(
     state: State<'_, AppState>,
     filter: BookmarkFilter,
@@ -761,6 +770,7 @@ pub fn launch_gui(db_path: Option<String>) {
             change_passphrase,
             get_overview,
             query_bookmarks,
+            get_bookmark_thumbnail,
             pick_and_import_firefox_json,
             import_firefox_json_content,
             pick_and_import_bookmarks,

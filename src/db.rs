@@ -58,7 +58,7 @@ pub struct BookmarkRow {
     pub domain: String,
     pub icon_id: Option<i64>,
     pub icon_uri: Option<String>,
-    pub thumbnail_uri: Option<String>,
+    pub has_thumbnail: bool,
     pub date_added: Option<i64>,
     pub last_modified: Option<i64>,
     pub tags: Vec<String>,
@@ -781,26 +781,23 @@ pub fn query_bookmarks(
     let folder_sql: String;
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
         }
         CollectionFilter::Unfiled => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.folder_id IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
              ORDER BY b.position ASC, b.id ASC"
         }
@@ -817,20 +814,18 @@ pub fn query_bookmarks(
                 .collect::<Vec<_>>()
                 .join(",");
             folder_sql = format!(
-                "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+                "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
                  FROM bookmarks b
                  LEFT JOIN icons i ON i.id = b.icon_id
-                 LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
                  WHERE b.folder_id IN ({ids_csv})
                  ORDER BY b.position ASC, b.id ASC"
             );
             &folder_sql
         }
         CollectionFilter::All => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              ORDER BY b.position ASC, b.id ASC"
         }
     };
@@ -886,7 +881,7 @@ pub fn query_bookmarks(
         let url: String = row.get(3)?;
         let icon_id: Option<i64> = row.get(4)?;
         let icon_url: Option<String> = row.get(5)?;
-        let thumbnail_uri: Option<String> = row.get(6)?;
+        let has_thumbnail: bool = row.get(6)?;
         let date_added: Option<i64> = row.get(7)?;
         let last_modified: Option<i64> = row.get(8)?;
         Ok((
@@ -896,7 +891,7 @@ pub fn query_bookmarks(
             url,
             icon_id,
             icon_url,
-            thumbnail_uri,
+            has_thumbnail,
             date_added,
             last_modified,
         ))
@@ -911,7 +906,7 @@ pub fn query_bookmarks(
             url,
             icon_id,
             icon_url,
-            thumbnail_uri,
+            has_thumbnail,
             date_added,
             last_modified,
         ) = row?;
@@ -969,7 +964,7 @@ pub fn query_bookmarks(
             domain,
             icon_id,
             icon_uri: icon_url,
-            thumbnail_uri,
+            has_thumbnail,
             date_added,
             last_modified,
             tags,
@@ -1252,12 +1247,12 @@ fn load_bookmark_row(
         String,
         Option<i64>,
         Option<String>,
-        Option<String>,
+        bool,
         Option<i64>,
         Option<i64>,
     ),
 ) -> Result<BookmarkRow, AppError> {
-    let (id, folder_id, title, url, icon_id, icon_uri, thumbnail_uri, date_added, last_modified) =
+    let (id, folder_id, title, url, icon_id, icon_uri, has_thumbnail, date_added, last_modified) =
         row;
     let mut tags_stmt = conn.prepare(
         "SELECT t.name
@@ -1290,7 +1285,7 @@ fn load_bookmark_row(
         domain,
         icon_id,
         icon_uri,
-        thumbnail_uri,
+        has_thumbnail,
         date_added,
         last_modified,
         tags,
@@ -1306,10 +1301,9 @@ pub fn find_bookmark_by_url(
     };
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.url = ?1",
             [&valid_url],
             |row| {
@@ -1336,10 +1330,9 @@ pub fn find_bookmark_by_url(
 pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<BookmarkRow>, AppError> {
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.id = ?1",
             [id],
             |row| {
@@ -1729,8 +1722,9 @@ mod tests {
         assert_eq!(b1_row.url, "https://www.rust-lang.org/learn");
         assert_eq!(b1_row.folder_id, Some(root_id));
         assert_eq!(b1_row.icon_uri.as_deref(), Some("data:image/png;base64,abc"));
+        assert!(b1_row.has_thumbnail);
         assert_eq!(
-            b1_row.thumbnail_uri.as_deref(),
+            get_bookmark_thumbnail(&conn, bm1).unwrap().as_deref(),
             Some("https://i.ytimg.com/vi/abc/hqdefault.jpg")
         );
         assert_eq!(b1_row.tags, vec!["rust"]);
@@ -2317,8 +2311,9 @@ mod tests {
         assert_eq!(one.icon_uri, None);
         let (one_mime, one_bytes) = get_icon_by_id(&conn, one_icon_id).unwrap().unwrap();
         assert_eq!(favicon::format_data_uri(&one_mime, &one_bytes), data_uri);
+        assert!(one.has_thumbnail);
         assert_eq!(
-            one.thumbnail_uri.as_deref(),
+            get_bookmark_thumbnail(&conn, one.id).unwrap().as_deref(),
             Some("https://cdn.example.com/cover.jpg")
         );
         assert_eq!(one.tags, vec!["alpha"]);
@@ -2326,8 +2321,9 @@ mod tests {
             two.icon_uri.as_deref(),
             Some("https://example.com/favicon.ico")
         );
+        assert!(two.has_thumbnail);
         assert_eq!(
-            two.thumbnail_uri.as_deref(),
+            get_bookmark_thumbnail(&conn, two.id).unwrap().as_deref(),
             Some("https://cdn.example.com/cover.jpg")
         );
     }

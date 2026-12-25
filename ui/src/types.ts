@@ -35,7 +35,7 @@ export interface BookmarkRow {
   domain: string;
   iconId: number | null;
   iconUri: string | null;
-  thumbnailUri: string | null;
+  hasThumbnail: boolean;
   dateAdded: number | null;
   lastModified: number | null;
   tags: string[];
