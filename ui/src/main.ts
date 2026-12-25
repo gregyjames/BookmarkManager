@@ -121,9 +121,14 @@ async function refreshOverview(): Promise<void> {
 async function reloadAll(): Promise<void> {
   state.dbGeneration += 1;
   clearThumbnailCache();
-  await loadOverview();
-  await refreshBookmarks();
+  cancelSearchDebounce();
+  const seq = ++refreshSeq;
+  const [, rows] = await Promise.all([loadOverview(), tauri.queryBookmarks(state.filter)]);
+  if (seq !== refreshSeq) return;
+  state.bookmarks = rows;
+  clampSelection();
   renderSidebar(sidebarCb);
+  renderMain(listCb);
 }
 
 const inspectorCb: InspectorCallbacks = {
