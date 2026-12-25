@@ -104,20 +104,23 @@ export function App() {
       }
       if (inInput) return;
 
+      const scrollRowIntoView = (index: number) => {
+        if (!listContainerRef) return;
+        const target = computeScrollTopForIndex(
+          index,
+          listContainerRef.scrollTop,
+          listContainerRef.clientHeight,
+        );
+        if (target != null) listContainerRef.scrollTop = target;
+      };
+
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         if (state.bookmarks.length > 0) {
           resetDeleteConfirm();
           const next = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
           setState("selectedIndex", next);
-          if (listContainerRef) {
-            const target = computeScrollTopForIndex(
-              next,
-              listContainerRef.scrollTop,
-              listContainerRef.clientHeight,
-            );
-            if (target != null) listContainerRef.scrollTop = target;
-          }
+          scrollRowIntoView(next);
         }
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
@@ -125,14 +128,7 @@ export function App() {
           resetDeleteConfirm();
           const next = Math.max(state.selectedIndex - 1, 0);
           setState("selectedIndex", next);
-          if (listContainerRef) {
-            const target = computeScrollTopForIndex(
-              next,
-              listContainerRef.scrollTop,
-              listContainerRef.clientHeight,
-            );
-            if (target != null) listContainerRef.scrollTop = target;
-          }
+          scrollRowIntoView(next);
         }
       } else if (e.key === "Enter") {
         const bm = selectedBookmark();
