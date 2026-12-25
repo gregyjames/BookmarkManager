@@ -442,6 +442,7 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
     if passphrase.is_empty() {
         return Err("Passphrase cannot be empty.".to_string());
     }
+    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let plaintext = {
         let conn = match &mut session.mode {
@@ -467,13 +468,19 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
         passphrase,
         derived_key,
     };
-    crypto::atomic_write(Path::new(&session.path), &encrypted).map_err(|e| e.to_string())?;
+    let path = session.path.clone();
+    crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
+    let new_epoch = session.advance_epoch();
+    io_guard.min_epoch = new_epoch;
+    io_guard.last_path = path;
+    io_guard.last_generation = session.dirty_gen;
     Ok(session.info())
 }
 
 #[tauri::command]
 fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
     let passphrase = Zeroizing::new(passphrase);
+    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let path = session.path.clone();
     let plaintext = match &mut session.mode {
@@ -502,7 +509,10 @@ fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
     let conn = Connection::open(&path).map_err(|e| format!("failed to reopen database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
     session.mode = DbMode::Plain { conn };
-    session.advance_epoch();
+    let new_epoch = session.advance_epoch();
+    io_guard.min_epoch = new_epoch;
+    io_guard.last_path = path;
+    io_guard.last_generation = session.dirty_gen;
     Ok(session.info())
 }
 
@@ -517,6 +527,7 @@ fn change_passphrase(
     }
     let current_passphrase = Zeroizing::new(current_passphrase);
     let new_passphrase = Zeroizing::new(new_passphrase);
+    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let path = session.path.clone();
     match &mut session.mode {
@@ -552,6 +563,10 @@ fn change_passphrase(
             return Err("Database is not encrypted.".to_string());
         }
     }
+    let new_epoch = session.advance_epoch();
+    io_guard.min_epoch = new_epoch;
+    io_guard.last_path = path;
+    io_guard.last_generation = session.dirty_gen;
     Ok(session.info())
 }
 
