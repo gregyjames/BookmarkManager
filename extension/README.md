@@ -16,10 +16,17 @@ A cross-browser Manifest V3 extension (Firefox, Chrome, Chromium, Brave, Edge) t
 5. Click the extension toolbar icon (or press `Alt+Shift+B`), paste the token, and click **Save & connect**.
 
 ### Chrome / Chromium / Brave / Edge
-1. Start the Evermark desktop app (`cargo run`).
-2. Open `chrome://extensions` and enable **Developer mode**.
-3. Click **Load unpacked** and select the `extension/` folder.
-4. Click **Token** in the desktop app sidebar footer, open the extension popup, paste the token, and click **Save & connect**.
+Chrome MV3 requires `background.service_worker` instead of `background.scripts`. Use the pre-built Chrome package:
+1. Run `./extension/package.sh` (or download `evermark-chrome-extension.zip` from GitHub Releases) and unzip `evermark-chrome-extension.zip`.
+2. Start the Evermark desktop app (`cargo run`).
+3. Open `chrome://extensions` and enable **Developer mode**.
+4. Click **Load unpacked** and select the unzipped folder.
+5. Click **Token** in the desktop app sidebar footer, open the extension popup, paste the token, and click **Save & connect**.
+
+## Packaging
+Run `./extension/package.sh` from the repository root to build both archives:
+- `evermark-firefox-extension.zip` (Firefox MV3)
+- `evermark-chrome-extension.zip` (Chrome / Chromium MV3 with `service_worker` manifest)
 
 ## Security
 - The desktop bridge binds exclusively to `127.0.0.1:47821`.
