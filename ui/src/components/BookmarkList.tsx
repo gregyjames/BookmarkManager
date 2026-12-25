@@ -1,4 +1,14 @@
-import { createEffect, createSelector, createSignal, For, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSelector,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+} from "solid-js";
 import {
   clearFilters,
   importViaDialog,
@@ -10,7 +20,15 @@ import {
   toggleTagFilter,
 } from "../store";
 import type { BookmarkRow } from "../types";
-import { formatDate, monogramChar, resolveBookmarkIconSrc } from "../utils";
+import {
+  BOOKMARK_ROW_STRIDE,
+  computeMaxScrollTop,
+  computeVirtualTotalHeight,
+  computeVirtualWindow,
+  formatDate,
+  monogramChar,
+  resolveBookmarkIconSrc,
+} from "../utils";
 import { Icon } from "./Icon";
 
 function RowIcon(props: { bm: BookmarkRow }) {
@@ -39,7 +57,57 @@ function RowIcon(props: { bm: BookmarkRow }) {
 }
 
 export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) {
+  let containerEl: HTMLDivElement | undefined;
+  let scrollRaf: number | null = null;
+
+  const [scrollTop, setScrollTop] = createSignal(0);
+  const [viewportHeight, setViewportHeight] = createSignal(600);
+
   const isSelected = createSelector(() => state.selectedIndex);
+
+  const virtualWindow = createMemo(() =>
+    computeVirtualWindow(state.bookmarks.length, scrollTop(), viewportHeight()),
+  );
+
+  const visibleBookmarks = createMemo(() => {
+    const { start, end } = virtualWindow();
+    if (end < start) return [];
+    return state.bookmarks.slice(start, end + 1);
+  });
+
+  onMount(() => {
+    if (!containerEl) return;
+    setViewportHeight(containerEl.clientHeight || 600);
+    const observer = new ResizeObserver(() => {
+      const next = containerEl?.clientHeight;
+      if (next && next > 0) setViewportHeight(next);
+    });
+    observer.observe(containerEl);
+    onCleanup(() => {
+      observer.disconnect();
+      if (scrollRaf != null) cancelAnimationFrame(scrollRaf);
+    });
+  });
+
+  createEffect(() => {
+    const totalHeight = computeVirtualTotalHeight(state.bookmarks.length);
+    const maxScroll = computeMaxScrollTop(totalHeight, viewportHeight());
+    if (!containerEl) return;
+    if (containerEl.scrollTop > maxScroll) {
+      containerEl.scrollTop = maxScroll;
+    }
+    if (containerEl.scrollTop !== untrack(scrollTop)) {
+      setScrollTop(containerEl.scrollTop);
+    }
+  });
+
+  const handleScroll = () => {
+    if (scrollRaf != null) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = null;
+      if (containerEl) setScrollTop(containerEl.scrollTop);
+    });
+  };
 
   const sublineOf = (bm: BookmarkRow) => {
     const parts: string[] = [];
@@ -52,11 +120,15 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
 
   return (
     <div
-      ref={props.listRef}
+      ref={(el) => {
+        containerEl = el;
+        props.listRef?.(el);
+      }}
       id="list-container"
       class="bookmark-list"
       role="listbox"
       aria-label="Bookmarks"
+      onScroll={handleScroll}
     >
       <Show
         when={state.bookmarks.length > 0}
@@ -89,98 +161,111 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
           </div>
         }
       >
-        <For each={state.bookmarks}>
-          {(bm, ix) => (
-            <div
-              class="bm-row"
-              classList={{ selected: isSelected(ix()) }}
-              role="option"
-              tabIndex={0}
-              aria-selected={isSelected(ix())}
-              draggable={true}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void openUrl(bm.url);
-                }
-              }}
-              onDragStart={(e) => {
-                setState({ draggingBookmarkId: bm.id, draggingFolderId: null });
-                if (e.dataTransfer) {
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("application/x-bookmarks-item", String(bm.id));
-                }
-              }}
-              onDragEnd={() => setState("draggingBookmarkId", null)}
-              onClick={() => {
-                const idx = ix();
-                if (state.selectedIndex === idx && state.inspectorMode === "edit") {
-                  setState("inspectorMode", "closed");
-                } else {
-                  if (state.selectedIndex !== idx) resetDeleteConfirm();
-                  setState({ selectedIndex: idx, inspectorMode: "edit" });
-                }
-                setState({ iconPopoverOpen: false, coverPopoverOpen: false });
-              }}
-              onDblClick={() => void openUrl(bm.url)}
-            >
-              <div class="bm-main">
-                <RowIcon bm={bm} />
-                <div class="bm-row-text">
-                  <span class="bm-title">{bm.title.trim() || bm.url}</span>
-                  <span class="bm-subline">{sublineOf(bm)}</span>
-                </div>
-              </div>
-
-              <div class="bm-meta">
-                <For each={bm.tags.slice(0, 3)}>
-                  {(tag) => (
-                    <button
-                      type="button"
-                      class="chip-btn tag-chip"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleTagFilter(tag);
-                      }}
-                    >
-                      {tag}
-                    </button>
-                  )}
-                </For>
-
-                <div class="bm-quick-actions">
-                  <button
-                    type="button"
-                    class="quick-act-btn"
-                    title="Copy URL"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      try {
-                        await navigator.clipboard.writeText(bm.url);
-                        setStatus(`Copied ${bm.domain || "URL"}`);
-                      } catch (err) {
-                        setStatus(`Copy failed: ${err}`);
-                      }
-                    }}
-                  >
-                    <Icon id="ic-copy" class="ico ico-sm" />
-                  </button>
-                  <button
-                    type="button"
-                    class="quick-act-btn"
-                    title="Open link"
-                    onClick={(e) => {
-                      e.stopPropagation();
+        <div class="bookmark-list-viewport" style={{ height: `${virtualWindow().totalHeight}px` }}>
+          <For each={visibleBookmarks()}>
+            {(bm, localIdx) => {
+              const ix = () => virtualWindow().start + localIdx();
+              return (
+                <div
+                  class="bm-row"
+                  classList={{ selected: isSelected(ix()) }}
+                  style={{
+                    position: "absolute",
+                    top: `${ix() * BOOKMARK_ROW_STRIDE}px`,
+                    left: "0",
+                    right: "0",
+                  }}
+                  role="option"
+                  tabIndex={0}
+                  aria-selected={isSelected(ix())}
+                  aria-posinset={ix() + 1}
+                  aria-setsize={state.bookmarks.length}
+                  draggable={true}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
                       void openUrl(bm.url);
-                    }}
-                  >
-                    <Icon id="ic-external" class="ico ico-sm" />
-                  </button>
+                    }
+                  }}
+                  onDragStart={(e) => {
+                    setState({ draggingBookmarkId: bm.id, draggingFolderId: null });
+                    if (e.dataTransfer) {
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData("application/x-bookmarks-item", String(bm.id));
+                    }
+                  }}
+                  onDragEnd={() => setState("draggingBookmarkId", null)}
+                  onClick={() => {
+                    const idx = ix();
+                    if (state.selectedIndex === idx && state.inspectorMode === "edit") {
+                      setState("inspectorMode", "closed");
+                    } else {
+                      if (state.selectedIndex !== idx) resetDeleteConfirm();
+                      setState({ selectedIndex: idx, inspectorMode: "edit" });
+                    }
+                    setState({ iconPopoverOpen: false, coverPopoverOpen: false });
+                  }}
+                  onDblClick={() => void openUrl(bm.url)}
+                >
+                  <div class="bm-main">
+                    <RowIcon bm={bm} />
+                    <div class="bm-row-text">
+                      <span class="bm-title">{bm.title.trim() || bm.url}</span>
+                      <span class="bm-subline">{sublineOf(bm)}</span>
+                    </div>
+                  </div>
+
+                  <div class="bm-meta">
+                    <For each={bm.tags.slice(0, 3)}>
+                      {(tag) => (
+                        <button
+                          type="button"
+                          class="chip-btn tag-chip"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleTagFilter(tag);
+                          }}
+                        >
+                          {tag}
+                        </button>
+                      )}
+                    </For>
+
+                    <div class="bm-quick-actions">
+                      <button
+                        type="button"
+                        class="quick-act-btn"
+                        title="Copy URL"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          try {
+                            await navigator.clipboard.writeText(bm.url);
+                            setStatus(`Copied ${bm.domain || "URL"}`);
+                          } catch (err) {
+                            setStatus(`Copy failed: ${err}`);
+                          }
+                        }}
+                      >
+                        <Icon id="ic-copy" class="ico ico-sm" />
+                      </button>
+                      <button
+                        type="button"
+                        class="quick-act-btn"
+                        title="Open link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void openUrl(bm.url);
+                        }}
+                      >
+                        <Icon id="ic-external" class="ico ico-sm" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          )}
-        </For>
+              );
+            }}
+          </For>
+        </div>
       </Show>
     </div>
   );

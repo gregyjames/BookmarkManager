@@ -1,11 +1,12 @@
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::State;
-use tauri_plugin_dialog::DialogExt;
+use tauri::{Emitter, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
@@ -16,6 +17,7 @@ use crate::db::{
     UpdateBookmarkInput,
 };
 use crate::firefox::{self, ImportStats};
+use crate::flush::{FlushCoordinator, FlushSignal, FlushSnapshot, FlushStatusEvent};
 use crate::netscape::{self, ExportStats};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
@@ -36,10 +38,18 @@ pub(crate) enum DbMode {
 pub(crate) struct DbSession {
     path: String,
     mode: DbMode,
+    dirty_gen: u64,
+    flushed_gen: u64,
+    epoch: u64,
+    closing: bool,
+    flush_signal: Arc<FlushSignal>,
 }
 
 impl DbSession {
     pub(crate) fn conn_mut(&mut self) -> Result<&mut Connection, String> {
+        if self.closing {
+            return Err("Application is shutting down.".to_string());
+        }
         match &mut self.mode {
             DbMode::Unopened => Err("No database is open.".to_string()),
             DbMode::Plain { conn } | DbMode::EncryptedUnlocked { conn, .. } => Ok(conn),
@@ -47,15 +57,84 @@ impl DbSession {
         }
     }
 
-    pub(crate) fn flush_if_encrypted(&mut self) -> Result<(), String> {
-        if let DbMode::EncryptedUnlocked {
+    pub(crate) fn begin_shutdown(&mut self) {
+        self.closing = true;
+    }
+
+    pub(crate) fn cancel_shutdown(&mut self) {
+        self.closing = false;
+    }
+
+    pub(crate) fn has_pending_flush(&self) -> bool {
+        matches!(self.mode, DbMode::EncryptedUnlocked { .. }) && self.dirty_gen > self.flushed_gen
+    }
+
+    pub(crate) fn schedule_flush_if_encrypted(&mut self) {
+        if matches!(self.mode, DbMode::EncryptedUnlocked { .. }) {
+            self.dirty_gen += 1;
+            self.flush_signal.notify_dirty();
+        }
+    }
+
+    pub(crate) fn take_flush_snapshot(
+        &mut self,
+        force: bool,
+    ) -> Result<Option<FlushSnapshot>, String> {
+        let DbMode::EncryptedUnlocked {
             conn, derived_key, ..
         } = &mut self.mode
-        {
-            crypto::save_encrypted_connection_with_key(conn, Path::new(&self.path), derived_key)
-                .map_err(|e| e.to_string())?;
+        else {
+            return Ok(None);
+        };
+        if !force && self.dirty_gen <= self.flushed_gen {
+            return Ok(None);
         }
-        Ok(())
+        if force {
+            self.dirty_gen += 1;
+        }
+        let plaintext = crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?;
+        Ok(Some(FlushSnapshot {
+            path: self.path.clone(),
+            plaintext,
+            derived_key: derived_key.clone(),
+            generation: self.dirty_gen,
+            epoch: self.epoch,
+        }))
+    }
+
+    pub(crate) fn mark_flushed(&mut self, path: &str, generation: u64) {
+        if self.path == path && generation > self.flushed_gen {
+            self.flushed_gen = generation;
+        }
+    }
+
+    fn advance_epoch(&mut self) -> u64 {
+        self.epoch += 1;
+        self.flushed_gen = self.dirty_gen;
+        self.epoch
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_encrypted_for_test(
+        path: String,
+        conn: Connection,
+        passphrase: &str,
+        derived_key: crypto::DerivedKey,
+        flush_signal: Arc<FlushSignal>,
+    ) -> Self {
+        Self {
+            path,
+            mode: DbMode::EncryptedUnlocked {
+                conn,
+                passphrase: Zeroizing::new(passphrase.to_string()),
+                derived_key,
+            },
+            dirty_gen: 0,
+            flushed_gen: 0,
+            epoch: 1,
+            closing: false,
+            flush_signal,
+        }
     }
 
     pub(crate) fn info(&self) -> DbInfo {
@@ -86,6 +165,7 @@ impl DbSession {
 
 struct AppState {
     session: Arc<Mutex<DbSession>>,
+    flusher: FlushCoordinator,
     bridge_token: String,
 }
 
@@ -128,13 +208,34 @@ fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
     Ok(DbMode::Plain { conn })
 }
 
-fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, String> {
+fn open_and_swap(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+    path: &Path,
+) -> Result<DbInfo, String> {
     let mode = open_path_into_mode(path)?;
     let path_str = path.to_string_lossy().into_owned();
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    session.path = path_str;
-    session.mode = mode;
-    Ok(session.info())
+    let (info, clear_seq) =
+        state
+            .flusher
+            .with_io_and_session(&state.session, |io_guard, session| {
+                FlushCoordinator::flush_locked(io_guard, session)?;
+                session.path = path_str;
+                session.mode = mode;
+                let new_epoch = session.advance_epoch();
+                io_guard.fence_epoch(new_epoch);
+                let clear_seq = state.flusher.clear_recorded_failure();
+                Ok((session.info(), clear_seq))
+            })?;
+    let _ = app.emit(
+        "vault-flush-status",
+        FlushStatusEvent {
+            seq: clear_seq,
+            error: None,
+            recovered: false,
+        },
+    );
+    Ok(info)
 }
 
 #[derive(Serialize)]
@@ -154,12 +255,16 @@ fn get_db_info(state: State<'_, AppState>) -> Result<DbInfo, String> {
 }
 
 #[tauri::command]
-fn open_database_path(state: State<'_, AppState>, path: String) -> Result<DbInfo, String> {
+fn open_database_path(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DbInfo, String> {
     let p = Path::new(&path);
     if !p.exists() {
         return Err("Database file no longer exists.".to_string());
     }
-    open_and_swap(&state, p)
+    open_and_swap(&app, &state, p)
 }
 
 #[tauri::command]
@@ -179,7 +284,7 @@ async fn pick_and_open_database(
     let path = file_path
         .into_path()
         .map_err(|e| format!("invalid file path: {e}"))?;
-    open_and_swap(&state, &path).map(Some)
+    open_and_swap(&app, &state, &path).map(Some)
 }
 
 #[tauri::command]
@@ -202,20 +307,37 @@ async fn pick_and_create_database(
         .map_err(|e| format!("invalid file path: {e}"))?;
     let conn = Connection::open(&path).map_err(|e| format!("failed to create database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    session.path = path.to_string_lossy().into_owned();
-    session.mode = DbMode::Plain { conn };
-    Ok(Some(session.info()))
+    let (info, clear_seq) =
+        state
+            .flusher
+            .with_io_and_session(&state.session, |io_guard, session| {
+                FlushCoordinator::flush_locked(io_guard, session)?;
+                session.path = path.to_string_lossy().into_owned();
+                session.mode = DbMode::Plain { conn };
+                let new_epoch = session.advance_epoch();
+                io_guard.fence_epoch(new_epoch);
+                let clear_seq = state.flusher.clear_recorded_failure();
+                Ok((session.info(), clear_seq))
+            })?;
+    let _ = app.emit(
+        "vault-flush-status",
+        FlushStatusEvent {
+            seq: clear_seq,
+            error: None,
+            recovered: false,
+        },
+    );
+    Ok(Some(info))
 }
 
 #[tauri::command]
 fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
-    let path_str = {
+    let (path_str, expected_epoch) = {
         let session = state.session.lock().map_err(|_| "database lock poisoned")?;
         if !matches!(session.mode, DbMode::EncryptedLocked) {
             return Ok(session.info());
         }
-        session.path.clone()
+        (session.path.clone(), session.epoch)
     };
 
     let passphrase = Zeroizing::new(passphrase);
@@ -223,6 +345,12 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
         crypto::open_encrypted_connection_with_key(Path::new(&path_str), passphrase.as_str())
             .map_err(|e| e.to_string())?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    if session.epoch != expected_epoch
+        || session.path != path_str
+        || !matches!(session.mode, DbMode::EncryptedLocked)
+    {
+        return Ok(session.info());
+    }
     session.mode = DbMode::EncryptedUnlocked {
         conn,
         passphrase,
@@ -233,12 +361,17 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
 
 #[tauri::command]
 fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
-        session.flush_if_encrypted()?;
-        session.mode = DbMode::EncryptedLocked;
-    }
-    Ok(session.info())
+    state
+        .flusher
+        .with_io_and_session(&state.session, |io_guard, session| {
+            if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
+                FlushCoordinator::flush_locked(io_guard, session)?;
+                session.mode = DbMode::EncryptedLocked;
+                let new_epoch = session.advance_epoch();
+                io_guard.fence_epoch(new_epoch);
+            }
+            Ok(session.info())
+        })
 }
 
 #[tauri::command]
@@ -246,67 +379,90 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
     if passphrase.is_empty() {
         return Err("Passphrase cannot be empty.".to_string());
     }
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let plaintext = {
-        let conn = match &mut session.mode {
-            DbMode::Plain { conn } => conn,
-            DbMode::Unopened | DbMode::EncryptedUnlocked { .. } | DbMode::EncryptedLocked => {
-                return Err("Open a plain database before encrypting.".to_string());
+    state
+        .flusher
+        .with_io_and_session(&state.session, |io_guard, session| {
+            let plaintext = {
+                let conn = match &mut session.mode {
+                    DbMode::Plain { conn } => conn,
+                    DbMode::Unopened
+                    | DbMode::EncryptedUnlocked { .. }
+                    | DbMode::EncryptedLocked => {
+                        return Err("Open a plain database before encrypting.".to_string());
+                    }
+                };
+                crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
+            };
+
+            let passphrase = Zeroizing::new(passphrase);
+            let derived_key =
+                crypto::DerivedKey::derive_new(passphrase.as_str()).map_err(|e| e.to_string())?;
+            let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &derived_key)
+                .map_err(|e| e.to_string())?;
+            let mem_conn =
+                crypto::load_sqlite_from_bytes(plaintext.as_slice()).map_err(|e| e.to_string())?;
+
+            let path = session.path.clone();
+            // Close the on-disk SQLite handle before atomic_write (required on Windows),
+            // and only switch to EncryptedUnlocked after the write succeeds.
+            session.mode = DbMode::Unopened;
+            if let Err(err) = crypto::atomic_write(Path::new(&path), &encrypted) {
+                if let Ok(conn) = Connection::open(&path) {
+                    session.mode = DbMode::Plain { conn };
+                }
+                return Err(err.to_string());
             }
-        };
-        crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
-    };
 
-    let passphrase = Zeroizing::new(passphrase);
-    let derived_key =
-        crypto::DerivedKey::derive_new(passphrase.as_str()).map_err(|e| e.to_string())?;
-    let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &derived_key)
-        .map_err(|e| e.to_string())?;
-    let mem_conn =
-        crypto::load_sqlite_from_bytes(plaintext.as_slice()).map_err(|e| e.to_string())?;
-
-    // Replace on-disk connection with in-memory connection before atomic write.
-    session.mode = DbMode::EncryptedUnlocked {
-        conn: mem_conn,
-        passphrase,
-        derived_key,
-    };
-    crypto::atomic_write(Path::new(&session.path), &encrypted).map_err(|e| e.to_string())?;
-    Ok(session.info())
+            session.mode = DbMode::EncryptedUnlocked {
+                conn: mem_conn,
+                passphrase,
+                derived_key,
+            };
+            let new_epoch = session.advance_epoch();
+            io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
+            Ok(session.info())
+        })
 }
 
 #[tauri::command]
 fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
     let passphrase = Zeroizing::new(passphrase);
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let path = session.path.clone();
-    let plaintext = match &mut session.mode {
-        DbMode::EncryptedUnlocked {
-            conn,
-            passphrase: current,
-            ..
-        } => {
-            if passphrase.as_str() != current.as_str() {
-                return Err("Incorrect passphrase.".to_string());
-            }
-            crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
-        }
-        DbMode::EncryptedLocked => {
-            let raw = fs::read(&path).map_err(|e| e.to_string())?;
-            let (pt, _) = crypto::decrypt_bytes_with_key(&raw, passphrase.as_str())
-                .map_err(|e| e.to_string())?;
-            pt
-        }
-        DbMode::Unopened | DbMode::Plain { .. } => {
-            return Err("Database is not encrypted.".to_string());
-        }
-    };
+    state
+        .flusher
+        .with_io_and_session(&state.session, |io_guard, session| {
+            let path = session.path.clone();
+            let plaintext = match &mut session.mode {
+                DbMode::EncryptedUnlocked {
+                    conn,
+                    passphrase: current,
+                    ..
+                } => {
+                    if passphrase.as_str() != current.as_str() {
+                        return Err("Incorrect passphrase.".to_string());
+                    }
+                    crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?
+                }
+                DbMode::EncryptedLocked => {
+                    let raw = fs::read(&path).map_err(|e| e.to_string())?;
+                    let (pt, _) = crypto::decrypt_bytes_with_key(&raw, passphrase.as_str())
+                        .map_err(|e| e.to_string())?;
+                    pt
+                }
+                DbMode::Unopened | DbMode::Plain { .. } => {
+                    return Err("Database is not encrypted.".to_string());
+                }
+            };
 
-    crypto::atomic_write(Path::new(&path), plaintext.as_slice()).map_err(|e| e.to_string())?;
-    let conn = Connection::open(&path).map_err(|e| format!("failed to reopen database: {e}"))?;
-    db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
-    session.mode = DbMode::Plain { conn };
-    Ok(session.info())
+            crypto::atomic_write(Path::new(&path), plaintext.as_slice())
+                .map_err(|e| e.to_string())?;
+            let conn =
+                Connection::open(&path).map_err(|e| format!("failed to reopen database: {e}"))?;
+            db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
+            session.mode = DbMode::Plain { conn };
+            let new_epoch = session.advance_epoch();
+            io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
+            Ok(session.info())
+        })
 }
 
 #[tauri::command]
@@ -320,42 +476,50 @@ fn change_passphrase(
     }
     let current_passphrase = Zeroizing::new(current_passphrase);
     let new_passphrase = Zeroizing::new(new_passphrase);
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let path = session.path.clone();
-    match &mut session.mode {
-        DbMode::EncryptedUnlocked {
-            conn,
-            passphrase,
-            derived_key,
-        } => {
-            if current_passphrase.as_str() != passphrase.as_str() {
-                return Err("Incorrect current passphrase.".to_string());
+    state
+        .flusher
+        .with_io_and_session(&state.session, |io_guard, session| {
+            let path = session.path.clone();
+            match &mut session.mode {
+                DbMode::EncryptedUnlocked {
+                    conn,
+                    passphrase,
+                    derived_key,
+                } => {
+                    if current_passphrase.as_str() != passphrase.as_str() {
+                        return Err("Incorrect current passphrase.".to_string());
+                    }
+                    let plaintext =
+                        crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?;
+                    let new_key = crypto::DerivedKey::derive_new(new_passphrase.as_str())
+                        .map_err(|e| e.to_string())?;
+                    let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &new_key)
+                        .map_err(|e| e.to_string())?;
+                    crypto::atomic_write(Path::new(&path), &encrypted)
+                        .map_err(|e| e.to_string())?;
+                    *passphrase = new_passphrase;
+                    *derived_key = new_key;
+                }
+                DbMode::EncryptedLocked => {
+                    let raw = fs::read(&path).map_err(|e| e.to_string())?;
+                    let (plaintext, _) =
+                        crypto::decrypt_bytes_with_key(&raw, current_passphrase.as_str())
+                            .map_err(|e| e.to_string())?;
+                    let new_key = crypto::DerivedKey::derive_new(new_passphrase.as_str())
+                        .map_err(|e| e.to_string())?;
+                    let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &new_key)
+                        .map_err(|e| e.to_string())?;
+                    crypto::atomic_write(Path::new(&path), &encrypted)
+                        .map_err(|e| e.to_string())?;
+                }
+                DbMode::Unopened | DbMode::Plain { .. } => {
+                    return Err("Database is not encrypted.".to_string());
+                }
             }
-            let plaintext = crypto::serialize_sqlite_bytes(conn).map_err(|e| e.to_string())?;
-            let new_key = crypto::DerivedKey::derive_new(new_passphrase.as_str())
-                .map_err(|e| e.to_string())?;
-            let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &new_key)
-                .map_err(|e| e.to_string())?;
-            crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
-            *passphrase = new_passphrase;
-            *derived_key = new_key;
-        }
-        DbMode::EncryptedLocked => {
-            let raw = fs::read(&path).map_err(|e| e.to_string())?;
-            let (plaintext, _) =
-                crypto::decrypt_bytes_with_key(&raw, current_passphrase.as_str())
-                    .map_err(|e| e.to_string())?;
-            let new_key = crypto::DerivedKey::derive_new(new_passphrase.as_str())
-                .map_err(|e| e.to_string())?;
-            let encrypted = crypto::encrypt_bytes_with_key(plaintext.as_slice(), &new_key)
-                .map_err(|e| e.to_string())?;
-            crypto::atomic_write(Path::new(&path), &encrypted).map_err(|e| e.to_string())?;
-        }
-        DbMode::Unopened | DbMode::Plain { .. } => {
-            return Err("Database is not encrypted.".to_string());
-        }
-    }
-    Ok(session.info())
+            let new_epoch = session.advance_epoch();
+            io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
+            Ok(session.info())
+        })
 }
 
 #[tauri::command]
@@ -418,7 +582,7 @@ async fn pick_and_import_firefox_json(
         let conn = session.conn_mut()?;
         firefox::import_firefox_json_file(conn, &path).map_err(|e| e.to_string())?
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(Some(stats))
 }
 
@@ -432,7 +596,7 @@ fn import_firefox_json_content(
         let conn = session.conn_mut()?;
         firefox::import_firefox_json_str(conn, &json).map_err(|e| e.to_string())?
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(stats)
 }
 
@@ -466,7 +630,7 @@ async fn pick_and_import_bookmarks(
             firefox::import_firefox_json_str(conn, &content).map_err(|e| e.to_string())?
         }
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(Some(stats))
 }
 
@@ -485,7 +649,7 @@ fn import_bookmarks_content(
             firefox::import_firefox_json_str(conn, &content).map_err(|e| e.to_string())?
         }
     };
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(stats)
 }
 
@@ -581,7 +745,8 @@ async fn fetch_metadata_for_url(url: String) -> Result<crate::favicon::PageMetad
 fn add_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::add_tag_to_bookmark(session.conn_mut()?, bookmark_id, &tag).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -589,7 +754,8 @@ fn remove_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Resu
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::remove_tag_from_bookmark(session.conn_mut()?, bookmark_id, &tag)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -601,7 +767,7 @@ fn update_bookmark(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let propagated = db::update_bookmark(session.conn_mut()?, bookmark_id, &input)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(propagated)
 }
 
@@ -612,7 +778,7 @@ fn create_bookmark(
 ) -> Result<i64, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let id = db::create_bookmark(session.conn_mut()?, &input).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(id)
 }
 
@@ -620,7 +786,8 @@ fn create_bookmark(
 fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::delete_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -632,7 +799,7 @@ fn create_folder(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let id =
         db::create_folder(session.conn_mut()?, parent_id, &name).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(id)
 }
 
@@ -640,7 +807,8 @@ fn create_folder(
 fn rename_folder(state: State<'_, AppState>, folder_id: i64, name: String) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::rename_folder(session.conn_mut()?, folder_id, &name).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -652,7 +820,7 @@ fn delete_folder(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let count = db::delete_folder(session.conn_mut()?, folder_id, delete_bookmarks)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()?;
+    session.schedule_flush_if_encrypted();
     Ok(count)
 }
 
@@ -664,7 +832,8 @@ fn move_folder(
 ) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::move_folder(session.conn_mut()?, folder_id, new_parent_id).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
@@ -676,14 +845,18 @@ fn move_bookmark_to_folder(
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::move_bookmark_to_folder(session.conn_mut()?, bookmark_id, folder_id)
         .map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    session.schedule_flush_if_encrypted();
+    Ok(())
 }
 
 #[tauri::command]
 fn compact_database(state: State<'_, AppState>) -> Result<(), String> {
-    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    db::compact_db(session.conn_mut()?).map_err(|e| e.to_string())?;
-    session.flush_if_encrypted()
+    {
+        let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+        db::compact_db(session.conn_mut()?).map_err(|e| e.to_string())?;
+        session.schedule_flush_if_encrypted();
+    }
+    state.flusher.flush_now(&state.session, true)
 }
 
 #[tauri::command]
@@ -691,6 +864,66 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+fn drain_for_exit_request(
+    session: &Arc<Mutex<DbSession>>,
+    flusher: &FlushCoordinator,
+) -> Result<(), String> {
+    {
+        let mut guard = session
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        guard.begin_shutdown();
+    }
+    flusher.flush_until_clean(session)
+}
+
+fn prompt_discard_on_flush_error(
+    app: &tauri::AppHandle,
+    seq: u64,
+    err: &str,
+    dialog_open: &Arc<AtomicBool>,
+    allow_exit_without_flush: &Arc<AtomicBool>,
+    session: &Arc<Mutex<DbSession>>,
+) {
+    let _ = app.emit(
+        "vault-flush-status",
+        FlushStatusEvent {
+            seq,
+            error: Some(err.to_string()),
+            recovered: false,
+        },
+    );
+    if dialog_open
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let app_handle = app.clone();
+    let dialog_open = Arc::clone(dialog_open);
+    let allow_exit = Arc::clone(allow_exit_without_flush);
+    let session = Arc::clone(session);
+    app.dialog()
+        .message(format!(
+            "Your encrypted vault could not be saved:\n\n{err}\n\nKeep the app open to retry saving, or discard unsaved changes and quit."
+        ))
+        .title("Unable to Save Encrypted Vault")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Discard Changes & Quit".to_string(),
+            "Keep App Open".to_string(),
+        ))
+        .show(move |discard| {
+            dialog_open.store(false, Ordering::SeqCst);
+            if discard {
+                allow_exit.store(true, Ordering::SeqCst);
+                app_handle.exit(0);
+            } else if let Ok(mut guard) = session.lock() {
+                guard.cancel_shutdown();
+            }
+        });
 }
 
 pub fn launch_gui(db_path: Option<String>) {
@@ -701,10 +934,25 @@ pub fn launch_gui(db_path: Option<String>) {
         }
         None => (String::new(), DbMode::Unopened),
     };
-    let session = Arc::new(Mutex::new(DbSession { path, mode }));
+    let flusher = FlushCoordinator::new();
+    let session = Arc::new(Mutex::new(DbSession {
+        path,
+        mode,
+        dirty_gen: 0,
+        flushed_gen: 0,
+        epoch: 1,
+        closing: false,
+        flush_signal: flusher.signal(),
+    }));
     let bridge_token = bridge::load_or_create_token();
     let session_for_bridge = Arc::clone(&session);
     let session_for_icons = Arc::clone(&session);
+    let session_for_setup = Arc::clone(&session);
+    let session_for_exit = Arc::clone(&session);
+    let flusher_for_setup = flusher.clone();
+    let flusher_for_exit = flusher.clone();
+    let allow_exit_without_flush = Arc::new(AtomicBool::new(false));
+    let exit_dialog_open = Arc::new(AtomicBool::new(false));
     let token_for_bridge = bridge_token.clone();
 
     tauri::Builder::default()
@@ -758,9 +1006,14 @@ pub fn launch_gui(db_path: Option<String>) {
         })
         .manage(AppState {
             session,
+            flusher,
             bridge_token,
         })
         .setup(move |app| {
+            let app_for_flush = app.handle().clone();
+            flusher_for_setup.spawn_worker(session_for_setup, move |err| {
+                let _ = app_for_flush.emit("vault-flush-status", err);
+            });
             bridge::spawn_bridge(app.handle().clone(), session_for_bridge, token_for_bridge);
             Ok(())
         })
@@ -800,6 +1053,147 @@ pub fn launch_gui(db_path: Option<String>) {
             compact_database,
             open_url,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Bookmarks application");
+        .build(tauri::generate_context!())
+        .expect("error while building Bookmarks application")
+        .run(move |app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } => {
+                if !allow_exit_without_flush.load(Ordering::SeqCst)
+                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
+                {
+                    eprintln!("encrypted vault flush failed on close: {err}");
+                    let seq = flusher_for_exit.record_flush_error();
+                    api.prevent_close();
+                    prompt_discard_on_flush_error(
+                        app,
+                        seq,
+                        &err,
+                        &exit_dialog_open,
+                        &allow_exit_without_flush,
+                        &session_for_exit,
+                    );
+                }
+            }
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if !allow_exit_without_flush.load(Ordering::SeqCst)
+                    && let Err(err) = drain_for_exit_request(&session_for_exit, &flusher_for_exit)
+                {
+                    eprintln!("encrypted vault flush failed on exit request: {err}");
+                    let seq = flusher_for_exit.record_flush_error();
+                    api.prevent_exit();
+                    prompt_discard_on_flush_error(
+                        app,
+                        seq,
+                        &err,
+                        &exit_dialog_open,
+                        &allow_exit_without_flush,
+                        &session_for_exit,
+                    );
+                }
+            }
+            tauri::RunEvent::Exit => {
+                if let Ok(mut session) = session_for_exit.lock() {
+                    session.begin_shutdown();
+                }
+                let discard_confirmed = allow_exit_without_flush.load(Ordering::SeqCst);
+                if !discard_confirmed
+                    && let Err(err) = flusher_for_exit.flush_until_clean(&session_for_exit)
+                {
+                    eprintln!("final encrypted vault flush failed on exit: {err}");
+                }
+                flusher_for_exit.shutdown(!discard_confirmed);
+            }
+            _ => {}
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_request_drain_blocks_mutations_and_flushes() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_exit_drain_ok_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        fs::create_dir_all(&base_dir).unwrap();
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("exit-drain-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "exit-drain-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+        drain_for_exit_request(&session, &flusher).unwrap();
+
+        let mut guard = session.lock().unwrap();
+        assert_eq!(
+            guard.conn_mut().unwrap_err(),
+            "Application is shutting down."
+        );
+        assert!(!guard.has_pending_flush());
+        drop(guard);
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "exit-drain-pass").unwrap();
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn exit_request_drain_failure_restores_mutations_on_cancel() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_exit_drain_fail_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("exit-drain-fail-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "exit-drain-fail-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+        assert!(drain_for_exit_request(&session, &flusher).is_err());
+
+        {
+            let mut guard = session.lock().unwrap();
+            assert_eq!(
+                guard.conn_mut().unwrap_err(),
+                "Application is shutting down."
+            );
+            guard.cancel_shutdown();
+            assert!(guard.conn_mut().is_ok());
+        }
+
+        fs::create_dir_all(&base_dir).unwrap();
+        flusher.flush_now(&session, false).unwrap();
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "exit-drain-fail-pass").unwrap();
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
 }

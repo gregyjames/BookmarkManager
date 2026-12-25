@@ -7,6 +7,8 @@ import { Sidebar } from "./components/Sidebar";
 import { SvgSprite } from "./components/SvgSprite";
 import { WelcomeOverlay } from "./components/WelcomeOverlay";
 import {
+  activeStatusMessage,
+  applyFlushStatus,
   applyThemeMode,
   authMode,
   autoLockMinutes,
@@ -29,13 +31,12 @@ import {
   setStatus,
   showImportSummary,
   state,
-  statusMessage,
   themeMode,
   welcomeOpen,
 } from "./store";
 import { syncSylvaBackdrop } from "./sylva";
-import { listenBookmarksChanged, tauri } from "./tauri";
-import { IS_MAC, isFileDrag } from "./utils";
+import { listenBookmarksChanged, listenVaultFlushStatus, tauri } from "./tauri";
+import { computeScrollTopForIndex, IS_MAC, isFileDrag } from "./utils";
 
 function applyPlatformAdjustments(): void {
   document.documentElement.dataset.platform = IS_MAC ? "macos" : "other";
@@ -104,13 +105,23 @@ export function App() {
       }
       if (inInput) return;
 
+      const scrollRowIntoView = (index: number) => {
+        if (!listContainerRef) return;
+        const target = computeScrollTopForIndex(
+          index,
+          listContainerRef.scrollTop,
+          listContainerRef.clientHeight,
+        );
+        if (target != null) listContainerRef.scrollTop = target;
+      };
+
       if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         if (state.bookmarks.length > 0) {
           resetDeleteConfirm();
           const next = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
           setState("selectedIndex", next);
-          listContainerRef?.children[next]?.scrollIntoView({ block: "nearest" });
+          scrollRowIntoView(next);
         }
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
@@ -118,7 +129,7 @@ export function App() {
           resetDeleteConfirm();
           const next = Math.max(state.selectedIndex - 1, 0);
           setState("selectedIndex", next);
-          listContainerRef?.children[next]?.scrollIntoView({ block: "nearest" });
+          scrollRowIntoView(next);
         }
       } else if (e.key === "Enter") {
         const bm = selectedBookmark();
@@ -203,6 +214,13 @@ export function App() {
       }
     });
 
+    listenVaultFlushStatus(({ seq, error, recovered }) => {
+      if (!applyFlushStatus(seq, error)) return;
+      if (!error && recovered) {
+        setStatus("Encrypted vault saved.");
+      }
+    });
+
     initVaultOnLoad().catch((err) => setStatus(`Load error: ${err}`));
 
     onCleanup(() => {
@@ -243,11 +261,11 @@ export function App() {
             <footer
               id="status-bar"
               class="status-bar"
-              classList={{ hidden: !statusMessage() }}
+              classList={{ hidden: !activeStatusMessage() }}
               role="status"
               aria-live="polite"
             >
-              {statusMessage() ?? ""}
+              {activeStatusMessage() ?? ""}
             </footer>
           </div>
         </main>

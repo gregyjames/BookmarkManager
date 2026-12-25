@@ -6,6 +6,7 @@ mod db;
 mod error;
 mod favicon;
 mod firefox;
+mod flush;
 mod gui;
 mod netscape;
 

@@ -283,7 +283,12 @@
   padding: 8px 12px 24px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+}
+
+.bookmark-list-viewport {
+  position: relative;
+  width: 100%;
+  flex-shrink: 0;
 }
 
 .bm-row.animate-in {
@@ -297,7 +302,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 54px;
+  height: 54px;
+  box-sizing: border-box;
   padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 10px;

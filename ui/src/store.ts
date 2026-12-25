@@ -112,6 +112,7 @@ export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   })(),
 );
 export const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
+export const [flushErrorMessage, setFlushErrorMessage] = createSignal<string | null>(null);
 export const [dropOverlayOpen, setDropOverlayOpen] = createSignal(false);
 
 export const thumbnailCache = new Map<number, string | null>();
@@ -125,6 +126,7 @@ let refreshSeq = 0;
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivityAt = Date.now();
 let isLocking = false;
+let lastFlushStatusSeq = 0;
 
 export function markUserActivity(): void {
   lastActivityAt = Date.now();
@@ -132,6 +134,21 @@ export function markUserActivity(): void {
 
 export function getLastActivityAt(): number {
   return lastActivityAt;
+}
+
+export function setFlushError(err: string | null): void {
+  setFlushErrorMessage(err ? `Failed to save encrypted vault: ${err}` : null);
+}
+
+export function applyFlushStatus(seq: number, err: string | null): boolean {
+  if (seq <= lastFlushStatusSeq) return false;
+  lastFlushStatusSeq = seq;
+  setFlushError(err);
+  return true;
+}
+
+export function activeStatusMessage(): string | null {
+  return flushErrorMessage() ?? statusMessage();
 }
 
 export function setStatus(msg: string): void {
@@ -383,6 +400,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
     });
     setExpandedFolders(new Set<number>());
     resetDeleteConfirm();
+    setFlushError(null);
     setDbInfo(info);
     setWelcomeOpen(false);
     if (info.locked) {

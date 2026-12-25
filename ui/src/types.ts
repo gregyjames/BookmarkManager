@@ -166,7 +166,10 @@ declare global {
         invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
       };
       event?: {
-        listen: (event: string, handler: () => void) => Promise<unknown>;
+        listen: <T = unknown>(
+          event: string,
+          handler: (event: { payload: T }) => void,
+        ) => Promise<unknown>;
       };
     };
   }
