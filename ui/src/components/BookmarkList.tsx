@@ -75,8 +75,8 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
   onMount(() => {
     if (!containerEl) return;
     setViewportHeight(containerEl.clientHeight || 600);
-    const observer = new ResizeObserver((entries) => {
-      const next = entries[0]?.contentRect.height;
+    const observer = new ResizeObserver(() => {
+      const next = containerEl?.clientHeight;
       if (next && next > 0) setViewportHeight(next);
     });
     observer.observe(containerEl);
@@ -88,8 +88,12 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
 
   createEffect(() => {
     const totalHeight = virtualWindow().totalHeight;
-    if (containerEl && containerEl.scrollTop > totalHeight) {
-      containerEl.scrollTop = Math.max(0, totalHeight - viewportHeight());
+    const maxScroll = Math.max(0, totalHeight - viewportHeight());
+    if (!containerEl) return;
+    if (containerEl.scrollTop > maxScroll) {
+      containerEl.scrollTop = maxScroll;
+    }
+    if (containerEl.scrollTop !== scrollTop()) {
       setScrollTop(containerEl.scrollTop);
     }
   });
