@@ -1034,12 +1034,13 @@ pub fn launch_gui(db_path: Option<String>) {
                 if let Ok(mut session) = session_for_exit.lock() {
                     session.begin_shutdown();
                 }
-                if !allow_exit_without_flush.load(Ordering::SeqCst)
+                let discard_confirmed = allow_exit_without_flush.load(Ordering::SeqCst);
+                if !discard_confirmed
                     && let Err(err) = flusher_for_exit.flush_until_clean(&session_for_exit)
                 {
                     eprintln!("final encrypted vault flush failed on exit: {err}");
                 }
-                flusher_for_exit.shutdown();
+                flusher_for_exit.shutdown(!discard_confirmed);
             }
             _ => {}
         });

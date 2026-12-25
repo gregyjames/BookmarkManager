@@ -316,8 +316,11 @@ impl FlushCoordinator {
         }
     }
 
-    pub(crate) fn shutdown(&self) {
+    pub(crate) fn shutdown(&self, wait_for_worker: bool) {
         self.signal.notify_shutdown();
+        if !wait_for_worker {
+            return;
+        }
         if let Ok(mut guard) = self.worker.lock()
             && let Some(handle) = guard.take()
         {
@@ -478,7 +481,7 @@ mod tests {
         let raw = fs::read(&db_path).unwrap();
         let _ = crypto::decrypt_bytes_with_key(&raw, "retry-test-pass").unwrap();
 
-        flusher.shutdown();
+        flusher.shutdown(true);
         let _ = fs::remove_dir_all(&base_dir);
     }
 
@@ -529,7 +532,7 @@ mod tests {
         let raw = fs::read(&db_path).unwrap();
         let _ = crypto::decrypt_bytes_with_key(&raw, "sync-recovery-pass").unwrap();
 
-        flusher.shutdown();
+        flusher.shutdown(true);
         let _ = fs::remove_dir_all(&base_dir);
     }
 
