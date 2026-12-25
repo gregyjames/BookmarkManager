@@ -43,9 +43,50 @@ fn generate_token() -> String {
     hex_encode(&buf)
 }
 
+fn token_path_from_env(
+    appdata: Option<std::ffi::OsString>,
+    userprofile: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    is_windows: bool,
+) -> Option<PathBuf> {
+    if is_windows {
+        if let Some(dir) = appdata.filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(dir).join("bookmarks").join("bridge.token"));
+        }
+        if let Some(dir) = userprofile.filter(|v| !v.is_empty()) {
+            return Some(
+                PathBuf::from(dir)
+                    .join(".config")
+                    .join("bookmarks")
+                    .join("bridge.token"),
+            );
+        }
+        if let Some(dir) = home.filter(|v| !v.is_empty()) {
+            return Some(
+                PathBuf::from(dir)
+                    .join(".config")
+                    .join("bookmarks")
+                    .join("bridge.token"),
+            );
+        }
+        return None;
+    }
+
+    home.filter(|v| !v.is_empty()).map(|dir| {
+        PathBuf::from(dir)
+            .join(".config")
+            .join("bookmarks")
+            .join("bridge.token")
+    })
+}
+
 fn token_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".config/bookmarks/bridge.token"))
+    token_path_from_env(
+        std::env::var_os("APPDATA"),
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("HOME"),
+        cfg!(windows),
+    )
 }
 
 pub fn load_or_create_token() -> String {
@@ -910,5 +951,30 @@ mod tests {
         assert_eq!(parse_bookmark_id_path("/bookmarks/batch"), None);
         assert_eq!(parse_bookmark_id_path("/bookmarks/abc"), None);
         assert_eq!(parse_bookmark_id_path("/bookmarks/"), None);
+    }
+
+    #[test]
+    fn token_path_from_env_handles_unix_and_windows() {
+        use std::ffi::OsString;
+
+        assert_eq!(
+            token_path_from_env(None, None, Some(OsString::from("/Users/alice")), false),
+            Some(PathBuf::from("/Users/alice/.config/bookmarks/bridge.token"))
+        );
+        assert_eq!(token_path_from_env(None, None, None, false), None);
+
+        assert_eq!(
+            token_path_from_env(
+                Some(OsString::from("/AppData/Roaming")),
+                Some(OsString::from("/Users/bob")),
+                None,
+                true,
+            ),
+            Some(PathBuf::from("/AppData/Roaming/bookmarks/bridge.token"))
+        );
+        assert_eq!(
+            token_path_from_env(None, Some(OsString::from("/Users/bob")), None, true),
+            Some(PathBuf::from("/Users/bob/.config/bookmarks/bridge.token"))
+        );
     }
 }
