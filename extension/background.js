@@ -139,6 +139,13 @@ if (ext.omnibox) {
       targetUrl = data?.bookmarks?.[0]?.url || "";
     }
     if (!targetUrl) return;
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+      targetUrl = parsed.href;
+    } catch {
+      return;
+    }
 
     if (disposition === "currentTab") {
       await ext.tabs.update({ url: targetUrl });

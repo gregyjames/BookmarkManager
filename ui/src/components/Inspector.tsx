@@ -19,6 +19,7 @@ import {
   allFolderPaths,
   domainFromUrl,
   formatDate,
+  isAllowedMediaUri,
   monogramChar,
   resolveBookmarkIconSrc,
 } from "../utils";
@@ -353,12 +354,7 @@ export function Inspector() {
 
   const applyCoverUrl = async () => {
     const raw = coverUrlInput().trim();
-    if (
-      raw &&
-      !raw.startsWith("http://") &&
-      !raw.startsWith("https://") &&
-      !raw.startsWith("data:image/")
-    ) {
+    if (raw && !isAllowedMediaUri(raw)) {
       setStatus("Enter a valid image URL starting with https://, http://, or data:image/");
       return;
     }
@@ -613,7 +609,14 @@ export function Inspector() {
                 class="btn btn-ghost"
                 type="button"
                 onClick={async () => {
-                  const uri = iconUrlInput().trim() || null;
+                  const raw = iconUrlInput().trim();
+                  if (raw && !isAllowedMediaUri(raw)) {
+                    setStatus(
+                      "Enter a valid icon URL starting with https://, http://, or data:image/",
+                    );
+                    return;
+                  }
+                  const uri = raw || null;
                   setState("iconPopoverOpen", false);
                   if (isCreate()) {
                     setState("draft", "iconUri", uri);

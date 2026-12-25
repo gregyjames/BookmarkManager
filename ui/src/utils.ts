@@ -100,6 +100,13 @@ export function isFileDrag(e: DragEvent): boolean {
   return Array.from(e.dataTransfer?.types ?? []).includes("Files");
 }
 
+export function isAllowedMediaUri(raw: string): boolean {
+  const lower = raw.trim().toLowerCase();
+  return (
+    lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("data:image/")
+  );
+}
+
 export function iconProtocolUrl(iconId: number, dbGeneration: number, isWindows?: boolean): string {
   const win =
     isWindows ?? (typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent || ""));

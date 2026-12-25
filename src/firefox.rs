@@ -134,8 +134,7 @@ fn import_node(
             let Some(url) = node
                 .uri
                 .as_deref()
-                .map(str::trim)
-                .filter(|u| !u.is_empty() && !u.starts_with("place:"))
+                .and_then(|u| db::validate_bookmark_url(u).ok())
             else {
                 stats.skipped_other += 1;
                 return Ok(());
@@ -147,7 +146,7 @@ fn import_node(
                 &BookmarkInput {
                     folder_id: parent_id,
                     title,
-                    url,
+                    url: &url,
                     icon_uri: node.icon_uri.as_deref(),
                     source_guid: node.guid.as_deref(),
                     position: node.index.unwrap_or(0),
@@ -370,5 +369,40 @@ mod tests {
             )
             .unwrap();
         assert_eq!(bm_title, "The Rust Programming Language");
+    }
+
+    #[test]
+    fn skips_non_http_bookmark_schemes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+
+        let json = r#"{
+            "guid": "root________",
+            "type": "text/x-moz-place-container",
+            "children": [
+                {
+                    "guid": "js1_________",
+                    "title": "Bookmarklet",
+                    "type": "text/x-moz-place",
+                    "uri": "javascript:alert(1)"
+                },
+                {
+                    "guid": "file1_______",
+                    "title": "Local file",
+                    "type": "text/x-moz-place",
+                    "uri": "file:///etc/passwd"
+                },
+                {
+                    "guid": "ok1_________",
+                    "title": "Example",
+                    "type": "text/x-moz-place",
+                    "uri": "https://example.com"
+                }
+            ]
+        }"#;
+
+        let stats = import_firefox_json_str(&mut conn, json).unwrap();
+        assert_eq!(stats.bookmarks_inserted, 1);
+        assert_eq!(stats.skipped_other, 2);
     }
 }

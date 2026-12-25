@@ -865,8 +865,9 @@ fn compact_database(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let valid_url = db::validate_bookmark_url(&url).map_err(|e| e.to_string())?;
     app.opener()
-        .open_url(url, None::<&str>)
+        .open_url(valid_url, None::<&str>)
         .map_err(|e| e.to_string())
 }
 

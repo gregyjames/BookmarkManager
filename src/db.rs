@@ -560,6 +560,7 @@ pub fn upsert_bookmark(
     conn: &Connection,
     input: &BookmarkInput<'_>,
 ) -> Result<(i64, bool), AppError> {
+    let valid_url = validate_bookmark_url(input.url)?;
     let icon_id = match input.icon_uri {
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
@@ -568,7 +569,7 @@ pub fn upsert_bookmark(
     let by_url = conn
         .query_row(
             "SELECT id FROM bookmarks WHERE url = ?1",
-            [input.url],
+            [valid_url.as_str()],
             |row| row.get::<_, i64>(0),
         )
         .optional()?;
@@ -599,7 +600,7 @@ pub fn upsert_bookmark(
              WHERE id = ?7",
             params![
                 input.title,
-                input.url,
+                valid_url.as_str(),
                 icon_id,
                 input.position,
                 input.date_added,
@@ -615,7 +616,7 @@ pub fn upsert_bookmark(
             params![
                 input.folder_id,
                 input.title,
-                input.url,
+                valid_url.as_str(),
                 icon_id,
                 input.source_guid,
                 input.position,
@@ -1049,7 +1050,7 @@ fn now_micros() -> i64 {
         .unwrap_or(0)
 }
 
-fn validate_bookmark_url(raw: &str) -> Result<String, AppError> {
+pub(crate) fn validate_bookmark_url(raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();
     match Url::parse(trimmed) {
         Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => Ok(parsed.into()),
@@ -2632,5 +2633,28 @@ mod tests {
         assert!(
             !enrich_bookmark_metadata(&conn, 9999, Some("Ghost"), None, None).unwrap()
         );
+    }
+
+    #[test]
+    fn upsert_bookmark_rejects_disallowed_url_schemes() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi"] {
+            let err = upsert_bookmark(
+                &conn,
+                &BookmarkInput {
+                    folder_id: None,
+                    title: "Bad".to_string().as_str(),
+                    url: bad,
+                    icon_uri: None,
+                    source_guid: None,
+                    position: 0,
+                    date_added: None,
+                    last_modified: None,
+                },
+            );
+            assert!(err.is_err(), "expected error for {bad}");
+        }
     }
 }

@@ -13,6 +13,7 @@ import {
   flattenFolders,
   formatDate,
   iconProtocolUrl,
+  isAllowedMediaUri,
   monogramChar,
   resolveBookmarkIconSrc,
   subtreeIds,
@@ -154,5 +155,20 @@ describe("virtualization helpers", () => {
     const lastRowScroll = computeScrollTopForIndex(count - 1, 0, viewport);
     expect(lastRowScroll).not.toBeNull();
     expect(lastRowScroll ?? 0).toBeLessThanOrEqual(maxScroll);
+  });
+});
+
+describe("isAllowedMediaUri", () => {
+  it("allows http, https, and data:image/ URIs case-insensitively", () => {
+    expect(isAllowedMediaUri("https://example.com/icon.png")).toBe(true);
+    expect(isAllowedMediaUri("http://example.com/icon.png")).toBe(true);
+    expect(isAllowedMediaUri("  DATA:IMAGE/png;base64,abc  ")).toBe(true);
+  });
+
+  it("rejects non-image data URIs and disallowed schemes", () => {
+    expect(isAllowedMediaUri("file:///etc/passwd")).toBe(false);
+    expect(isAllowedMediaUri("javascript:alert(1)")).toBe(false);
+    expect(isAllowedMediaUri("data:text/html,<script>alert(1)</script>")).toBe(false);
+    expect(isAllowedMediaUri("")).toBe(false);
   });
 });
