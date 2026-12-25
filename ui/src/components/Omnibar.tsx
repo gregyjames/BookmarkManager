@@ -1,0 +1,183 @@
+import { createMemo, For } from "solid-js";
+import {
+  clearFilters,
+  importViaDialog,
+  openCreateMode,
+  refreshBookmarks,
+  resetDeleteConfirm,
+  scheduleSearchRefresh,
+  setState,
+  state,
+  toggleTagFilter,
+} from "../store";
+import { Icon } from "./Icon";
+
+export function Omnibar() {
+  const stageMeta = createMemo(() => {
+    let title = "All Bookmarks";
+    let breadcrumb = "";
+    const col = state.filter.collection;
+    if (col.type === "unfiled") {
+      title = "Unfiled";
+    } else if (col.type === "untagged") {
+      title = "Untagged";
+    } else if (col.type === "recent") {
+      title = "Recent";
+    } else if (col.type === "folder") {
+      const folder = state.folders.find((f) => f.id === col.value);
+      if (folder) {
+        title = folder.name;
+        const parts: string[] = [];
+        let cursor = folder.parentId;
+        let guard = 0;
+        while (cursor != null && guard < 16) {
+          guard += 1;
+          const parent = state.folders.find((f) => f.id === cursor);
+          if (!parent) break;
+          parts.unshift(parent.name);
+          cursor = parent.parentId;
+        }
+        if (parts.length > 0) breadcrumb = parts.join(" / ");
+      }
+    }
+    return { title, breadcrumb };
+  });
+
+  const lensChips = createMemo(() => {
+    const chips: Array<{ label: string; onClick: () => void }> = [];
+    if (state.filter.collection.type === "folder") {
+      const folderId = state.filter.collection.value;
+      const f = state.folders.find((x) => x.id === folderId);
+      if (f) {
+        chips.push({
+          label: `folder:${f.name} ×`,
+          onClick: () => {
+            setState("filter", "collection", { type: "all" });
+            void refreshBookmarks();
+          },
+        });
+      }
+    }
+    if (state.filter.domain) {
+      chips.push({
+        label: `site:${state.filter.domain} ×`,
+        onClick: () => {
+          setState("filter", "domain", null);
+          void refreshBookmarks();
+        },
+      });
+    }
+    for (const tag of state.filter.tags) {
+      chips.push({
+        label: `#${tag} ×`,
+        onClick: () => toggleTagFilter(tag),
+      });
+    }
+    return chips;
+  });
+
+  const countText = () => {
+    const n = state.bookmarks.length;
+    return `${n} ${n === 1 ? "link" : "links"}`;
+  };
+
+  return (
+    <>
+      <header class="omnibar" data-tauri-drag-region>
+        <div class="search-wrap">
+          <Icon id="ic-search" class="ico search-ico" />
+          <input
+            id="search-input"
+            type="search"
+            placeholder="Filter title, #tag, or site:domain…"
+            autocomplete="off"
+            spellcheck={false}
+            aria-label="Filter bookmarks"
+            value={state.filter.query}
+            onInput={(e) => scheduleSearchRefresh(e.currentTarget.value)}
+          />
+          <span class="kbd-hint" aria-hidden="true">
+            ⌘K
+          </span>
+        </div>
+
+        <button
+          id="btn-inspect"
+          class="btn btn-ghost"
+          type="button"
+          aria-pressed={state.inspectorMode === "edit"}
+          title="Toggle inspector (Space)"
+          onClick={() => {
+            setState({
+              inspectorMode: state.inspectorMode === "edit" ? "closed" : "edit",
+              iconPopoverOpen: false,
+              coverPopoverOpen: false,
+            });
+            resetDeleteConfirm();
+          }}
+        >
+          <Icon id="ic-inspect" class="ico ico-sm" />
+          <span>Inspect</span>
+        </button>
+        <button
+          id="btn-new"
+          class="btn btn-ghost"
+          type="button"
+          title="New bookmark (⌘N)"
+          onClick={openCreateMode}
+        >
+          <Icon id="ic-plus" class="ico ico-sm" />
+          <span>New</span>
+        </button>
+        <button
+          id="btn-import"
+          class="btn btn-primary"
+          type="button"
+          title="Import Firefox JSON or Netscape HTML (⌘I)"
+          onClick={() => void importViaDialog()}
+        >
+          <Icon id="ic-import" class="ico ico-sm" />
+          <span>Import…</span>
+        </button>
+      </header>
+
+      <div class="stage-header">
+        <div class="stage-header-text">
+          <div
+            class={`stage-breadcrumb${stageMeta().breadcrumb ? "" : " hidden"}`}
+            id="stage-breadcrumb"
+          >
+            {stageMeta().breadcrumb}
+          </div>
+          <div class="stage-title-row">
+            <h1 class="stage-title" id="stage-title">
+              {stageMeta().title}
+            </h1>
+            <span class="stage-count-pill" id="stage-count-pill">
+              {countText()}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <section
+        id="lens-bar"
+        class={`lens-bar${lensChips().length === 0 ? " hidden" : ""}`}
+        aria-label="Active filters"
+      >
+        <div id="lens-chips" class="lens-chips">
+          <For each={lensChips()}>
+            {(c) => (
+              <button type="button" class="lens-chip" onClick={c.onClick}>
+                {c.label}
+              </button>
+            )}
+          </For>
+        </div>
+        <button id="btn-clear-filters" class="btn-link" type="button" onClick={clearFilters}>
+          Clear all
+        </button>
+      </section>
+    </>
+  );
+}

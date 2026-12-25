@@ -1,0 +1,86 @@
+export function SvgSprite() {
+  return (
+    <svg class="svg-sprite" aria-hidden="true">
+      <symbol id="ic-all" viewBox="0 0 16 16">
+        <path d="M2.5 3.5h11M2.5 8h11M2.5 12.5h11" />
+      </symbol>
+      <symbol id="ic-unfiled" viewBox="0 0 16 16">
+        <path d="M2.5 9.5h3l1 1.5h3l1-1.5h3M3.5 3.5h9l1 6v3a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-3z" />
+      </symbol>
+      <symbol id="ic-untagged" viewBox="0 0 16 16">
+        <path d="M2.5 8.5V3.5a1 1 0 0 1 1-1h5l5 5-5 5z" />
+        <circle cx="5.75" cy="5.75" r=".75" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="ic-recent" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.5" />
+        <path d="M8 5v3.25l2.25 1.5" />
+      </symbol>
+      <symbol id="ic-folder" viewBox="0 0 16 16">
+        <path d="M2 4.5A1 1 0 0 1 3 3.5h3l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
+      </symbol>
+      <symbol id="ic-chev-right" viewBox="0 0 16 16">
+        <path d="M6.25 4.25 10 8l-3.75 3.75" />
+      </symbol>
+      <symbol id="ic-chev-down" viewBox="0 0 16 16">
+        <path d="M4.25 6.25 8 10l3.75-3.75" />
+      </symbol>
+      <symbol id="ic-chev-up-down" viewBox="0 0 16 16">
+        <path d="M5.25 6.5 8 3.75l2.75 2.75M5.25 9.5 8 12.25l2.75-2.75" />
+      </symbol>
+      <symbol id="ic-plus" viewBox="0 0 16 16">
+        <path d="M8 3v10M3 8h10" />
+      </symbol>
+      <symbol id="ic-search" viewBox="0 0 16 16">
+        <circle cx="7" cy="7" r="4.25" />
+        <path d="M10.25 10.25 13.5 13.5" />
+      </symbol>
+      <symbol id="ic-import" viewBox="0 0 16 16">
+        <path d="M8 2.5v7.5M5 7.25 8 10.25l3-3M2.5 12v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1" />
+      </symbol>
+      <symbol id="ic-export" viewBox="0 0 16 16">
+        <path d="M8 10V2.5M5 5.25 8 2.25l3 3M2.5 12v1a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1" />
+      </symbol>
+      <symbol id="ic-inspect" viewBox="0 0 16 16">
+        <rect x="2" y="2.75" width="12" height="10.5" rx="1.5" />
+        <path d="M9.75 2.75v10.5" />
+      </symbol>
+      <symbol id="ic-lock" viewBox="0 0 16 16">
+        <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+        <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+      </symbol>
+      <symbol id="ic-unlock" viewBox="0 0 16 16">
+        <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+        <path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1" />
+      </symbol>
+      <symbol id="ic-key" viewBox="0 0 16 16">
+        <circle cx="5.5" cy="8.5" r="2.75" />
+        <path d="M8.25 8.5H14M11.5 8.5v2M13.5 8.5v1.5" />
+      </symbol>
+      <symbol id="ic-theme" viewBox="0 0 16 16">
+        <path d="M12.75 9.75A5 5 0 1 1 6.25 3.25a4 4 0 0 0 6.5 6.5z" />
+      </symbol>
+      <symbol id="ic-edit" viewBox="0 0 16 16">
+        <path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5z" />
+      </symbol>
+      <symbol id="ic-move" viewBox="0 0 16 16">
+        <path d="M3 5.5h9M9.5 3l2.5 2.5L9.5 8M13 10.5H4M6.5 8 4 10.5 6.5 13" />
+      </symbol>
+      <symbol id="ic-x" viewBox="0 0 16 16">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </symbol>
+      <symbol id="ic-copy" viewBox="0 0 16 16">
+        <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.25" />
+        <path d="M10.5 5.5V4a1.25 1.25 0 0 0-1.25-1.25H4A1.25 1.25 0 0 0 2.75 4v5.25A1.25 1.25 0 0 0 4 10.5h1.5" />
+      </symbol>
+      <symbol id="ic-external" viewBox="0 0 16 16">
+        <path d="M9.5 2.5h4v4M13.5 2.5 7 9M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" />
+      </symbol>
+      <symbol id="ic-bookmark" viewBox="0 0 16 16">
+        <path d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-3-5 3v-10a1 1 0 0 1 1-1z" />
+      </symbol>
+      <symbol id="ic-compact" viewBox="0 0 16 16">
+        <path d="M8 2.25v3.5M6 4.25l2 1.75 2-1.75M8 13.75v-3.5M6 11.75l2-1.75 2 1.75M2.75 8h10.5" />
+      </symbol>
+    </svg>
+  );
+}
