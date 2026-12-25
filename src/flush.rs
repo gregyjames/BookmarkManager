@@ -109,6 +109,13 @@ fn write_flush_snapshot(
     write_flush_snapshot_locked(&mut guard, snap, &encrypted)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ClearFailureOutcome {
+    NonePending,
+    Cleared,
+    NewerFailureRemains,
+}
+
 struct FlushErrorState {
     next_seq: u64,
     failed_seq: Option<u64>,
@@ -150,14 +157,18 @@ impl FlushCoordinator {
         }
     }
 
-    fn try_clear_failure(&self, attempt_seq: u64) -> bool {
-        if let Ok(mut guard) = self.error_state.lock()
-            && matches!(guard.failed_seq, Some(failed) if attempt_seq > failed)
-        {
-            guard.failed_seq = None;
-            return true;
+    fn try_clear_failure(&self, attempt_seq: u64) -> ClearFailureOutcome {
+        let Ok(mut guard) = self.error_state.lock() else {
+            return ClearFailureOutcome::NonePending;
+        };
+        match guard.failed_seq {
+            None => ClearFailureOutcome::NonePending,
+            Some(failed) if attempt_seq > failed => {
+                guard.failed_seq = None;
+                ClearFailureOutcome::Cleared
+            }
+            Some(_) => ClearFailureOutcome::NewerFailureRemains,
         }
-        false
     }
 
     pub(crate) fn record_flush_error(&self) {
@@ -317,12 +328,20 @@ impl FlushCoordinator {
                 if pending_now || should_retry {
                     let attempt_seq = flusher.begin_attempt();
                     match flusher.flush_now_attempt(&session, false, attempt_seq) {
-                        Ok(()) => {
-                            retry_delay = None;
-                            if flusher.try_clear_failure(attempt_seq) {
+                        Ok(()) => match flusher.try_clear_failure(attempt_seq) {
+                            ClearFailureOutcome::NonePending => {
+                                retry_delay = None;
+                            }
+                            ClearFailureOutcome::Cleared => {
+                                retry_delay = None;
                                 on_error(None);
                             }
-                        }
+                            ClearFailureOutcome::NewerFailureRemains => {
+                                if !should_shutdown {
+                                    retry_delay = Some(initial_retry_delay);
+                                }
+                            }
+                        },
                         Err(err) => {
                             eprintln!("encrypted vault flush failed: {err}");
                             on_error(Some(err));
@@ -607,11 +626,94 @@ mod tests {
         flusher.record_failure_at(s2);
 
         // Earlier attempt completing after s2 failed must not emit recovery.
-        assert!(!flusher.try_clear_failure(s1));
+        assert_eq!(
+            flusher.try_clear_failure(s1),
+            ClearFailureOutcome::NewerFailureRemains
+        );
 
         // A subsequent successful attempt resolves the recorded failure once.
         let s3 = flusher.begin_attempt();
-        assert!(flusher.try_clear_failure(s3));
-        assert!(!flusher.try_clear_failure(flusher.begin_attempt()));
+        assert_eq!(
+            flusher.try_clear_failure(s3),
+            ClearFailureOutcome::Cleared
+        );
+        assert_eq!(
+            flusher.try_clear_failure(flusher.begin_attempt()),
+            ClearFailureOutcome::NonePending
+        );
+    }
+
+    #[test]
+    fn worker_schedules_followup_when_newer_failure_remains() {
+        use std::sync::mpsc;
+        use std::time::Instant;
+
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_flush_followup_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        fs::create_dir_all(&base_dir).unwrap();
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("followup-test-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "followup-test-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        let (tx, rx) = mpsc::channel();
+        flusher.spawn_worker_with_delays(
+            Arc::clone(&session),
+            Duration::from_millis(5),
+            Duration::from_millis(20),
+            Duration::from_millis(80),
+            move |status| {
+                let _ = tx.send(status);
+            },
+        );
+
+        {
+            let mut guard = session.lock().unwrap();
+            guard.schedule_flush_if_encrypted();
+
+            // Wait until the worker has started attempt 1 and is blocked on session lock.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if flusher.error_state.lock().unwrap().next_seq >= 2 {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for worker to begin attempt 1"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+
+            // Record a newer failure without calling notify_dirty().
+            let newer_seq = flusher.begin_attempt();
+            flusher.record_failure_at(newer_seq);
+        }
+
+        // Worker's attempt 1 succeeds while newer_seq is recorded, so it must
+        // schedule a follow-up attempt and emit recovery without another notification.
+        let status = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            status.is_none(),
+            "expected recovery callback from follow-up attempt"
+        );
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "followup-test-pass").unwrap();
+
+        flusher.shutdown(true);
+        let _ = fs::remove_dir_all(&base_dir);
     }
 }
