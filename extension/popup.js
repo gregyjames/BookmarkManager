@@ -19,6 +19,7 @@ const els = {
   inputUrl: document.getElementById("input-url"),
   inputFolder: document.getElementById("input-folder"),
   inputTags: document.getElementById("input-tags"),
+  inputNotes: document.getElementById("input-notes"),
   tagSuggestions: document.getElementById("tag-suggestions"),
   formStatus: document.getElementById("form-status"),
   btnRemove: document.getElementById("btn-remove"),
@@ -77,11 +78,13 @@ function setEditMode(bookmark) {
     els.inputUrl.value = bookmark.url || activeTabUrl;
     els.inputFolder.value = bookmark.folderId != null ? String(bookmark.folderId) : "";
     els.inputTags.value = Array.isArray(bookmark.tags) ? bookmark.tags.join(", ") : "";
+    els.inputNotes.value = bookmark.notes || "";
   } else {
     els.popupHeading.textContent = "SAVE BOOKMARK";
     els.savedBadge.classList.add("hidden");
     els.btnRemove.classList.add("hidden");
     els.btnSave.textContent = "Save bookmark";
+    els.inputNotes.value = "";
   }
 }
 
@@ -320,7 +323,7 @@ els.btnRemove.addEventListener("click", async () => {
     });
     if (resp.ok) {
       setEditMode(null);
-      setFormStatus("Removed.", true);
+      setFormStatus("Moved to Trash.", true);
       notifyBadgeRefresh(activeTabUrl);
     } else {
       const data = await resp.json().catch(() => ({}));
@@ -338,6 +341,7 @@ els.saveForm.addEventListener("submit", async (e) => {
   const title = els.inputTitle.value.trim();
   const url = els.inputUrl.value.trim();
   const tags = parseTags(els.inputTags.value);
+  const notes = els.inputNotes.value.trim();
   const folderId = els.inputFolder.value ? Number(els.inputFolder.value) : null;
 
   els.btnSave.disabled = true;
@@ -350,6 +354,7 @@ els.saveForm.addEventListener("submit", async (e) => {
           url,
           folderId,
           tags,
+          notes,
         }),
       });
       if (resp.ok) {
@@ -372,6 +377,7 @@ els.saveForm.addEventListener("submit", async (e) => {
           iconUri: activeIconUri,
           thumbnailUri: null,
           tags,
+          notes,
         }),
       });
 
