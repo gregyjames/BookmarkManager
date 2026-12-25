@@ -3,7 +3,7 @@
 A cross-browser Manifest V3 extension (Firefox, Chrome, Chromium, Brave, Edge) that connects to the running Evermark desktop app (including encrypted, unlocked databases) via a loopback-only HTTP bridge (`127.0.0.1:47821`).
 
 ## Features
-- **Already-bookmarked detection & edit-in-place:** The toolbar icon shows a green `✓` badge on saved pages. Opening the popup lets you edit the title, URL, folder, or tags—or remove the bookmark.
+- **Already-bookmarked detection & edit-in-place:** The toolbar icon shows a green `✓` badge on saved pages. Opening the popup lets you edit the title, URL, folder, tags, or notes (Markdown supported)—or move the bookmark to Trash.
 - **Omnibox search:** Type `bm <query>` in your browser address bar to search your local vault and jump directly to a saved bookmark.
 - **Save all tabs in window:** Capture all open `http(s)` tabs in the current window into a new dated folder with optional shared tags.
 
