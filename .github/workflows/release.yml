@@ -43,7 +43,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: |
           cd extension
-          zip -r ../bookmarks-firefox-extension.zip .
+          zip -r ../evermark-firefox-extension.zip .
 
       - name: Build app and upload release assets
         uses: tauri-apps/tauri-action@v0
@@ -52,7 +52,7 @@ jobs:
         with:
           projectPath: "."
           tagName: "${{ github.ref_name }}"
-          releaseName: "Bookmarks ${{ github.ref_name }}"
+          releaseName: "Evermark ${{ github.ref_name }}"
           releaseBody: "See the assets below to download the macOS and Windows apps and the browser extension."
           releaseDraft: false
           prerelease: false
@@ -61,4 +61,4 @@ jobs:
         if: matrix.os == 'macos-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" bookmarks-firefox-extension.zip --clobber
+        run: gh release upload "${{ github.ref_name }}" evermark-firefox-extension.zip --clobber
