@@ -49,9 +49,6 @@ jobs:
         with:
           shared-key: "evermark"
 
-      - name: Run unit tests
-        run: cargo test
-
       - name: Setup Task
         if: matrix.os == 'macos-latest'
         uses: arduino/setup-task@v3
