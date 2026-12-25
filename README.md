@@ -1,0 +1,41 @@
+# Bookmarks
+
+A local-first, private bookmark manager built with Rust, Tauri, and SQLite.
+
+Do you use multiple browsers and want a central store for all your bookmarks that you can self-host? Well, this is the tool for you!
+
+![Welcome screen](assets/welcome.jpg)
+
+![Library view with inspector](assets/library.jpg)
+
+## Features
+
+- Local SQLite libraries with optional encryption (Argon2 + ChaCha20-Poly1305)
+- Folders, tags, inspector with cover previews, and fast filtering (`#tag`, `site:domain`)
+- Import from Firefox JSON or Netscape HTML; export to Netscape HTML
+- Companion Manifest V3 browser extension for Firefox and Chromium browsers
+
+## Usage
+
+```bash
+# Launch the desktop app
+cargo run
+cargo run -- --db path/to/bookmarks.db
+
+# Import Firefox JSON or Netscape HTML
+cargo run -- import <file> [--db <path>]
+
+# Export to Netscape HTML
+cargo run -- export <file.html> [--db <path>]
+
+# Run tests
+cargo test
+```
+
+## Browser Extension
+
+See [`extension/README.md`](extension/README.md) for installation and local bridge details.
+
+## License
+
+[MIT](LICENSE)
