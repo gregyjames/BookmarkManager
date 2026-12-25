@@ -120,6 +120,22 @@ export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
 export const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
 export const [flushErrorMessage, setFlushErrorMessage] = createSignal<string | null>(null);
 export const [dropOverlayOpen, setDropOverlayOpen] = createSignal(false);
+export const [navBackStack, setNavBackStack] = createSignal<number[]>([]);
+export const [navForwardStack, setNavForwardStack] = createSignal<number[]>([]);
+export const [scrollSelectedSeq, setScrollSelectedSeq] = createSignal(0);
+
+export function canGoBack(): boolean {
+  return navBackStack().length > 0;
+}
+
+export function canGoForward(): boolean {
+  return navForwardStack().length > 0;
+}
+
+export function clearNavHistory(): void {
+  setNavBackStack([]);
+  setNavForwardStack([]);
+}
 
 export const thumbnailCache = new Map<number, string | null>();
 export function clearThumbnailCache(): void {
@@ -367,11 +383,87 @@ export async function copySelectedUrl(): Promise<void> {
   }
 }
 
+export async function jumpToBookmark(
+  targetId: number,
+  options?: { recordHistory?: boolean },
+): Promise<boolean> {
+  const fromId = selectedBookmark()?.id ?? null;
+  const reqSession = state.dbSession;
+
+  if (fromId === targetId) {
+    setState({
+      inspectorMode: "edit",
+      iconPopoverOpen: false,
+      coverPopoverOpen: false,
+    });
+    setScrollSelectedSeq((s) => s + 1);
+    return true;
+  }
+
+  let idx = state.bookmarks.findIndex((b) => b.id === targetId);
+  if (idx < 0) {
+    setState(
+      "filter",
+      reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }),
+    );
+    await refreshBookmarks();
+    if (state.dbSession !== reqSession) return false;
+    idx = state.bookmarks.findIndex((b) => b.id === targetId);
+  }
+
+  if (idx < 0) {
+    setStatus("Linked bookmark not found");
+    return false;
+  }
+
+  if (options?.recordHistory !== false && fromId != null) {
+    setNavBackStack((prev) => [...prev, fromId].slice(-50));
+    setNavForwardStack([]);
+  }
+
+  batch(() => {
+    setState({
+      selectedIndex: idx,
+      inspectorMode: "edit",
+      iconPopoverOpen: false,
+      coverPopoverOpen: false,
+    });
+    resetDeleteConfirm();
+    setScrollSelectedSeq((s) => s + 1);
+  });
+  return true;
+}
+
+export async function navigateBack(): Promise<void> {
+  const back = navBackStack();
+  if (back.length === 0) return;
+  const targetId = back[back.length - 1];
+  const currentId = selectedBookmark()?.id ?? null;
+  setNavBackStack(back.slice(0, -1));
+  if (currentId != null && currentId !== targetId) {
+    setNavForwardStack((prev) => [...prev, currentId].slice(-50));
+  }
+  await jumpToBookmark(targetId, { recordHistory: false });
+}
+
+export async function navigateForward(): Promise<void> {
+  const fwd = navForwardStack();
+  if (fwd.length === 0) return;
+  const targetId = fwd[fwd.length - 1];
+  const currentId = selectedBookmark()?.id ?? null;
+  setNavForwardStack(fwd.slice(0, -1));
+  if (currentId != null && currentId !== targetId) {
+    setNavBackStack((prev) => [...prev, currentId].slice(-50));
+  }
+  await jumpToBookmark(targetId, { recordHistory: false });
+}
+
 export function clearUiForLock(): void {
   refreshSeq += 1;
   overviewSeq += 1;
   cancelSearchDebounce();
   clearThumbnailCache();
+  clearNavHistory();
   setNotesModalOpen(false);
   setState("dbSession", (s) => s + 1);
   setState({
@@ -424,6 +516,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
       selectedIndex: 0,
     });
     setExpandedFolders(new Set<number>());
+    clearNavHistory();
     setNotesModalOpen(false);
     setState("dbSession", (s) => s + 1);
     resetDeleteConfirm();
