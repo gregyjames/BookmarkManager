@@ -1,8 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -18,177 +16,10 @@ use crate::db::{
     UpdateBookmarkInput,
 };
 use crate::firefox::{self, ImportStats};
+use crate::flush::{FlushCoordinator, FlushSignal, FlushSnapshot};
 use crate::netscape::{self, ExportStats};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
-const FLUSH_COALESCE_DELAY: Duration = Duration::from_millis(250);
-
-struct FlushSignalState {
-    pending: bool,
-    shutdown: bool,
-}
-
-pub(crate) struct FlushSignal {
-    state: Mutex<FlushSignalState>,
-    cv: Condvar,
-}
-
-impl FlushSignal {
-    pub(crate) fn new() -> Self {
-        Self {
-            state: Mutex::new(FlushSignalState {
-                pending: false,
-                shutdown: false,
-            }),
-            cv: Condvar::new(),
-        }
-    }
-
-    fn notify_dirty(&self) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.pending = true;
-            self.cv.notify_one();
-        }
-    }
-
-    fn notify_shutdown(&self) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.shutdown = true;
-            self.cv.notify_one();
-        }
-    }
-}
-
-struct FlushSnapshot {
-    path: String,
-    plaintext: Zeroizing<Vec<u8>>,
-    derived_key: crypto::DerivedKey,
-    generation: u64,
-    epoch: u64,
-}
-
-struct FlushWriteState {
-    last_path: String,
-    last_generation: u64,
-    min_epoch: u64,
-}
-
-impl FlushWriteState {
-    fn new() -> Self {
-        Self {
-            last_path: String::new(),
-            last_generation: 0,
-            min_epoch: 1,
-        }
-    }
-}
-
-fn write_flush_snapshot_locked(
-    guard: &mut FlushWriteState,
-    snap: FlushSnapshot,
-    encrypted: &[u8],
-) -> Result<(), String> {
-    if snap.epoch < guard.min_epoch {
-        return Ok(());
-    }
-    if guard.last_path == snap.path && snap.generation <= guard.last_generation {
-        return Ok(());
-    }
-    crypto::atomic_write(Path::new(&snap.path), encrypted).map_err(|e| e.to_string())?;
-    guard.last_path = snap.path;
-    guard.last_generation = snap.generation;
-    Ok(())
-}
-
-fn write_flush_snapshot(
-    io_state: &Mutex<FlushWriteState>,
-    snap: FlushSnapshot,
-) -> Result<(), String> {
-    let encrypted = crypto::encrypt_bytes_with_key(snap.plaintext.as_slice(), &snap.derived_key)
-        .map_err(|e| e.to_string())?;
-    let mut guard = io_state.lock().map_err(|_| "flush lock poisoned")?;
-    write_flush_snapshot_locked(&mut guard, snap, &encrypted)
-}
-
-fn flush_locked_session_if_dirty(
-    io_guard: &mut FlushWriteState,
-    session: &mut DbSession,
-) -> Result<(), String> {
-    let Some(snap) = session.take_flush_snapshot(false)? else {
-        return Ok(());
-    };
-    let path = snap.path.clone();
-    let generation = snap.generation;
-    let encrypted = crypto::encrypt_bytes_with_key(snap.plaintext.as_slice(), &snap.derived_key)
-        .map_err(|e| e.to_string())?;
-    write_flush_snapshot_locked(io_guard, snap, &encrypted)?;
-    session.mark_flushed(&path, generation);
-    Ok(())
-}
-
-fn flush_session_now(
-    session: &Arc<Mutex<DbSession>>,
-    io_state: &Arc<Mutex<FlushWriteState>>,
-    force: bool,
-) -> Result<(), String> {
-    let snap = {
-        let mut guard = session.lock().map_err(|_| "database lock poisoned")?;
-        guard.take_flush_snapshot(force)?
-    };
-    let Some(snap) = snap else {
-        return Ok(());
-    };
-    let path = snap.path.clone();
-    let generation = snap.generation;
-    write_flush_snapshot(io_state, snap)?;
-    if let Ok(mut guard) = session.lock() {
-        guard.mark_flushed(&path, generation);
-    }
-    Ok(())
-}
-
-fn spawn_flush_worker(
-    session: Arc<Mutex<DbSession>>,
-    io_state: Arc<Mutex<FlushWriteState>>,
-    signal: Arc<FlushSignal>,
-) {
-    thread::spawn(move || {
-        loop {
-            let should_shutdown = {
-                let Ok(mut guard) = signal.state.lock() else {
-                    break;
-                };
-                while !guard.pending && !guard.shutdown {
-                    guard = match signal.cv.wait(guard) {
-                        Ok(g) => g,
-                        Err(_) => return,
-                    };
-                }
-                guard.shutdown
-            };
-
-            if !should_shutdown {
-                thread::sleep(FLUSH_COALESCE_DELAY);
-            }
-
-            let pending = if let Ok(mut guard) = signal.state.lock() {
-                let was_pending = guard.pending;
-                guard.pending = false;
-                was_pending
-            } else {
-                false
-            };
-
-            if pending {
-                let _ = flush_session_now(&session, &io_state, false);
-            }
-
-            if should_shutdown {
-                break;
-            }
-        }
-    });
-}
 
 pub(crate) enum DbMode {
     Unopened,
@@ -228,7 +59,10 @@ impl DbSession {
         }
     }
 
-    fn take_flush_snapshot(&mut self, force: bool) -> Result<Option<FlushSnapshot>, String> {
+    pub(crate) fn take_flush_snapshot(
+        &mut self,
+        force: bool,
+    ) -> Result<Option<FlushSnapshot>, String> {
         let DbMode::EncryptedUnlocked {
             conn, derived_key, ..
         } = &mut self.mode
@@ -251,7 +85,7 @@ impl DbSession {
         }))
     }
 
-    fn mark_flushed(&mut self, path: &str, generation: u64) {
+    pub(crate) fn mark_flushed(&mut self, path: &str, generation: u64) {
         if self.path == path && generation > self.flushed_gen {
             self.flushed_gen = generation;
         }
@@ -291,7 +125,7 @@ impl DbSession {
 
 struct AppState {
     session: Arc<Mutex<DbSession>>,
-    io_state: Arc<Mutex<FlushWriteState>>,
+    flusher: FlushCoordinator,
     bridge_token: String,
 }
 
@@ -337,9 +171,9 @@ fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
 fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, String> {
     let mode = open_path_into_mode(path)?;
     let path_str = path.to_string_lossy().into_owned();
-    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
+    let mut io_guard = state.flusher.lock_io()?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    flush_locked_session_if_dirty(&mut io_guard, &mut session)?;
+    FlushCoordinator::flush_locked(&mut io_guard, &mut session)?;
     session.path = path_str;
     session.mode = mode;
     let new_epoch = session.advance_epoch();
@@ -412,9 +246,9 @@ async fn pick_and_create_database(
         .map_err(|e| format!("invalid file path: {e}"))?;
     let conn = Connection::open(&path).map_err(|e| format!("failed to create database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
-    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
+    let mut io_guard = state.flusher.lock_io()?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    flush_locked_session_if_dirty(&mut io_guard, &mut session)?;
+    FlushCoordinator::flush_locked(&mut io_guard, &mut session)?;
     session.path = path.to_string_lossy().into_owned();
     session.mode = DbMode::Plain { conn };
     let new_epoch = session.advance_epoch();
@@ -447,10 +281,10 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
 
 #[tauri::command]
 fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
-    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
+    let mut io_guard = state.flusher.lock_io()?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
-        flush_locked_session_if_dirty(&mut io_guard, &mut session)?;
+        FlushCoordinator::flush_locked(&mut io_guard, &mut session)?;
         session.mode = DbMode::EncryptedLocked;
         let new_epoch = session.advance_epoch();
         io_guard.min_epoch = new_epoch;
@@ -463,7 +297,7 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
     if passphrase.is_empty() {
         return Err("Passphrase cannot be empty.".to_string());
     }
-    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
+    let mut io_guard = state.flusher.lock_io()?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let plaintext = {
         let conn = match &mut session.mode {
@@ -501,7 +335,7 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
 #[tauri::command]
 fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
     let passphrase = Zeroizing::new(passphrase);
-    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
+    let mut io_guard = state.flusher.lock_io()?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let path = session.path.clone();
     let plaintext = match &mut session.mode {
@@ -548,7 +382,7 @@ fn change_passphrase(
     }
     let current_passphrase = Zeroizing::new(current_passphrase);
     let new_passphrase = Zeroizing::new(new_passphrase);
-    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
+    let mut io_guard = state.flusher.lock_io()?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let path = session.path.clone();
     match &mut session.mode {
@@ -924,7 +758,7 @@ fn compact_database(state: State<'_, AppState>) -> Result<(), String> {
         let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
         db::compact_db(session.conn_mut()?).map_err(|e| e.to_string())?;
     }
-    flush_session_now(&state.session, &state.io_state, true)
+    state.flusher.flush_now(&state.session, true)
 }
 
 #[tauri::command]
@@ -942,27 +776,21 @@ pub fn launch_gui(db_path: Option<String>) {
         }
         None => (String::new(), DbMode::Unopened),
     };
-    let flush_signal = Arc::new(FlushSignal::new());
-    let io_state = Arc::new(Mutex::new(FlushWriteState::new()));
+    let flusher = FlushCoordinator::new();
     let session = Arc::new(Mutex::new(DbSession {
         path,
         mode,
         dirty_gen: 0,
         flushed_gen: 0,
         epoch: 1,
-        flush_signal: Arc::clone(&flush_signal),
+        flush_signal: flusher.signal(),
     }));
-    spawn_flush_worker(
-        Arc::clone(&session),
-        Arc::clone(&io_state),
-        Arc::clone(&flush_signal),
-    );
+    flusher.spawn_worker(Arc::clone(&session));
     let bridge_token = bridge::load_or_create_token();
     let session_for_bridge = Arc::clone(&session);
     let session_for_icons = Arc::clone(&session);
     let session_for_exit = Arc::clone(&session);
-    let io_for_exit = Arc::clone(&io_state);
-    let signal_for_exit = Arc::clone(&flush_signal);
+    let flusher_for_exit = flusher.clone();
     let token_for_bridge = bridge_token.clone();
 
     tauri::Builder::default()
@@ -1016,7 +844,7 @@ pub fn launch_gui(db_path: Option<String>) {
         })
         .manage(AppState {
             session,
-            io_state,
+            flusher,
             bridge_token,
         })
         .setup(move |app| {
@@ -1063,105 +891,8 @@ pub fn launch_gui(db_path: Option<String>) {
         .expect("error while building Bookmarks application")
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
-                let _ = flush_session_now(&session_for_exit, &io_for_exit, false);
-                signal_for_exit.notify_shutdown();
+                let _ = flusher_for_exit.flush_now(&session_for_exit, false);
+                flusher_for_exit.shutdown();
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn write_flush_snapshot_skips_stale_generations() {
-        let tmp = std::env::temp_dir().join(format!(
-            "bookmarks_flush_snapshot_test_{}.db",
-            std::process::id()
-        ));
-        let path_str = tmp.to_string_lossy().into_owned();
-        let io_state = Mutex::new(FlushWriteState::new());
-        let derived_key = crypto::DerivedKey::derive_new("flush-test-pass").unwrap();
-
-        let snap_v2 = FlushSnapshot {
-            path: path_str.clone(),
-            plaintext: Zeroizing::new(b"version-2".to_vec()),
-            derived_key: derived_key.clone(),
-            generation: 2,
-            epoch: 1,
-        };
-        let snap_v1 = FlushSnapshot {
-            path: path_str,
-            plaintext: Zeroizing::new(b"version-1".to_vec()),
-            derived_key,
-            generation: 1,
-            epoch: 1,
-        };
-
-        write_flush_snapshot(&io_state, snap_v2).unwrap();
-        write_flush_snapshot(&io_state, snap_v1).unwrap();
-
-        let raw = fs::read(&tmp).unwrap();
-        let (decrypted, _) = crypto::decrypt_bytes_with_key(&raw, "flush-test-pass").unwrap();
-        assert_eq!(decrypted.as_slice(), b"version-2");
-
-        let _ = fs::remove_file(&tmp);
-    }
-
-    #[test]
-    fn write_flush_snapshot_persists_after_epoch_advance_and_rejects_old_epoch() {
-        let tmp = std::env::temp_dir().join(format!(
-            "bookmarks_flush_epoch_test_{}.db",
-            std::process::id()
-        ));
-        let path_str = tmp.to_string_lossy().into_owned();
-        let io_state = Mutex::new(FlushWriteState::new());
-        let derived_key = crypto::DerivedKey::derive_new("epoch-test-pass").unwrap();
-
-        write_flush_snapshot(
-            &io_state,
-            FlushSnapshot {
-                path: path_str.clone(),
-                plaintext: Zeroizing::new(b"epoch-1-gen-1".to_vec()),
-                derived_key: derived_key.clone(),
-                generation: 1,
-                epoch: 1,
-            },
-        )
-        .unwrap();
-
-        // Simulate epoch advance (e.g. lock/reopen/rekey) without resetting generation.
-        io_state.lock().unwrap().min_epoch = 2;
-
-        write_flush_snapshot(
-            &io_state,
-            FlushSnapshot {
-                path: path_str.clone(),
-                plaintext: Zeroizing::new(b"epoch-2-gen-2".to_vec()),
-                derived_key: derived_key.clone(),
-                generation: 2,
-                epoch: 2,
-            },
-        )
-        .unwrap();
-
-        // Late snapshot from epoch 1 with higher generation must be rejected.
-        write_flush_snapshot(
-            &io_state,
-            FlushSnapshot {
-                path: path_str,
-                plaintext: Zeroizing::new(b"stale-epoch-1".to_vec()),
-                derived_key,
-                generation: 99,
-                epoch: 1,
-            },
-        )
-        .unwrap();
-
-        let raw = fs::read(&tmp).unwrap();
-        let (decrypted, _) = crypto::decrypt_bytes_with_key(&raw, "epoch-test-pass").unwrap();
-        assert_eq!(decrypted.as_slice(), b"epoch-2-gen-2");
-
-        let _ = fs::remove_file(&tmp);
-    }
 }
