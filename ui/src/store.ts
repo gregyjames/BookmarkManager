@@ -6,6 +6,7 @@ import type {
   AuthMode,
   BookmarkFilter,
   BookmarkRow,
+  CollectionFilter,
   DbInfo,
   DraftBookmark,
   FolderRow,
@@ -266,8 +267,12 @@ export function toggleTagFilter(tag: string): void {
   void refreshBookmarks();
 }
 
+export function setCollectionFilter(col: CollectionFilter): void {
+  setState("filter", "collection", reconcile(col));
+}
+
 export function clearFilters(): void {
-  setState("filter", { collection: { type: "all" }, query: "", tags: [], domain: null });
+  setState("filter", reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }));
   void refreshBookmarks();
 }
 
@@ -366,8 +371,11 @@ export function clearRecentDbs(): void {
 export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<void> {
   batch(() => {
     setRecentDbs(recordRecentDb(info));
+    setState(
+      "filter",
+      reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }),
+    );
     setState({
-      filter: { collection: { type: "all" }, query: "", tags: [], domain: null },
       inspectorMode: "closed",
       iconPopoverOpen: false,
       coverPopoverOpen: false,

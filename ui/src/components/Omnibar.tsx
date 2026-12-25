@@ -6,6 +6,7 @@ import {
   refreshBookmarks,
   resetDeleteConfirm,
   scheduleSearchRefresh,
+  setCollectionFilter,
   setState,
   state,
   toggleTagFilter,
@@ -53,7 +54,7 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
         chips.push({
           label: `folder:${f.name} ×`,
           onClick: () => {
-            setState("filter", "collection", { type: "all" });
+            setCollectionFilter({ type: "all" });
             void refreshBookmarks();
           },
         });

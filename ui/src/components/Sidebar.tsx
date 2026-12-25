@@ -13,6 +13,7 @@ import {
   openAuthDialog,
   refreshBookmarks,
   reloadAll,
+  setCollectionFilter,
   setDbMenuOpen,
   setState,
   setStatus,
@@ -56,7 +57,7 @@ export function Sidebar() {
   };
 
   const selectCollection = (col: CollectionFilter) => {
-    setState("filter", "collection", col);
+    setCollectionFilter(col);
     void refreshBookmarks();
   };
 
@@ -796,7 +797,7 @@ function FolderTreeItem(props: {
                   state.filter.collection.type === "folder" &&
                   state.filter.collection.value === props.folder.id
                 ) {
-                  setState("filter", "collection", { type: "all" });
+                  setCollectionFilter({ type: "all" });
                 }
                 setStatus(`Deleted folder "${props.folder.name}" (kept links)`);
                 await reloadAll();
@@ -815,7 +816,7 @@ function FolderTreeItem(props: {
                 const removed = await tauri.deleteFolder(props.folder.id, true);
                 setState("deletingFolderId", null);
                 if (state.filter.collection.type === "folder") {
-                  setState("filter", "collection", { type: "all" });
+                  setCollectionFilter({ type: "all" });
                 }
                 setStatus(`Deleted "${props.folder.name}" and ${removed} bookmark(s)`);
                 await reloadAll();
