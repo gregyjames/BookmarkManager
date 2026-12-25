@@ -45,6 +45,8 @@ export const tauri = {
   pickIconFile: () => invoke<string | null>("pick_icon_file"),
   fetchCoverForUrl: (url: string) => invoke<string | null>("fetch_cover_for_url", { url }),
   fetchMetadataForUrl: (url: string) => invoke<PageMetadata>("fetch_metadata_for_url", { url }),
+  fetchDescriptionForUrl: (url: string) =>
+    invoke<string | null>("fetch_description_for_url", { url }),
   pickAndImportBookmarks: () => invoke<ImportStats | null>("pick_and_import_bookmarks"),
   importBookmarksContent: (content: string, filename: string) =>
     invoke<ImportStats>("import_bookmarks_content", { content, filename }),

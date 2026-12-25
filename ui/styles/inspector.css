@@ -203,6 +203,13 @@
   color: var(--muted);
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .field-input {
   width: 100%;
   border: 1px solid var(--border);

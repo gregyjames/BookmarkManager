@@ -47,6 +47,7 @@ export function Inspector() {
   const [fetchingIcon, setFetchingIcon] = createSignal(false);
   const [fetchingCover, setFetchingCover] = createSignal(false);
   const [fetchingMeta, setFetchingMeta] = createSignal(false);
+  const [fetchingDesc, setFetchingDesc] = createSignal(false);
   let metaFetchSeq = 0;
   let lastAutofilledUrl = "";
 
@@ -826,9 +827,46 @@ export function Inspector() {
           </div>
 
           <div class="field-group">
-            <label class="field-label" for="insp-description">
-              DESCRIPTION
-            </label>
+            <div class="field-label-row">
+              <label class="field-label" for="insp-description">
+                DESCRIPTION
+              </label>
+              <button
+                id="btn-desc-fetch"
+                class="btn-link"
+                type="button"
+                disabled={fetchingDesc()}
+                onClick={async () => {
+                  const url = urlInput().trim();
+                  if (!url) {
+                    setStatus("Enter a URL first");
+                    return;
+                  }
+                  setFetchingDesc(true);
+                  try {
+                    const desc = await tauri.fetchDescriptionForUrl(url);
+                    if (desc?.trim()) {
+                      const trimmed = desc.trim();
+                      setDescriptionInput(trimmed);
+                      if (isCreate()) {
+                        setState("draft", "description", trimmed);
+                        setStatus("Fetched description");
+                      } else {
+                        await saveEditPatch({ description: trimmed }, "Fetched description");
+                      }
+                    } else {
+                      setStatus("No description found on page");
+                    }
+                  } catch (err) {
+                    setStatus(`Description fetch failed: ${err}`);
+                  } finally {
+                    setFetchingDesc(false);
+                  }
+                }}
+              >
+                {fetchingDesc() ? "Fetching…" : "Fetch"}
+              </button>
+            </div>
             <textarea
               id="insp-description"
               class="field-input field-textarea"
