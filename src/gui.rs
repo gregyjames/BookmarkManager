@@ -208,19 +208,34 @@ fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
     Ok(DbMode::Plain { conn })
 }
 
-fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, String> {
+fn open_and_swap(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+    path: &Path,
+) -> Result<DbInfo, String> {
     let mode = open_path_into_mode(path)?;
     let path_str = path.to_string_lossy().into_owned();
-    state
-        .flusher
-        .with_io_and_session(&state.session, |io_guard, session| {
-            FlushCoordinator::flush_locked(io_guard, session)?;
-            session.path = path_str;
-            session.mode = mode;
-            let new_epoch = session.advance_epoch();
-            io_guard.fence_epoch(new_epoch);
-            Ok(session.info())
-        })
+    let (info, clear_seq) =
+        state
+            .flusher
+            .with_io_and_session(&state.session, |io_guard, session| {
+                FlushCoordinator::flush_locked(io_guard, session)?;
+                session.path = path_str;
+                session.mode = mode;
+                let new_epoch = session.advance_epoch();
+                io_guard.fence_epoch(new_epoch);
+                let clear_seq = state.flusher.clear_recorded_failure();
+                Ok((session.info(), clear_seq))
+            })?;
+    let _ = app.emit(
+        "vault-flush-status",
+        FlushStatusEvent {
+            seq: clear_seq,
+            error: None,
+            recovered: false,
+        },
+    );
+    Ok(info)
 }
 
 #[derive(Serialize)]
@@ -240,12 +255,16 @@ fn get_db_info(state: State<'_, AppState>) -> Result<DbInfo, String> {
 }
 
 #[tauri::command]
-fn open_database_path(state: State<'_, AppState>, path: String) -> Result<DbInfo, String> {
+fn open_database_path(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DbInfo, String> {
     let p = Path::new(&path);
     if !p.exists() {
         return Err("Database file no longer exists.".to_string());
     }
-    open_and_swap(&state, p)
+    open_and_swap(&app, &state, p)
 }
 
 #[tauri::command]
@@ -265,7 +284,7 @@ async fn pick_and_open_database(
     let path = file_path
         .into_path()
         .map_err(|e| format!("invalid file path: {e}"))?;
-    open_and_swap(&state, &path).map(Some)
+    open_and_swap(&app, &state, &path).map(Some)
 }
 
 #[tauri::command]
@@ -288,16 +307,27 @@ async fn pick_and_create_database(
         .map_err(|e| format!("invalid file path: {e}"))?;
     let conn = Connection::open(&path).map_err(|e| format!("failed to create database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
-    state
-        .flusher
-        .with_io_and_session(&state.session, |io_guard, session| {
-            FlushCoordinator::flush_locked(io_guard, session)?;
-            session.path = path.to_string_lossy().into_owned();
-            session.mode = DbMode::Plain { conn };
-            let new_epoch = session.advance_epoch();
-            io_guard.fence_epoch(new_epoch);
-            Ok(Some(session.info()))
-        })
+    let (info, clear_seq) =
+        state
+            .flusher
+            .with_io_and_session(&state.session, |io_guard, session| {
+                FlushCoordinator::flush_locked(io_guard, session)?;
+                session.path = path.to_string_lossy().into_owned();
+                session.mode = DbMode::Plain { conn };
+                let new_epoch = session.advance_epoch();
+                io_guard.fence_epoch(new_epoch);
+                let clear_seq = state.flusher.clear_recorded_failure();
+                Ok((session.info(), clear_seq))
+            })?;
+    let _ = app.emit(
+        "vault-flush-status",
+        FlushStatusEvent {
+            seq: clear_seq,
+            error: None,
+            recovered: false,
+        },
+    );
+    Ok(Some(info))
 }
 
 #[tauri::command]
@@ -862,6 +892,7 @@ fn prompt_discard_on_flush_error(
         FlushStatusEvent {
             seq,
             error: Some(err.to_string()),
+            recovered: false,
         },
     );
     if dialog_open

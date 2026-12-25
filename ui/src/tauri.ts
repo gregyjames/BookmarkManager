@@ -68,6 +68,7 @@ export function listenBookmarksChanged(handler: () => void): void {
 export interface FlushStatusEvent {
   seq: number;
   error: string | null;
+  recovered: boolean;
 }
 
 export function listenVaultFlushStatus(handler: (status: FlushStatusEvent) => void): void {

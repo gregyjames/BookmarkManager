@@ -214,9 +214,9 @@ export function App() {
       }
     });
 
-    listenVaultFlushStatus(({ seq, error }) => {
+    listenVaultFlushStatus(({ seq, error, recovered }) => {
       if (!applyFlushStatus(seq, error)) return;
-      if (!error) {
+      if (!error && recovered) {
         setStatus("Encrypted vault saved.");
       }
     });

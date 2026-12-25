@@ -400,6 +400,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
     });
     setExpandedFolders(new Set<number>());
     resetDeleteConfirm();
+    setFlushError(null);
     setDbInfo(info);
     setWelcomeOpen(false);
     if (info.locked) {

@@ -114,6 +114,7 @@ fn write_flush_snapshot(
 pub(crate) struct FlushStatusEvent {
     pub(crate) seq: u64,
     pub(crate) error: Option<String>,
+    pub(crate) recovered: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -182,6 +183,16 @@ impl FlushCoordinator {
         let seq = self.begin_attempt();
         self.record_failure_at(seq);
         self.signal.notify_dirty();
+        seq
+    }
+
+    pub(crate) fn clear_recorded_failure(&self) -> u64 {
+        let Ok(mut guard) = self.error_state.lock() else {
+            return 0;
+        };
+        let seq = guard.next_seq;
+        guard.next_seq += 1;
+        guard.failed_seq = None;
         seq
     }
 
@@ -345,6 +356,7 @@ impl FlushCoordinator {
                                 on_error(FlushStatusEvent {
                                     seq: attempt_seq,
                                     error: None,
+                                    recovered: true,
                                 });
                             }
                             ClearFailureOutcome::NewerFailureRemains => {
@@ -358,6 +370,7 @@ impl FlushCoordinator {
                             on_error(FlushStatusEvent {
                                 seq: attempt_seq,
                                 error: Some(err),
+                                recovered: false,
                             });
                             if !should_shutdown {
                                 retry_delay = Some(retry_delay.map_or(
@@ -662,6 +675,20 @@ mod tests {
             flusher.try_clear_failure(s3),
             ClearFailureOutcome::Cleared
         );
+        assert_eq!(
+            flusher.try_clear_failure(flusher.begin_attempt()),
+            ClearFailureOutcome::NonePending
+        );
+    }
+
+    #[test]
+    fn clear_recorded_failure_prevents_stale_recovery_after_vault_switch() {
+        let flusher = FlushCoordinator::new();
+        let failed_seq = flusher.begin_attempt();
+        flusher.record_failure_at(failed_seq);
+
+        let clear_seq = flusher.clear_recorded_failure();
+        assert!(clear_seq > failed_seq);
         assert_eq!(
             flusher.try_clear_failure(flusher.begin_attempt()),
             ClearFailureOutcome::NonePending
