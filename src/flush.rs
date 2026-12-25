@@ -3,6 +3,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use serde::Serialize;
 use zeroize::Zeroizing;
 
 use crate::crypto;
@@ -109,6 +110,12 @@ fn write_flush_snapshot(
     write_flush_snapshot_locked(&mut guard, snap, &encrypted)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct FlushStatusEvent {
+    pub(crate) seq: u64,
+    pub(crate) error: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum ClearFailureOutcome {
     NonePending,
@@ -171,10 +178,11 @@ impl FlushCoordinator {
         }
     }
 
-    pub(crate) fn record_flush_error(&self) {
+    pub(crate) fn record_flush_error(&self) -> u64 {
         let seq = self.begin_attempt();
         self.record_failure_at(seq);
         self.signal.notify_dirty();
+        seq
     }
 
     pub(crate) fn signal(&self) -> Arc<FlushSignal> {
@@ -257,7 +265,7 @@ impl FlushCoordinator {
 
     pub(crate) fn spawn_worker<F>(&self, session: Arc<Mutex<DbSession>>, on_error: F)
     where
-        F: FnMut(Option<String>) + Send + 'static,
+        F: FnMut(FlushStatusEvent) + Send + 'static,
     {
         self.spawn_worker_with_delays(
             session,
@@ -276,7 +284,7 @@ impl FlushCoordinator {
         max_retry_delay: Duration,
         mut on_error: F,
     ) where
-        F: FnMut(Option<String>) + Send + 'static,
+        F: FnMut(FlushStatusEvent) + Send + 'static,
     {
         let flusher = self.clone();
         let handle = thread::spawn(move || {
@@ -334,7 +342,10 @@ impl FlushCoordinator {
                             }
                             ClearFailureOutcome::Cleared => {
                                 retry_delay = None;
-                                on_error(None);
+                                on_error(FlushStatusEvent {
+                                    seq: attempt_seq,
+                                    error: None,
+                                });
                             }
                             ClearFailureOutcome::NewerFailureRemains => {
                                 if !should_shutdown {
@@ -344,7 +355,10 @@ impl FlushCoordinator {
                         },
                         Err(err) => {
                             eprintln!("encrypted vault flush failed: {err}");
-                            on_error(Some(err));
+                            on_error(FlushStatusEvent {
+                                seq: attempt_seq,
+                                error: Some(err),
+                            });
                             if !should_shutdown {
                                 retry_delay = Some(retry_delay.map_or(
                                     initial_retry_delay,
@@ -528,17 +542,20 @@ mod tests {
 
         // First attempt fails because base_dir does not exist.
         let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(first.is_some(), "expected flush error callback");
+        assert!(first.error.is_some(), "expected flush error callback");
 
         // Create parent dir without calling notify_dirty() again; retry must recover.
         fs::create_dir_all(&base_dir).unwrap();
         let recovery = loop {
-            match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
-                None => break true,
-                Some(_) => continue,
+            let ev = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            if ev.error.is_none() {
+                break ev;
             }
         };
-        assert!(recovery, "expected recovery callback");
+        assert!(
+            recovery.seq > first.seq,
+            "expected recovery seq > failure seq"
+        );
 
         let raw = fs::read(&db_path).unwrap();
         let _ = crypto::decrypt_bytes_with_key(&raw, "retry-test-pass").unwrap();
@@ -574,6 +591,7 @@ mod tests {
         session.lock().unwrap().schedule_flush_if_encrypted();
         // Synchronous flush fails before worker starts.
         assert!(flusher.flush_now(&session, false).is_err());
+        let recorded_seq = flusher.record_flush_error();
 
         // Storage recovers before the worker's first attempt.
         fs::create_dir_all(&base_dir).unwrap();
@@ -589,7 +607,14 @@ mod tests {
         );
 
         let status = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(status.is_none(), "expected recovery event after sync error");
+        assert!(
+            status.error.is_none(),
+            "expected recovery event after sync error"
+        );
+        assert!(
+            status.seq > recorded_seq,
+            "expected recovery seq > recorded error seq"
+        );
 
         let raw = fs::read(&db_path).unwrap();
         let _ = crypto::decrypt_bytes_with_key(&raw, "sync-recovery-pass").unwrap();
@@ -680,7 +705,7 @@ mod tests {
             },
         );
 
-        {
+        let newer_seq = {
             let mut guard = session.lock().unwrap();
             guard.schedule_flush_if_encrypted();
 
@@ -700,14 +725,19 @@ mod tests {
             // Record a newer failure without calling notify_dirty().
             let newer_seq = flusher.begin_attempt();
             flusher.record_failure_at(newer_seq);
-        }
+            newer_seq
+        };
 
         // Worker's attempt 1 succeeds while newer_seq is recorded, so it must
         // schedule a follow-up attempt and emit recovery without another notification.
         let status = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(
-            status.is_none(),
+            status.error.is_none(),
             "expected recovery callback from follow-up attempt"
+        );
+        assert!(
+            status.seq > newer_seq,
+            "expected recovery seq > newer failure seq"
         );
 
         let raw = fs::read(&db_path).unwrap();

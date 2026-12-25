@@ -17,7 +17,7 @@ use crate::db::{
     UpdateBookmarkInput,
 };
 use crate::firefox::{self, ImportStats};
-use crate::flush::{FlushCoordinator, FlushSignal, FlushSnapshot};
+use crate::flush::{FlushCoordinator, FlushSignal, FlushSnapshot, FlushStatusEvent};
 use crate::netscape::{self, ExportStats};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
@@ -851,12 +851,19 @@ fn drain_for_exit_request(
 
 fn prompt_discard_on_flush_error(
     app: &tauri::AppHandle,
+    seq: u64,
     err: &str,
     dialog_open: &Arc<AtomicBool>,
     allow_exit_without_flush: &Arc<AtomicBool>,
     session: &Arc<Mutex<DbSession>>,
 ) {
-    let _ = app.emit("vault-flush-status", Some(err.to_string()));
+    let _ = app.emit(
+        "vault-flush-status",
+        FlushStatusEvent {
+            seq,
+            error: Some(err.to_string()),
+        },
+    );
     if dialog_open
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -1026,10 +1033,11 @@ pub fn launch_gui(db_path: Option<String>) {
                     && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
                 {
                     eprintln!("encrypted vault flush failed on close: {err}");
-                    flusher_for_exit.record_flush_error();
+                    let seq = flusher_for_exit.record_flush_error();
                     api.prevent_close();
                     prompt_discard_on_flush_error(
                         app,
+                        seq,
                         &err,
                         &exit_dialog_open,
                         &allow_exit_without_flush,
@@ -1042,10 +1050,11 @@ pub fn launch_gui(db_path: Option<String>) {
                     && let Err(err) = drain_for_exit_request(&session_for_exit, &flusher_for_exit)
                 {
                     eprintln!("encrypted vault flush failed on exit request: {err}");
-                    flusher_for_exit.record_flush_error();
+                    let seq = flusher_for_exit.record_flush_error();
                     api.prevent_exit();
                     prompt_discard_on_flush_error(
                         app,
+                        seq,
                         &err,
                         &exit_dialog_open,
                         &allow_exit_without_flush,

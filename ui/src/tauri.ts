@@ -65,10 +65,15 @@ export function listenBookmarksChanged(handler: () => void): void {
   }
 }
 
-export function listenVaultFlushStatus(handler: (error: string | null) => void): void {
+export interface FlushStatusEvent {
+  seq: number;
+  error: string | null;
+}
+
+export function listenVaultFlushStatus(handler: (status: FlushStatusEvent) => void): void {
   if (window.__TAURI__.event?.listen) {
-    window.__TAURI__.event.listen<string | null>("vault-flush-status", (event) => {
-      handler(event.payload ?? null);
+    window.__TAURI__.event.listen<FlushStatusEvent>("vault-flush-status", (event) => {
+      if (event.payload) handler(event.payload);
     });
   }
 }

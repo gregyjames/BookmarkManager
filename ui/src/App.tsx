@@ -8,6 +8,7 @@ import { SvgSprite } from "./components/SvgSprite";
 import { WelcomeOverlay } from "./components/WelcomeOverlay";
 import {
   activeStatusMessage,
+  applyFlushStatus,
   applyThemeMode,
   authMode,
   autoLockMinutes,
@@ -26,7 +27,6 @@ import {
   resetDeleteConfirm,
   selectedBookmark,
   setDropOverlayOpen,
-  setFlushError,
   setState,
   setStatus,
   showImportSummary,
@@ -214,11 +214,9 @@ export function App() {
       }
     });
 
-    listenVaultFlushStatus((err) => {
-      if (err) {
-        setFlushError(err);
-      } else {
-        setFlushError(null);
+    listenVaultFlushStatus(({ seq, error }) => {
+      if (!applyFlushStatus(seq, error)) return;
+      if (!error) {
         setStatus("Encrypted vault saved.");
       }
     });

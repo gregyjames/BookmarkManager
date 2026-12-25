@@ -126,6 +126,7 @@ let refreshSeq = 0;
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivityAt = Date.now();
 let isLocking = false;
+let lastFlushStatusSeq = 0;
 
 export function markUserActivity(): void {
   lastActivityAt = Date.now();
@@ -137,6 +138,13 @@ export function getLastActivityAt(): number {
 
 export function setFlushError(err: string | null): void {
   setFlushErrorMessage(err ? `Failed to save encrypted vault: ${err}` : null);
+}
+
+export function applyFlushStatus(seq: number, err: string | null): boolean {
+  if (seq <= lastFlushStatusSeq) return false;
+  lastFlushStatusSeq = seq;
+  setFlushError(err);
+  return true;
 }
 
 export function activeStatusMessage(): string | null {
