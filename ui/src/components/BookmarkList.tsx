@@ -178,6 +178,8 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                   role="option"
                   tabIndex={0}
                   aria-selected={isSelected(ix())}
+                  aria-posinset={ix() + 1}
+                  aria-setsize={state.bookmarks.length}
                   draggable={true}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
