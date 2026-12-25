@@ -2,8 +2,12 @@ import { describe, expect, it } from "bun:test";
 import type { FolderRow } from "./types";
 import {
   allFolderPaths,
+  BOOKMARK_LIST_PADDING_BOTTOM,
+  BOOKMARK_LIST_PADDING_TOP,
   BOOKMARK_ROW_STRIDE,
+  computeMaxScrollTop,
   computeScrollTopForIndex,
+  computeVirtualTotalHeight,
   computeVirtualWindow,
   domainFromUrl,
   flattenFolders,
@@ -134,5 +138,21 @@ describe("virtualization helpers", () => {
     const scrollDown = computeScrollTopForIndex(10, 0, 300);
     expect(scrollDown).not.toBeNull();
     expect(scrollDown ?? 0).toBeGreaterThan(0);
+  });
+
+  it("includes list padding in maxScroll so the last row is never clipped", () => {
+    const padding = BOOKMARK_LIST_PADDING_TOP + BOOKMARK_LIST_PADDING_BOTTOM;
+    expect(computeMaxScrollTop(0, 300)).toBe(0);
+    expect(computeMaxScrollTop(200, 300)).toBe(0);
+    // Overflow smaller than total padding must still be scrollable.
+    expect(computeMaxScrollTop(290, 300)).toBe(290 + padding - 300);
+
+    const count = 20;
+    const viewport = 300;
+    const totalHeight = computeVirtualTotalHeight(count);
+    const maxScroll = computeMaxScrollTop(totalHeight, viewport);
+    const lastRowScroll = computeScrollTopForIndex(count - 1, 0, viewport);
+    expect(lastRowScroll).not.toBeNull();
+    expect(lastRowScroll ?? 0).toBeLessThanOrEqual(maxScroll);
   });
 });

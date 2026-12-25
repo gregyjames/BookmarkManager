@@ -7,6 +7,7 @@ import {
   onCleanup,
   onMount,
   Show,
+  untrack,
 } from "solid-js";
 import {
   clearFilters,
@@ -21,6 +22,8 @@ import {
 import type { BookmarkRow } from "../types";
 import {
   BOOKMARK_ROW_STRIDE,
+  computeMaxScrollTop,
+  computeVirtualTotalHeight,
   computeVirtualWindow,
   formatDate,
   monogramChar,
@@ -87,13 +90,13 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
   });
 
   createEffect(() => {
-    const totalHeight = virtualWindow().totalHeight;
-    const maxScroll = Math.max(0, totalHeight - viewportHeight());
+    const totalHeight = computeVirtualTotalHeight(state.bookmarks.length);
+    const maxScroll = computeMaxScrollTop(totalHeight, viewportHeight());
     if (!containerEl) return;
     if (containerEl.scrollTop > maxScroll) {
       containerEl.scrollTop = maxScroll;
     }
-    if (containerEl.scrollTop !== scrollTop()) {
+    if (containerEl.scrollTop !== untrack(scrollTop)) {
       setScrollTop(containerEl.scrollTop);
     }
   });

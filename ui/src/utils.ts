@@ -122,7 +122,24 @@ export const BOOKMARK_ROW_HEIGHT = 54;
 export const BOOKMARK_ROW_GAP = 3;
 export const BOOKMARK_ROW_STRIDE = BOOKMARK_ROW_HEIGHT + BOOKMARK_ROW_GAP;
 export const BOOKMARK_LIST_PADDING_TOP = 8;
+export const BOOKMARK_LIST_PADDING_BOTTOM = 24;
 export const BOOKMARK_LIST_OVERSCAN = 8;
+
+export function computeVirtualTotalHeight(
+  totalCount: number,
+  stride = BOOKMARK_ROW_STRIDE,
+): number {
+  if (totalCount <= 0) return 0;
+  return Math.max(0, totalCount * stride - BOOKMARK_ROW_GAP);
+}
+
+export function computeMaxScrollTop(totalHeight: number, viewportHeight: number): number {
+  if (totalHeight <= 0) return 0;
+  return Math.max(
+    0,
+    totalHeight + BOOKMARK_LIST_PADDING_TOP + BOOKMARK_LIST_PADDING_BOTTOM - viewportHeight,
+  );
+}
 
 export function computeVirtualWindow(
   totalCount: number,
@@ -134,7 +151,7 @@ export function computeVirtualWindow(
   if (totalCount <= 0) {
     return { start: 0, end: -1, totalHeight: 0 };
   }
-  const totalHeight = Math.max(0, totalCount * stride - BOOKMARK_ROW_GAP);
+  const totalHeight = computeVirtualTotalHeight(totalCount, stride);
   const effectiveScroll = Math.max(0, scrollTop - BOOKMARK_LIST_PADDING_TOP);
   const visibleStart = Math.floor(effectiveScroll / stride);
   const visibleEnd = Math.ceil((effectiveScroll + Math.max(0, viewportHeight)) / stride);
