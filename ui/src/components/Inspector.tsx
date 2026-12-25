@@ -301,11 +301,11 @@ export function Inspector() {
       if (idx >= 0) setState("selectedIndex", idx);
 
       if (!hadThumbnail || !savedIconUri || !title || !notes) {
-        const reqGen = state.dbGeneration;
+        const reqSession = state.dbSession;
         tauri
           .fetchMetadataForUrl(url)
           .then(async (meta) => {
-            if (state.dbGeneration !== reqGen) return;
+            if (state.dbSession !== reqSession) return;
             const currentBm = state.bookmarks.find((b) => b.id === newId);
             const currentNotes = currentBm?.notes ?? notes;
             const nextTitle = title || meta.title || "";
@@ -325,7 +325,7 @@ export function Inspector() {
             };
             if (shouldFillNotes) updatePayload.notes = nextNotes;
             await tauri.updateBookmark(newId, updatePayload);
-            if (state.dbGeneration !== reqGen) return;
+            if (state.dbSession !== reqSession) return;
             if (nextCover) {
               thumbnailCache.set(newId, nextCover);
             }
@@ -841,12 +841,12 @@ export function Inspector() {
                     const reqMode = state.inspectorMode;
                     const reqBmId = selectedBookmark()?.id ?? null;
                     const reqUrl = url;
-                    const reqGen = state.dbGeneration;
+                    const reqSession = state.dbSession;
                     setFetchingDesc(true);
                     try {
                       const desc = await tauri.fetchDescriptionForUrl(url);
                       const stillSameTarget =
-                        state.dbGeneration === reqGen &&
+                        state.dbSession === reqSession &&
                         state.inspectorMode === reqMode &&
                         urlInput().trim() === reqUrl &&
                         (reqMode === "create" || selectedBookmark()?.id === reqBmId);

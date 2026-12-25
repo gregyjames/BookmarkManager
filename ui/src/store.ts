@@ -47,6 +47,7 @@ export interface ReactiveStore {
   tags: TagCount[];
   bookmarks: BookmarkRow[];
   dbGeneration: number;
+  dbSession: number;
   filter: BookmarkFilter;
   selectedIndex: number;
   inspectorMode: InspectorMode;
@@ -71,6 +72,7 @@ export const [state, setState] = createStore<ReactiveStore>({
   tags: [],
   bookmarks: [],
   dbGeneration: 0,
+  dbSession: 0,
   filter: {
     collection: { type: "all" },
     query: "",
@@ -371,6 +373,7 @@ export function clearUiForLock(): void {
   cancelSearchDebounce();
   clearThumbnailCache();
   setNotesModalOpen(false);
+  setState("dbSession", (s) => s + 1);
   setState({
     totalCount: 0,
     unfiledCount: 0,
@@ -422,6 +425,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
     });
     setExpandedFolders(new Set<number>());
     setNotesModalOpen(false);
+    setState("dbSession", (s) => s + 1);
     resetDeleteConfirm();
     setFlushError(null);
     setDbInfo(info);

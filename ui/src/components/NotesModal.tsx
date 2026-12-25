@@ -78,7 +78,7 @@ export function NotesModal() {
       setNotesModalOpen(false);
       return;
     }
-    const reqGen = state.dbGeneration;
+    const reqSession = state.dbSession;
     const targetId = bm.id;
     setSaving(true);
     try {
@@ -88,29 +88,38 @@ export function NotesModal() {
         folderId: bm.folderId,
         notes: trimmed,
       });
-      if (state.dbGeneration !== reqGen) {
-        setNotesModalOpen(false);
-        return;
-      }
-      if (state.filter.query.trim()) {
-        await refreshBookmarks();
-      } else {
-        const currentIdx = state.bookmarks.findIndex((b) => b.id === targetId);
-        if (currentIdx >= 0) {
-          setState("bookmarks", currentIdx, (prev) => ({
-            ...prev,
-            notes: trimmed,
-            lastModified: Date.now() * 1000,
-          }));
-        }
-      }
-      setStatus("Saved notes");
-      setNotesModalOpen(false);
     } catch (err) {
       setStatus(`Failed to save notes: ${err}`);
-    } finally {
       setSaving(false);
+      return;
     }
+
+    if (state.dbSession !== reqSession) {
+      setSaving(false);
+      setNotesModalOpen(false);
+      return;
+    }
+
+    if (state.filter.query.trim()) {
+      try {
+        await refreshBookmarks();
+        setStatus("Saved notes");
+      } catch (err) {
+        setStatus(`Saved notes, but refresh failed: ${err}`);
+      }
+    } else {
+      const currentIdx = state.bookmarks.findIndex((b) => b.id === targetId);
+      if (currentIdx >= 0) {
+        setState("bookmarks", currentIdx, (prev) => ({
+          ...prev,
+          notes: trimmed,
+          lastModified: Date.now() * 1000,
+        }));
+      }
+      setStatus("Saved notes");
+    }
+    setSaving(false);
+    setNotesModalOpen(false);
   };
 
   const handlePreviewClick = (e: MouseEvent) => {

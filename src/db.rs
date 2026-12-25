@@ -1380,7 +1380,12 @@ pub fn update_bookmark(
     })();
     let propagated = match res {
         Ok(p) => {
-            conn.execute_batch("RELEASE SAVEPOINT update_bookmark;")?;
+            if let Err(err) = conn.execute_batch("RELEASE SAVEPOINT update_bookmark;") {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT update_bookmark; RELEASE SAVEPOINT update_bookmark;",
+                );
+                return Err(err.into());
+            }
             p
         }
         Err(err) => {
@@ -1486,7 +1491,12 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
     })();
     match res {
         Ok(id) => {
-            conn.execute_batch("RELEASE SAVEPOINT create_bookmark;")?;
+            if let Err(err) = conn.execute_batch("RELEASE SAVEPOINT create_bookmark;") {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT create_bookmark; RELEASE SAVEPOINT create_bookmark;",
+                );
+                return Err(err.into());
+            }
             Ok(id)
         }
         Err(err) => {
