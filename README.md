@@ -1,3 +1,9 @@
+[![CI](https://github.com/gregyjames/Evermark/actions/workflows/ci.yml/badge.svg)](https://github.com/gregyjames/Evermark/actions/workflows/ci.yml)
+![GitHub Release](https://img.shields.io/github/v/release/gregyjames/Evermark)
+![SolidJS](https://img.shields.io/badge/SolidJS-%232c4f7c.svg?logo=solid&logoColor=c8c9cb)
+![Three.js](https://img.shields.io/badge/threedotjs-%23000000.svg?logo=threedotjs&logoColor=white)
+![Rust](https://img.shields.io/badge/rust-%23000000.svg?logo=rust&logoColor=white)
+
 # <img src="icons/128x128.png" width="40" height="40" align="top" alt="" /> Evermark
 
 A local-first, private bookmark manager built with Rust, Tauri, and SQLite.
