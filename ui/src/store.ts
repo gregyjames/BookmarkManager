@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { loadRecentDbs, RECENT_DBS_KEY, recordRecentDb, removeRecentDbEntry } from "./recents";
 import { tauri } from "./tauri";
@@ -179,21 +179,23 @@ export function cancelSearchDebounce(): void {
 
 export async function loadOverview(): Promise<void> {
   const data = await tauri.getOverview();
-  setState({
-    totalCount: data.totalCount,
-    unfiledCount: data.unfiledCount ?? 0,
-    untaggedCount: data.untaggedCount,
-  });
-  setState("folders", reconcile(data.folders, { key: "id" }));
-  setState("tags", reconcile(data.tags, { key: "id" }));
+  batch(() => {
+    setState({
+      totalCount: data.totalCount,
+      unfiledCount: data.unfiledCount ?? 0,
+      untaggedCount: data.untaggedCount,
+    });
+    setState("folders", reconcile(data.folders, { key: "id" }));
+    setState("tags", reconcile(data.tags, { key: "id" }));
 
-  if (expandedFolders().size === 0) {
-    const next = new Set<number>();
-    for (const f of data.folders) {
-      if (f.parentId == null) next.add(f.id);
+    if (expandedFolders().size === 0) {
+      const next = new Set<number>();
+      for (const f of data.folders) {
+        if (f.parentId == null) next.add(f.id);
+      }
+      setExpandedFolders(next);
     }
-    setExpandedFolders(next);
-  }
+  });
 }
 
 export function toggleExpandedFolder(folderId: number): void {
@@ -222,8 +224,10 @@ export async function refreshBookmarks(): Promise<void> {
   const seq = ++refreshSeq;
   const rows = await tauri.queryBookmarks(state.filter);
   if (seq !== refreshSeq) return;
-  setState("bookmarks", reconcile(rows, { key: "id" }));
-  clampSelection();
+  batch(() => {
+    setState("bookmarks", reconcile(rows, { key: "id" }));
+    clampSelection();
+  });
 }
 
 export function scheduleSearchRefresh(query: string): void {
@@ -246,8 +250,10 @@ export async function reloadAll(): Promise<void> {
   const seq = ++refreshSeq;
   const [, rows] = await Promise.all([loadOverview(), tauri.queryBookmarks(state.filter)]);
   if (seq !== refreshSeq) return;
-  setState("bookmarks", reconcile(rows, { key: "id" }));
-  clampSelection();
+  batch(() => {
+    setState("bookmarks", reconcile(rows, { key: "id" }));
+    clampSelection();
+  });
 }
 
 export function toggleTagFilter(tag: string): void {
@@ -335,13 +341,17 @@ export function clearUiForLock(): void {
 }
 
 export function openAuthDialog(mode: AuthMode, descOverride: string | null = null): void {
-  setAuthDescOverride(descOverride);
-  setAuthMode(mode);
+  batch(() => {
+    setAuthDescOverride(descOverride);
+    setAuthMode(mode);
+  });
 }
 
 export function closeAuthDialog(): void {
-  setAuthMode(null);
-  setAuthDescOverride(null);
+  batch(() => {
+    setAuthMode(null);
+    setAuthDescOverride(null);
+  });
 }
 
 export function removeRecentDb(path: string): void {
@@ -354,24 +364,27 @@ export function clearRecentDbs(): void {
 }
 
 export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<void> {
-  setRecentDbs(recordRecentDb(info));
-  setState({
-    filter: { collection: { type: "all" }, query: "", tags: [], domain: null },
-    inspectorMode: "closed",
-    iconPopoverOpen: false,
-    coverPopoverOpen: false,
-    selectedIndex: 0,
+  batch(() => {
+    setRecentDbs(recordRecentDb(info));
+    setState({
+      filter: { collection: { type: "all" }, query: "", tags: [], domain: null },
+      inspectorMode: "closed",
+      iconPopoverOpen: false,
+      coverPopoverOpen: false,
+      selectedIndex: 0,
+    });
+    setExpandedFolders(new Set<number>());
+    resetDeleteConfirm();
+    setDbInfo(info);
+    setWelcomeOpen(false);
+    if (info.locked) {
+      clearUiForLock();
+      openAuthDialog("unlock");
+    } else {
+      closeAuthDialog();
+    }
   });
-  setExpandedFolders(new Set<number>());
-  resetDeleteConfirm();
-  setDbInfo(info);
-  setWelcomeOpen(false);
-  if (info.locked) {
-    clearUiForLock();
-    openAuthDialog("unlock");
-    return;
-  }
-  closeAuthDialog();
+  if (info.locked) return;
   await reloadAll();
   setStatus(`${verb} ${info.name}`);
 }
@@ -382,9 +395,11 @@ export async function lockVault(reason?: string): Promise<void> {
   isLocking = true;
   try {
     const info = await tauri.lockDatabase();
-    setDbInfo(info);
-    clearUiForLock();
-    openAuthDialog("unlock", reason ?? null);
+    batch(() => {
+      setDbInfo(info);
+      clearUiForLock();
+      openAuthDialog("unlock", reason ?? null);
+    });
   } catch (err) {
     setStatus(`Lock failed: ${err}`);
   } finally {
@@ -420,15 +435,21 @@ export function cycleTheme(): void {
 
 export async function initVaultOnLoad(): Promise<void> {
   const info = await tauri.getDbInfo();
-  setDbInfo(info);
   if (!info.opened) {
-    clearUiForLock();
-    setRecentDbs(loadRecentDbs());
-    setWelcomeOpen(true);
+    batch(() => {
+      setDbInfo(info);
+      clearUiForLock();
+      setRecentDbs(loadRecentDbs());
+      setWelcomeOpen(true);
+    });
   } else if (info.locked) {
-    clearUiForLock();
-    openAuthDialog("unlock");
+    batch(() => {
+      setDbInfo(info);
+      clearUiForLock();
+      openAuthDialog("unlock");
+    });
   } else {
+    setDbInfo(info);
     await reloadAll();
   }
 }
