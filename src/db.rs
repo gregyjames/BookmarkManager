@@ -1097,6 +1097,8 @@ fn propagate_icon_to_host_missing(
 pub fn enrich_bookmark_metadata(
     conn: &Connection,
     id: i64,
+    expected_url: &str,
+    replace_title_if: Option<&str>,
     title: Option<&str>,
     icon_uri: Option<&str>,
     thumbnail_uri: Option<&str>,
@@ -1113,10 +1115,16 @@ pub fn enrich_bookmark_metadata(
         return Ok(false);
     };
 
-    let (next_title, title_changed) = if current_title.trim().is_empty() {
+    if current_url != expected_url {
+        return Ok(false);
+    }
+
+    let can_replace_title = current_title.trim().is_empty()
+        || replace_title_if.is_some_and(|generated| current_title == generated);
+    let (next_title, title_changed) = if can_replace_title {
         match title.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(t) => (t.to_string(), true),
-            None => (current_title, false),
+            Some(t) if t != current_title => (t.to_string(), true),
+            _ => (current_title, false),
         }
     } else {
         (current_title, false)
@@ -2583,12 +2591,33 @@ mod tests {
         )
         .unwrap();
 
-        conn.execute("UPDATE bookmarks SET title = '   ' WHERE id = ?1", [id])
+        let (stored_url, generated_title): (String, String) = conn
+            .query_row(
+                "SELECT url, title FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
+        assert_eq!(generated_title, "enrich.example.com");
+
+        // Wrong expected_url must not enrich or modify the bookmark.
+        let skipped = enrich_bookmark_metadata(
+            &conn,
+            id,
+            "https://other.example.com/",
+            Some(&generated_title),
+            Some("Wrong Host Title"),
+            Some("data:image/png;base64,iVBORw0KGgo="),
+            Some("https://cdn.example.com/wrong.jpg"),
+        )
+        .unwrap();
+        assert!(!skipped);
 
         let updated = enrich_bookmark_metadata(
             &conn,
             id,
+            &stored_url,
+            Some(&generated_title),
             Some("Fetched Title"),
             Some("data:image/png;base64,iVBORw0KGgo="),
             Some("https://cdn.example.com/thumb.jpg"),
@@ -2611,6 +2640,8 @@ mod tests {
         let updated_again = enrich_bookmark_metadata(
             &conn,
             id,
+            &stored_url,
+            Some(&generated_title),
             Some("Different Title"),
             None,
             Some("https://cdn.example.com/other.jpg"),
@@ -2631,7 +2662,16 @@ mod tests {
 
         // Returns Ok(false) for deleted or nonexistent bookmark IDs.
         assert!(
-            !enrich_bookmark_metadata(&conn, 9999, Some("Ghost"), None, None).unwrap()
+            !enrich_bookmark_metadata(
+                &conn,
+                9999,
+                "https://ghost.example.com/",
+                None,
+                Some("Ghost"),
+                None,
+                None,
+            )
+            .unwrap()
         );
     }
 

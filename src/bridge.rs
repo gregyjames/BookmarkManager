@@ -507,7 +507,7 @@ fn handle_client(
             };
 
             let shared_tags = batch.tags.unwrap_or_default();
-            let mut saved_items: Vec<(i64, String, String, bool)> = Vec::new();
+            let mut saved_items: Vec<(i64, String, Option<String>, bool)> = Vec::new();
             let mut skipped_existing = 0usize;
             let mut skipped_invalid = 0usize;
             let mut resolved_folder_id = batch.folder_id;
@@ -567,18 +567,25 @@ fn handle_client(
                     };
                     match db::create_bookmark(conn, &create_input) {
                         Ok(id) => {
-                            let has_icon: Option<i64> = conn
+                            let (stored_url, stored_title, has_icon): (
+                                String,
+                                String,
+                                Option<i64>,
+                            ) = conn
                                 .query_row(
-                                    "SELECT icon_id FROM bookmarks WHERE id = ?1",
+                                    "SELECT url, title, icon_id FROM bookmarks WHERE id = ?1",
                                     [id],
-                                    |r| r.get(0),
+                                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                                 )
-                                .ok()
-                                .flatten();
+                                .unwrap_or_else(|_| {
+                                    (trimmed_url.to_string(), item.title.clone(), None)
+                                });
+                            let generated_title =
+                                item.title.trim().is_empty().then_some(stored_title);
                             saved_items.push((
                                 id,
-                                trimmed_url.to_string(),
-                                item.title,
+                                stored_url,
+                                generated_title,
                                 has_icon.is_none(),
                             ));
                         }
@@ -613,13 +620,13 @@ fn handle_client(
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
                     let mut updated_any = false;
-                    for (id, saved_url, saved_title, needs_icon) in
+                    for (id, saved_url, generated_title, needs_icon) in
                         saved_items.into_iter().take(MAX_BATCH_METADATA_FETCH)
                     {
                         let Ok(meta) = favicon::fetch_page_metadata(&saved_url, needs_icon, true).await else {
                             continue;
                         };
-                        let fill_title = saved_title.trim().is_empty() && meta.title.is_some();
+                        let fill_title = generated_title.is_some() && meta.title.is_some();
                         if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
                             continue;
                         }
@@ -631,7 +638,9 @@ fn handle_client(
                                 && let Ok(true) = db::enrich_bookmark_metadata(
                                     conn,
                                     id,
-                                    meta.title.as_deref(),
+                                    &saved_url,
+                                    generated_title.as_deref(),
+                                    generated_title.as_ref().and(meta.title.as_deref()),
                                     meta.icon_uri.as_deref(),
                                     meta.cover_uri.as_deref(),
                                 )
@@ -665,7 +674,7 @@ fn handle_client(
             let saved_title = input.title.clone();
             let needs_cover = input.thumbnail_uri.is_none();
 
-            let (new_id, needs_icon, expected_epoch) = {
+            let (new_id, stored_url, generated_title, needs_icon, expected_epoch) = {
                 let Ok(mut guard) = session.lock() else {
                     write_response(
                         &mut stream,
@@ -685,14 +694,17 @@ fn handle_client(
                 };
                 match db::create_bookmark(conn, &input) {
                     Ok(id) => {
-                        let has_icon: Option<i64> = conn
-                            .query_row("SELECT icon_id FROM bookmarks WHERE id = ?1", [id], |r| {
-                                r.get(0)
-                            })
-                            .ok()
-                            .flatten();
+                        let (stored_url, stored_title, has_icon): (String, String, Option<i64>) =
+                            conn.query_row(
+                                "SELECT url, title, icon_id FROM bookmarks WHERE id = ?1",
+                                [id],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            )
+                            .unwrap_or_else(|_| (saved_url.clone(), saved_title.clone(), None));
+                        let generated_title =
+                            saved_title.trim().is_empty().then_some(stored_title);
                         guard.schedule_flush_if_encrypted();
-                        (id, has_icon.is_none(), epoch)
+                        (id, stored_url, generated_title, has_icon.is_none(), epoch)
                     }
                     Err(err) => {
                         let msg = err.to_string();
@@ -715,14 +727,14 @@ fn handle_client(
                 origin,
             );
 
-            if needs_cover || needs_icon || saved_title.trim().is_empty() {
+            if needs_cover || needs_icon || generated_title.is_some() {
                 let app_bg = app.clone();
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
-                    let Ok(meta) = favicon::fetch_page_metadata(&saved_url, needs_icon, needs_cover).await else {
+                    let Ok(meta) = favicon::fetch_page_metadata(&stored_url, needs_icon, needs_cover).await else {
                         return;
                     };
-                    let fill_title = saved_title.trim().is_empty() && meta.title.is_some();
+                    let fill_title = generated_title.is_some() && meta.title.is_some();
                     if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
                         return;
                     }
@@ -735,7 +747,9 @@ fn handle_client(
                             && let Ok(true) = db::enrich_bookmark_metadata(
                                 conn,
                                 new_id,
-                                meta.title.as_deref(),
+                                &stored_url,
+                                generated_title.as_deref(),
+                                generated_title.as_ref().and(meta.title.as_deref()),
                                 meta.icon_uri.as_deref(),
                                 meta.cover_uri.as_deref(),
                             )
