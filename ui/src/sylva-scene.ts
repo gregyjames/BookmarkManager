@@ -37,7 +37,7 @@ import {
   Vector4,
   WebGLRenderer,
 } from "three";
-import forestImgUrl from "../assets/pnw-forest-stylized.jpg";
+import forestImgUrl from "../assets/pnw-forest-stylized.webp";
 import "./sylva.css";
 
 export type SylvaMood = "welcome" | "auth";
