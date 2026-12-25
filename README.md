@@ -1,4 +1,4 @@
-# Evermark
+# <img src="icons/128x128.png" width="40" height="40" align="top" alt="" /> Evermark
 
 A local-first, private bookmark manager built with Rust, Tauri, and SQLite.
 
