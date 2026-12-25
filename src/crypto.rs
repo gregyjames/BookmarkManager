@@ -43,7 +43,7 @@ impl DerivedKey {
             ));
         }
         let mut salt = [0u8; SALT_LEN];
-        getrandom::getrandom(&mut salt)
+        getrandom::fill(&mut salt)
             .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
         Self::derive_with_salt(passphrase, salt)
     }
@@ -67,7 +67,7 @@ pub fn encrypt_bytes_with_key(
     derived: &DerivedKey,
 ) -> Result<Vec<u8>, AppError> {
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    getrandom::getrandom(&mut nonce_bytes)
+    getrandom::fill(&mut nonce_bytes)
         .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
 
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -80,10 +80,10 @@ pub fn encrypt_bytes_with_key(
             .map_err(|e| AppError::InvalidInput(format!("Compression failed: {e}")))?,
     );
 
-    let cipher = XChaCha20Poly1305::new(derived.key.as_ref().into());
-    let nonce = XNonce::from_slice(&nonce_bytes);
+    let cipher = XChaCha20Poly1305::new((&*derived.key).into());
+    let nonce = XNonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(nonce, compressed.as_slice())
+        .encrypt(&nonce, compressed.as_slice())
         .map_err(|_| AppError::InvalidInput("Encryption failed.".to_string()))?;
 
     let mut out = Vec::with_capacity(HEADER_LEN + ciphertext.len());
@@ -120,14 +120,15 @@ pub fn decrypt_bytes_with_key(
     let mut salt = [0u8; SALT_LEN];
     salt.copy_from_slice(&data[MAGIC_V2.len()..MAGIC_V2.len() + SALT_LEN]);
     let nonce_start = MAGIC_V2.len() + SALT_LEN;
-    let nonce = XNonce::from_slice(&data[nonce_start..HEADER_LEN]);
+    let nonce = XNonce::try_from(&data[nonce_start..HEADER_LEN])
+        .map_err(|_| AppError::InvalidInput("Invalid nonce length.".to_string()))?;
     let ciphertext = &data[HEADER_LEN..];
 
     let derived = DerivedKey::derive_with_salt(passphrase, salt)?;
-    let cipher = XChaCha20Poly1305::new(derived.key.as_ref().into());
+    let cipher = XChaCha20Poly1305::new((&*derived.key).into());
     let decrypted = Zeroizing::new(
         cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|_| AppError::InvalidInput("Incorrect passphrase.".to_string()))?,
     );
 
@@ -242,9 +243,9 @@ mod tests {
         let salt = [7u8; SALT_LEN];
         let nonce_bytes = [3u8; NONCE_LEN];
         let derived = DerivedKey::derive_with_salt(passphrase, salt).unwrap();
-        let cipher = XChaCha20Poly1305::new(derived.key.as_ref().into());
+        let cipher = XChaCha20Poly1305::new((&*derived.key).into());
         let ct = cipher
-            .encrypt(XNonce::from_slice(&nonce_bytes), msg.as_ref())
+            .encrypt(&XNonce::from(nonce_bytes), msg.as_ref())
             .unwrap();
         let mut legacy = Vec::with_capacity(HEADER_LEN + ct.len());
         legacy.extend_from_slice(MAGIC_V1);
