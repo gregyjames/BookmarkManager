@@ -316,7 +316,8 @@ export function Inspector() {
   return (
     <aside
       id="inspector"
-      class={`inspector${isOpen() ? " open" : ""}`}
+      class="inspector"
+      classList={{ open: isOpen() }}
       aria-label="Bookmark inspector"
     >
       <div class="inspector-inner">
@@ -345,7 +346,8 @@ export function Inspector() {
         <div class="cover-section">
           <div
             id="cover-frame"
-            class={`cover-frame${coverUri() && !coverFailed() ? "" : " hidden"}`}
+            class="cover-frame"
+            classList={{ hidden: !(coverUri() && !coverFailed()) }}
           >
             <img
               id="insp-cover-img"
@@ -406,7 +408,8 @@ export function Inspector() {
             </button>
             <button
               id="btn-cover-remove"
-              class={`btn-link${coverUri() ? "" : " hidden"}`}
+              class="btn-link"
+              classList={{ hidden: !coverUri() }}
               type="button"
               onClick={async () => {
                 if (isCreate()) {
@@ -422,7 +425,8 @@ export function Inspector() {
           </div>
           <section
             id="cover-url-popover"
-            class={`icon-popover${state.coverPopoverOpen ? "" : " hidden"}`}
+            class="icon-popover"
+            classList={{ hidden: !state.coverPopoverOpen }}
             aria-label="Cover image URL"
           >
             <label class="field-label" for="cover-url-input">
@@ -523,7 +527,8 @@ export function Inspector() {
 
         <section
           id="icon-popover"
-          class={`icon-popover${state.iconPopoverOpen ? "" : " hidden"}`}
+          class="icon-popover"
+          classList={{ hidden: !state.iconPopoverOpen }}
           aria-label="Icon options"
         >
           <label class="field-label" for="icon-url-input">
@@ -664,7 +669,8 @@ export function Inspector() {
             />
             <div
               id="insp-url-error"
-              class={`field-error${urlError() ? "" : " hidden"}`}
+              class="field-error"
+              classList={{ hidden: !urlError() }}
               role="alert"
             >
               {urlError()}
@@ -730,7 +736,8 @@ export function Inspector() {
               />
               <div
                 id="tag-suggestions"
-                class={`tag-suggestions${tagSuggestions().length > 0 ? "" : " hidden"}`}
+                class="tag-suggestions"
+                classList={{ hidden: tagSuggestions().length === 0 }}
                 role="listbox"
               >
                 <For each={tagSuggestions()}>
@@ -788,10 +795,11 @@ export function Inspector() {
           <div id="insp-timestamps" class="insp-timestamps">
             {timestamps()}
           </div>
-          <div id="insp-edit-actions" class={`insp-actions${isCreate() ? " hidden" : ""}`}>
+          <div id="insp-edit-actions" class="insp-actions" classList={{ hidden: isCreate() }}>
             <button
               id="btn-delete"
-              class={`btn-link btn-danger${isConfirmingDelete() ? " confirming" : ""}`}
+              class="btn-link btn-danger"
+              classList={{ confirming: isConfirmingDelete() }}
               type="button"
               onClick={async () => {
                 const bm = selectedBookmark();
@@ -832,7 +840,7 @@ export function Inspector() {
               </button>
             </div>
           </div>
-          <div id="insp-create-actions" class={`insp-actions${isCreate() ? "" : " hidden"}`}>
+          <div id="insp-create-actions" class="insp-actions" classList={{ hidden: !isCreate() }}>
             <button
               id="btn-cancel-create"
               class="btn btn-ghost"

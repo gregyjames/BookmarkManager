@@ -139,7 +139,8 @@ export function AuthOverlay() {
   return (
     <div
       id="auth-overlay"
-      class={`auth-overlay${authMode() ? "" : " hidden"}`}
+      class="auth-overlay"
+      classList={{ hidden: !authMode() }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-title"
@@ -157,7 +158,8 @@ export function AuthOverlay() {
 
         <div
           id="auth-current-pass-wrap"
-          class={`field-group${authMode() === "change" ? "" : " hidden"}`}
+          class="field-group"
+          classList={{ hidden: authMode() !== "change" }}
         >
           <label class="field-label" for="auth-current-pass">
             CURRENT PASSPHRASE
@@ -191,7 +193,8 @@ export function AuthOverlay() {
 
         <div
           id="auth-pass-confirm-wrap"
-          class={`field-group${authMode() === "encrypt" || authMode() === "change" ? "" : " hidden"}`}
+          class="field-group"
+          classList={{ hidden: authMode() !== "encrypt" && authMode() !== "change" }}
         >
           <label class="field-label" for="auth-pass-confirm">
             CONFIRM PASSPHRASE
@@ -206,14 +209,15 @@ export function AuthOverlay() {
           />
         </div>
 
-        <div id="auth-error" class={`field-error${error() ? "" : " hidden"}`} role="alert">
+        <div id="auth-error" class="field-error" classList={{ hidden: !error() }} role="alert">
           {error()}
         </div>
 
         <div class="auth-actions">
           <button
             id="btn-auth-open-other"
-            class={`btn-link${authMode() === "unlock" ? "" : " hidden"}`}
+            class="btn-link"
+            classList={{ hidden: authMode() !== "unlock" }}
             type="button"
             onClick={async () => {
               try {
@@ -228,7 +232,8 @@ export function AuthOverlay() {
           </button>
           <button
             id="btn-auth-cancel"
-            class={`btn btn-ghost${authMode() !== "unlock" ? "" : " hidden"}`}
+            class="btn btn-ghost"
+            classList={{ hidden: authMode() === "unlock" }}
             type="button"
             onClick={closeAuthDialog}
           >

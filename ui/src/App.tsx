@@ -251,7 +251,8 @@ export function App() {
             </div>
             <footer
               id="status-bar"
-              class={`status-bar${statusMessage() ? "" : " hidden"}`}
+              class="status-bar"
+              classList={{ hidden: !statusMessage() }}
               role="status"
               aria-live="polite"
             >
@@ -263,7 +264,8 @@ export function App() {
 
       <div
         id="drop-overlay"
-        class={`drop-overlay${dropOverlayOpen() ? "" : " hidden"}`}
+        class="drop-overlay"
+        classList={{ hidden: !dropOverlayOpen() }}
         aria-hidden="true"
       >
         <div class="drop-card">Drop Firefox JSON or Netscape HTML to import</div>

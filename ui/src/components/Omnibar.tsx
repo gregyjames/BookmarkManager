@@ -144,7 +144,8 @@ export function Omnibar() {
       <div class="stage-header">
         <div class="stage-header-text">
           <div
-            class={`stage-breadcrumb${stageMeta().breadcrumb ? "" : " hidden"}`}
+            class="stage-breadcrumb"
+            classList={{ hidden: !stageMeta().breadcrumb }}
             id="stage-breadcrumb"
           >
             {stageMeta().breadcrumb}
@@ -162,7 +163,8 @@ export function Omnibar() {
 
       <section
         id="lens-bar"
-        class={`lens-bar${lensChips().length === 0 ? " hidden" : ""}`}
+        class="lens-bar"
+        classList={{ hidden: lensChips().length === 0 }}
         aria-label="Active filters"
       >
         <div id="lens-chips" class="lens-chips">

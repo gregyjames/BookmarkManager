@@ -149,7 +149,8 @@ export function Sidebar() {
 
       <div class="sidebar-group">
         <button
-          class={`nav-row${state.filter.collection.type === "all" ? " active" : ""}`}
+          class="nav-row"
+          classList={{ active: state.filter.collection.type === "all" }}
           data-collection="all"
           type="button"
           onClick={() => selectCollection({ type: "all" })}
@@ -164,7 +165,11 @@ export function Sidebar() {
         </button>
 
         <button
-          class={`nav-row${state.filter.collection.type === "unfiled" ? " active" : ""}${unfiledDrop() ? " drop-target" : ""}`}
+          class="nav-row"
+          classList={{
+            active: state.filter.collection.type === "unfiled",
+            "drop-target": unfiledDrop(),
+          }}
           data-collection="unfiled"
           type="button"
           onClick={() => selectCollection({ type: "unfiled" })}
@@ -201,7 +206,8 @@ export function Sidebar() {
         </button>
 
         <button
-          class={`nav-row${state.filter.collection.type === "untagged" ? " active" : ""}`}
+          class="nav-row"
+          classList={{ active: state.filter.collection.type === "untagged" }}
           data-collection="untagged"
           type="button"
           onClick={() => selectCollection({ type: "untagged" })}
@@ -216,7 +222,8 @@ export function Sidebar() {
         </button>
 
         <button
-          class={`nav-row${state.filter.collection.type === "recent" ? " active" : ""}`}
+          class="nav-row"
+          classList={{ active: state.filter.collection.type === "recent" }}
           data-collection="recent"
           type="button"
           onClick={() => selectCollection({ type: "recent" })}
@@ -234,7 +241,8 @@ export function Sidebar() {
       <section class="sidebar-section">
         {/* biome-ignore lint/a11y/noStaticElementInteractions: folder drop target header */}
         <div
-          class={`section-header-row${headerDrop() ? " drop-target" : ""}`}
+          class="section-header-row"
+          classList={{ "drop-target": headerDrop() }}
           onDragOver={(e) => {
             if (state.draggingFolderId != null) {
               e.preventDefault();
@@ -334,7 +342,8 @@ export function Sidebar() {
               return (
                 <button
                   type="button"
-                  class={`sidebar-tag-pill${active() ? " active" : ""}`}
+                  class="sidebar-tag-pill"
+                  classList={{ active: active() }}
                   onClick={() => toggleTagFilter(t.name)}
                 >
                   <span class="nav-label">{t.name}</span>
@@ -350,7 +359,8 @@ export function Sidebar() {
         <div class="db-switcher" id="db-switcher" ref={dbSwitcherRef}>
           <div
             id="db-menu"
-            class={`db-menu${dbMenuOpen() ? "" : " hidden"}`}
+            class="db-menu"
+            classList={{ hidden: !dbMenuOpen() }}
             role="menu"
             aria-label="Database actions"
           >
@@ -400,7 +410,8 @@ export function Sidebar() {
             <div class="db-menu-group">
               <button
                 id="btn-db-encrypt"
-                class={`db-menu-item${!dbInfo()?.opened || dbInfo()?.encrypted ? " hidden" : ""}`}
+                class="db-menu-item"
+                classList={{ hidden: !dbInfo()?.opened || dbInfo()?.encrypted }}
                 type="button"
                 role="menuitem"
                 onClick={() => {
@@ -413,7 +424,10 @@ export function Sidebar() {
               </button>
               <button
                 id="btn-db-lock"
-                class={`db-menu-item${!dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked ? " hidden" : ""}`}
+                class="db-menu-item"
+                classList={{
+                  hidden: !dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked,
+                }}
                 type="button"
                 role="menuitem"
                 onClick={() => {
@@ -427,7 +441,10 @@ export function Sidebar() {
               </button>
               <button
                 id="btn-db-change-pass"
-                class={`db-menu-item${!dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked ? " hidden" : ""}`}
+                class="db-menu-item"
+                classList={{
+                  hidden: !dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked,
+                }}
                 type="button"
                 role="menuitem"
                 onClick={() => {
@@ -440,7 +457,10 @@ export function Sidebar() {
               </button>
               <button
                 id="btn-db-autolock"
-                class={`db-menu-item${!dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked ? " hidden" : ""}`}
+                class="db-menu-item"
+                classList={{
+                  hidden: !dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked,
+                }}
                 type="button"
                 role="menuitem"
                 onClick={cycleAutoLock}
@@ -453,7 +473,8 @@ export function Sidebar() {
               </button>
               <button
                 id="btn-db-decrypt"
-                class={`db-menu-item${!dbInfo()?.opened || !dbInfo()?.encrypted ? " hidden" : ""}`}
+                class="db-menu-item"
+                classList={{ hidden: !dbInfo()?.opened || !dbInfo()?.encrypted }}
                 type="button"
                 role="menuitem"
                 onClick={() => {
@@ -548,7 +569,8 @@ function FolderTreeItem(props: {
         when={state.renamingFolderId === props.folder.id}
         fallback={
           <div
-            class={`nav-row${props.active ? " active" : ""}${props.dropTarget ? " drop-target" : ""}`}
+            class="nav-row"
+            classList={{ active: props.active, "drop-target": props.dropTarget }}
             role="treeitem"
             aria-selected={props.active}
             tabIndex={0}

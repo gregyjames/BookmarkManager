@@ -86,7 +86,8 @@ export function BookmarkList() {
         <For each={state.bookmarks}>
           {(bm, ix) => (
             <div
-              class={`bm-row${isSelected(ix()) ? " selected" : ""}`}
+              class="bm-row"
+              classList={{ selected: isSelected(ix()) }}
               role="option"
               tabIndex={0}
               aria-selected={isSelected(ix())}

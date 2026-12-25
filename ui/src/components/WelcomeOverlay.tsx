@@ -17,7 +17,8 @@ export function WelcomeOverlay() {
   return (
     <div
       id="welcome-overlay"
-      class={`welcome-overlay${welcomeOpen() ? "" : " hidden"}`}
+      class="welcome-overlay"
+      classList={{ hidden: !welcomeOpen() }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="welcome-title"
@@ -86,7 +87,8 @@ export function WelcomeOverlay() {
             </div>
             <div
               id="welcome-error"
-              class={`field-error${welcomeError() ? "" : " hidden"}`}
+              class="field-error"
+              classList={{ hidden: !welcomeError() }}
               role="alert"
             >
               {welcomeError()}
@@ -99,7 +101,8 @@ export function WelcomeOverlay() {
                 <span class="title-4">Recent libraries</span>
                 <button
                   id="btn-clear-recents"
-                  class={`welcome-clear-btn caption-4${recentDbs().length > 0 ? "" : " hidden"}`}
+                  class="welcome-clear-btn caption-4"
+                  classList={{ hidden: recentDbs().length === 0 }}
                   type="button"
                   onClick={clearRecentDbs}
                 >
@@ -155,7 +158,8 @@ export function WelcomeOverlay() {
               </div>
               <div
                 id="welcome-recents-empty"
-                class={`welcome-recents-empty caption-2${recentDbs().length === 0 ? "" : " hidden"}`}
+                class="welcome-recents-empty caption-2"
+                classList={{ hidden: recentDbs().length > 0 }}
               >
                 Libraries you open appear here for one click access.
               </div>
