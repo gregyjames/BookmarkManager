@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { renderMarkdown } from "../markdown";
 import {
   armDeleteConfirm,
   copySelectedUrl,
@@ -899,27 +900,57 @@ export function Inspector() {
                 type="button"
                 onClick={() => setNotesModalOpen(true)}
               >
-                Expand
+                {isCreate() ? "Expand" : "Edit"}
               </button>
             </div>
-            <textarea
-              id="insp-notes"
-              class="field-input field-textarea"
-              placeholder="Add personal notes…"
-              rows={3}
-              value={notesInput()}
-              onInput={(e) => {
-                setNotesInput(e.currentTarget.value);
-                if (isCreate()) setState("draft", "notes", e.currentTarget.value);
-              }}
-              onBlur={() => {
-                if (state.inspectorMode !== "edit") return;
-                const bm = selectedBookmark();
-                if (bm && notesInput().trim() !== bm.notes) {
-                  void saveEditPatch();
-                }
-              }}
-            />
+            <Show
+              when={isCreate()}
+              fallback={
+                // biome-ignore lint/a11y/useSemanticElements: contains rendered markdown and links
+                <div
+                  id="insp-notes"
+                  class="insp-notes-preview"
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Edit notes"
+                  onClick={(e) => {
+                    const anchor = e.target instanceof Element ? e.target.closest("a") : null;
+                    if (anchor) {
+                      const href = anchor.getAttribute("href");
+                      e.preventDefault();
+                      if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+                        void openUrl(href);
+                      }
+                      return;
+                    }
+                    setNotesModalOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setNotesModalOpen(true);
+                    }
+                  }}
+                  innerHTML={
+                    notesInput().trim()
+                      ? renderMarkdown(notesInput())
+                      : '<p class="notes-preview-empty">Add personal notes…</p>'
+                  }
+                />
+              }
+            >
+              <textarea
+                id="insp-notes"
+                class="field-input field-textarea"
+                placeholder="Add personal notes…"
+                rows={3}
+                value={notesInput()}
+                onInput={(e) => {
+                  setNotesInput(e.currentTarget.value);
+                  setState("draft", "notes", e.currentTarget.value);
+                }}
+              />
+            </Show>
           </div>
 
           <div class="field-group">
