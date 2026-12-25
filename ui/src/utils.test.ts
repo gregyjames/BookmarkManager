@@ -2,6 +2,9 @@ import { describe, expect, it } from "bun:test";
 import type { FolderRow } from "./types";
 import {
   allFolderPaths,
+  BOOKMARK_ROW_STRIDE,
+  computeScrollTopForIndex,
+  computeVirtualWindow,
   domainFromUrl,
   flattenFolders,
   formatDate,
@@ -97,5 +100,39 @@ describe("icon protocol helpers", () => {
       resolveBookmarkIconSrc({ iconId: null, iconUri: "https://example.com/favicon.ico" }, 2),
     ).toBe("https://example.com/favicon.ico");
     expect(resolveBookmarkIconSrc({ iconId: null, iconUri: null }, 2)).toBeNull();
+  });
+});
+
+describe("virtualization helpers", () => {
+  it("computes empty window for zero items", () => {
+    expect(computeVirtualWindow(0, 0, 600)).toEqual({ start: 0, end: -1, totalHeight: 0 });
+  });
+
+  it("computes visible slice with overscan and clamps bounds", () => {
+    const top = computeVirtualWindow(500, 0, 300, BOOKMARK_ROW_STRIDE, 4);
+    expect(top.start).toBe(0);
+    expect(top.end).toBe(10);
+    expect(top.totalHeight).toBe(500 * BOOKMARK_ROW_STRIDE - 3);
+
+    const mid = computeVirtualWindow(500, 100 * BOOKMARK_ROW_STRIDE, 300, BOOKMARK_ROW_STRIDE, 4);
+    expect(mid.start).toBe(95);
+    expect(mid.end).toBe(110);
+
+    const bottom = computeVirtualWindow(
+      500,
+      500 * BOOKMARK_ROW_STRIDE,
+      300,
+      BOOKMARK_ROW_STRIDE,
+      4,
+    );
+    expect(bottom.end).toBe(499);
+  });
+
+  it("computes minimal scrollTop adjustments for keyboard navigation", () => {
+    expect(computeScrollTopForIndex(0, 200, 300)).toBe(0);
+    expect(computeScrollTopForIndex(5, 200, 300)).toBeNull();
+    const scrollDown = computeScrollTopForIndex(10, 0, 300);
+    expect(scrollDown).not.toBeNull();
+    expect(scrollDown ?? 0).toBeGreaterThan(0);
   });
 });

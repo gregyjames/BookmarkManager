@@ -117,3 +117,44 @@ export function resolveBookmarkIconSrc(
   }
   return bm.iconUri;
 }
+
+export const BOOKMARK_ROW_HEIGHT = 54;
+export const BOOKMARK_ROW_GAP = 3;
+export const BOOKMARK_ROW_STRIDE = BOOKMARK_ROW_HEIGHT + BOOKMARK_ROW_GAP;
+export const BOOKMARK_LIST_PADDING_TOP = 8;
+export const BOOKMARK_LIST_OVERSCAN = 8;
+
+export function computeVirtualWindow(
+  totalCount: number,
+  scrollTop: number,
+  viewportHeight: number,
+  stride = BOOKMARK_ROW_STRIDE,
+  overscan = BOOKMARK_LIST_OVERSCAN,
+): { start: number; end: number; totalHeight: number } {
+  if (totalCount <= 0) {
+    return { start: 0, end: -1, totalHeight: 0 };
+  }
+  const totalHeight = Math.max(0, totalCount * stride - BOOKMARK_ROW_GAP);
+  const effectiveScroll = Math.max(0, scrollTop - BOOKMARK_LIST_PADDING_TOP);
+  const visibleStart = Math.floor(effectiveScroll / stride);
+  const visibleEnd = Math.ceil((effectiveScroll + Math.max(0, viewportHeight)) / stride);
+  const start = Math.max(0, visibleStart - overscan);
+  const end = Math.min(totalCount - 1, visibleEnd + overscan);
+  return { start, end, totalHeight };
+}
+
+export function computeScrollTopForIndex(
+  index: number,
+  currentScrollTop: number,
+  viewportHeight: number,
+): number | null {
+  const rowTop = BOOKMARK_LIST_PADDING_TOP + index * BOOKMARK_ROW_STRIDE;
+  const rowBottom = rowTop + BOOKMARK_ROW_HEIGHT;
+  if (rowTop < currentScrollTop + BOOKMARK_LIST_PADDING_TOP) {
+    return Math.max(0, rowTop - BOOKMARK_LIST_PADDING_TOP);
+  }
+  if (rowBottom > currentScrollTop + viewportHeight - BOOKMARK_LIST_PADDING_TOP) {
+    return Math.max(0, rowBottom - viewportHeight + BOOKMARK_LIST_PADDING_TOP);
+  }
+  return null;
+}

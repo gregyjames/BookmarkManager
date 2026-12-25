@@ -35,7 +35,7 @@ import {
 } from "./store";
 import { syncSylvaBackdrop } from "./sylva";
 import { listenBookmarksChanged, tauri } from "./tauri";
-import { IS_MAC, isFileDrag } from "./utils";
+import { computeScrollTopForIndex, IS_MAC, isFileDrag } from "./utils";
 
 function applyPlatformAdjustments(): void {
   document.documentElement.dataset.platform = IS_MAC ? "macos" : "other";
@@ -110,7 +110,14 @@ export function App() {
           resetDeleteConfirm();
           const next = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
           setState("selectedIndex", next);
-          listContainerRef?.children[next]?.scrollIntoView({ block: "nearest" });
+          if (listContainerRef) {
+            const target = computeScrollTopForIndex(
+              next,
+              listContainerRef.scrollTop,
+              listContainerRef.clientHeight,
+            );
+            if (target != null) listContainerRef.scrollTop = target;
+          }
         }
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
@@ -118,7 +125,14 @@ export function App() {
           resetDeleteConfirm();
           const next = Math.max(state.selectedIndex - 1, 0);
           setState("selectedIndex", next);
-          listContainerRef?.children[next]?.scrollIntoView({ block: "nearest" });
+          if (listContainerRef) {
+            const target = computeScrollTopForIndex(
+              next,
+              listContainerRef.scrollTop,
+              listContainerRef.clientHeight,
+            );
+            if (target != null) listContainerRef.scrollTop = target;
+          }
         }
       } else if (e.key === "Enter") {
         const bm = selectedBookmark();
