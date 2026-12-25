@@ -51,6 +51,9 @@ pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     Ok(n == MAGIC_V3.len() && (&buf == MAGIC_V3 || &buf == MAGIC_V2 || &buf == MAGIC_V1))
 }
 
+const AUTO_VACUUM_MIN_FREELIST_PAGES: i64 = 64;
+
+#[derive(Clone)]
 pub struct DerivedKey {
     salt: [u8; SALT_LEN],
     key: Zeroizing<[u8; KEY_LEN]>,
@@ -224,8 +227,13 @@ pub fn serialize_sqlite_bytes(conn: &mut Connection) -> Result<Zeroizing<Vec<u8>
     let freelist: i64 = conn
         .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
         .unwrap_or(0);
-    if freelist > 0 {
-        let _ = conn.execute_batch("VACUUM;");
+    if freelist >= AUTO_VACUUM_MIN_FREELIST_PAGES {
+        let page_count: i64 = conn
+            .query_row("PRAGMA page_count;", [], |r| r.get(0))
+            .unwrap_or(0);
+        if page_count > 0 && freelist * 4 >= page_count {
+            let _ = conn.execute_batch("VACUUM;");
+        }
     }
     let data = conn.serialize(MAIN_DB)?;
     Ok(Zeroizing::new(data.to_vec()))
@@ -520,5 +528,55 @@ mod tests {
         assert_eq!(total, 2);
 
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn serialize_sqlite_bytes_skips_vacuum_for_small_freelist() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let padding = "x".repeat(500);
+        let mut ids = Vec::new();
+        for i in 0..40 {
+            let id = db::create_bookmark(
+                &conn,
+                &CreateBookmarkInput {
+                    title: format!("Item {i} {padding}"),
+                    url: format!("https://example.com/small-freelist/{i}"),
+                    folder_id: None,
+                    icon_uri: None,
+                    thumbnail_uri: None,
+                    tags: vec!["tag".to_string()],
+                },
+            )
+            .unwrap();
+            ids.push(id);
+        }
+        // Delete rows directly so incremental_vacuum does not clear the freelist before our check.
+        for id in ids.into_iter().take(30) {
+            conn.execute("DELETE FROM bookmarks WHERE id = ?1", [id])
+                .unwrap();
+        }
+        let freelist_before: i64 = conn
+            .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
+            .unwrap();
+        assert!(
+            freelist_before > 0 && freelist_before < AUTO_VACUUM_MIN_FREELIST_PAGES,
+            "expected small non-zero freelist, got {freelist_before}"
+        );
+
+        let _ = serialize_sqlite_bytes(&mut conn).unwrap();
+        let freelist_after: i64 = conn
+            .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
+            .unwrap();
+        assert!(
+            freelist_after > 0,
+            "routine serialize_sqlite_bytes should skip VACUUM for small freelist"
+        );
+
+        db::compact_db(&conn).unwrap();
+        let freelist_compacted: i64 = conn
+            .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(freelist_compacted, 0);
     }
 }
