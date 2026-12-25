@@ -1,0 +1,62 @@
+import type {
+  BookmarkFilter,
+  BookmarkRow,
+  BridgeInfo,
+  CreateBookmarkInput,
+  DbInfo,
+  ExportStats,
+  ImportStats,
+  OverviewData,
+  UpdateBookmarkInput,
+} from "./types";
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return window.__TAURI__.core.invoke<T>(cmd, args);
+}
+
+export const tauri = {
+  getOverview: () => invoke<OverviewData>("get_overview"),
+  queryBookmarks: (filter: BookmarkFilter) => invoke<BookmarkRow[]>("query_bookmarks", { filter }),
+  createFolder: (parentId: number | null, name: string) =>
+    invoke<number>("create_folder", { parentId, name }),
+  renameFolder: (folderId: number, name: string) =>
+    invoke<void>("rename_folder", { folderId, name }),
+  moveFolder: (folderId: number, newParentId: number | null) =>
+    invoke<void>("move_folder", { folderId, newParentId }),
+  deleteFolder: (folderId: number, deleteBookmarks: boolean) =>
+    invoke<number>("delete_folder", { folderId, deleteBookmarks }),
+  moveBookmarkToFolder: (bookmarkId: number, folderId: number | null) =>
+    invoke<void>("move_bookmark_to_folder", { bookmarkId, folderId }),
+  createBookmark: (input: CreateBookmarkInput) => invoke<number>("create_bookmark", { input }),
+  updateBookmark: (bookmarkId: number, input: UpdateBookmarkInput) =>
+    invoke<number>("update_bookmark", { bookmarkId, input }),
+  deleteBookmark: (bookmarkId: number) => invoke<void>("delete_bookmark", { bookmarkId }),
+  addTag: (bookmarkId: number, tag: string) => invoke<void>("add_tag", { bookmarkId, tag }),
+  removeTag: (bookmarkId: number, tag: string) => invoke<void>("remove_tag", { bookmarkId, tag }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  fetchIconForUrl: (url: string) => invoke<string>("fetch_icon_for_url", { url }),
+  pickIconFile: () => invoke<string | null>("pick_icon_file"),
+  fetchCoverForUrl: (url: string) => invoke<string | null>("fetch_cover_for_url", { url }),
+  pickAndImportBookmarks: () => invoke<ImportStats | null>("pick_and_import_bookmarks"),
+  importBookmarksContent: (content: string, filename: string) =>
+    invoke<ImportStats>("import_bookmarks_content", { content, filename }),
+  pickAndExportNetscapeHtml: () => invoke<ExportStats | null>("pick_and_export_netscape_html"),
+  getDbInfo: () => invoke<DbInfo>("get_db_info"),
+  openDatabasePath: (path: string) => invoke<DbInfo>("open_database_path", { path }),
+  pickAndOpenDatabase: () => invoke<DbInfo | null>("pick_and_open_database"),
+  pickAndCreateDatabase: () => invoke<DbInfo | null>("pick_and_create_database"),
+  lockDatabase: () => invoke<DbInfo>("lock_database"),
+  unlockDatabase: (passphrase: string) => invoke<DbInfo>("unlock_database", { passphrase }),
+  encryptDatabase: (passphrase: string) => invoke<DbInfo>("encrypt_database", { passphrase }),
+  changePassphrase: (currentPassphrase: string, newPassphrase: string) =>
+    invoke<DbInfo>("change_passphrase", { currentPassphrase, newPassphrase }),
+  decryptDatabase: (passphrase: string) => invoke<DbInfo>("decrypt_database", { passphrase }),
+  compactDatabase: () => invoke<void>("compact_database"),
+  getBridgeInfo: () => invoke<BridgeInfo>("get_bridge_info"),
+};
+
+export function listenBookmarksChanged(handler: () => void): void {
+  if (window.__TAURI__.event?.listen) {
+    window.__TAURI__.event.listen("bookmarks-changed", handler);
+  }
+}

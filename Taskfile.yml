@@ -4,19 +4,42 @@ vars:
   OUT_DIR: '{{.OUT_DIR | default "."}}'
 
 tasks:
+  ui:build:
+    desc: Bundle and minify frontend assets into ui/dist
+    cmds:
+      - bun run build:ui
+
+  ui:lint:
+    desc: Lint and check formatting of frontend TypeScript
+    cmds:
+      - bun run lint
+
+  ui:test:
+    desc: Run frontend unit tests
+    cmds:
+      - bun test
+
+  ui:check:
+    desc: Run frontend lint, typecheck, tests, and build
+    cmds:
+      - bun run check
+
   dev:
     desc: Launch the Evermark desktop app
     cmds:
+      - bun run build:ui
       - cargo run
 
   test:
-    desc: Run Rust unit tests
+    desc: Run frontend and Rust unit tests
     cmds:
+      - bun test
       - cargo test
 
   check:
-    desc: Check all Cargo targets
+    desc: Run frontend checks and check all Cargo targets
     cmds:
+      - bun run check
       - cargo check --all-targets
 
   build:

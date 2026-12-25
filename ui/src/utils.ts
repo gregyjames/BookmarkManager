@@ -1,0 +1,106 @@
+import type { FlatFolder, FolderPathOption, FolderRow } from "./types";
+
+export function svgIcon(id: string, cls = "ico"): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", `#${id}`);
+  svg.appendChild(use);
+  return svg;
+}
+
+export function domainFromUrl(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+export function monogramChar(domain: string, title: string): string {
+  const ch = (domain || title || "•")[0];
+  return ch.toUpperCase();
+}
+
+export function formatDate(micros: number | null | undefined): string | null {
+  if (!micros) return null;
+  return new Date(micros / 1000).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export function flattenFolders(folders: FolderRow[], expandedFolders: Set<number>): FlatFolder[] {
+  const byParent = new Map<number | null, FolderRow[]>();
+  for (const f of folders) {
+    const key = f.parentId ?? null;
+    const list = byParent.get(key) ?? [];
+    list.push(f);
+    byParent.set(key, list);
+  }
+  const out: FlatFolder[] = [];
+  function walk(parentId: number | null, depth: number, pathParts: string[]): void {
+    const kids = byParent.get(parentId);
+    if (!kids) return;
+    for (const f of kids) {
+      const hasChildren = byParent.has(f.id);
+      const expanded = expandedFolders.has(f.id);
+      const parts = [...pathParts, f.name];
+      out.push({ ...f, depth, hasChildren, expanded, fullPath: parts.join(" / ") });
+      if (hasChildren && expanded) walk(f.id, depth + 1, parts);
+    }
+  }
+  walk(null, 0, []);
+  return out;
+}
+
+export function allFolderPaths(folders: FolderRow[]): FolderPathOption[] {
+  const byParent = new Map<number | null, FolderRow[]>();
+  for (const f of folders) {
+    const key = f.parentId ?? null;
+    const list = byParent.get(key) ?? [];
+    list.push(f);
+    byParent.set(key, list);
+  }
+  const out: FolderPathOption[] = [];
+  function walk(parentId: number | null, pathParts: string[]): void {
+    const kids = byParent.get(parentId);
+    if (!kids) return;
+    for (const f of kids) {
+      const parts = [...pathParts, f.name];
+      out.push({ id: f.id, path: parts.join(" / ") });
+      walk(f.id, parts);
+    }
+  }
+  walk(null, []);
+  return out;
+}
+
+export function subtreeIds(folders: FolderRow[], rootId: number): Set<number> {
+  const byParent = new Map<number | null, number[]>();
+  for (const f of folders) {
+    const key = f.parentId ?? null;
+    const list = byParent.get(key) ?? [];
+    list.push(f.id);
+    byParent.set(key, list);
+  }
+  const ids = new Set<number>();
+  const stack: number[] = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (id === undefined) continue;
+    if (!ids.has(id)) {
+      ids.add(id);
+      const kids = byParent.get(id);
+      if (kids) stack.push(...kids);
+    }
+  }
+  return ids;
+}
+
+export function isFileDrag(e: DragEvent): boolean {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files");
+}

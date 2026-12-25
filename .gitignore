@@ -4,3 +4,5 @@
 .idea/
 *.db
 evermark-*-extension.zip
+/node_modules
+/ui/dist

@@ -1,0 +1,366 @@
+/* Scoped ThreeUI Sylva living-world backdrop styles */
+.sylva-backdrop .sylva-hero {
+  --u: calc(100vw / 1600);
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(180deg, #0b1215 0%, #152326 34%, #263a36 66%, #4b6459 100%);
+  transition: background-color 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 1900px) {
+  .sylva-backdrop .sylva-hero {
+    --u: calc(1900px / 1600);
+  }
+}
+
+.sylva-backdrop .sylva-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      92% 30% at 50% 96%,
+      rgba(146, 186, 166, 0.22) 0%,
+      rgba(114, 152, 134, 0.1) 44%,
+      rgba(92, 126, 112, 0) 82%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(10, 17, 19, 0) 64%,
+      rgba(126, 164, 146, 0.12) 86%,
+      rgba(16, 28, 24, 0.3) 100%
+    );
+  pointer-events: none;
+  z-index: 2;
+}
+
+.sylva-backdrop .pnw-ground-mist {
+  position: absolute;
+  left: -22%;
+  right: -22%;
+  bottom: -2%;
+  height: 30%;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 50%;
+  filter: blur(36px);
+  background: radial-gradient(
+    ellipse 56% 52% at 50% 62%,
+    rgba(158, 196, 178, 0.2) 0%,
+    rgba(122, 158, 142, 0.08) 52%,
+    rgba(100, 136, 122, 0) 82%
+  );
+  animation: sylvaGroundMistDrift 32s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes sylvaGroundMistDrift {
+  from {
+    transform: translate3d(-5%, 2%, 0);
+  }
+  to {
+    transform: translate3d(5%, -2%, 0);
+  }
+}
+
+.sylva-backdrop .pnw-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sylva-backdrop #twilight-sky {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.sylva-backdrop .pnw-moon-wrap {
+  position: absolute;
+  right: 15%;
+  top: 16%;
+  width: 52px;
+  height: 52px;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.sylva-backdrop .pnw-moon-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 280px;
+  height: 280px;
+  margin-left: -140px;
+  margin-top: -140px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(220, 238, 226, 0.22) 0%,
+    rgba(176, 208, 192, 0.09) 34%,
+    rgba(176, 208, 192, 0) 72%
+  );
+  animation: sylvaMoonBreath 9s ease-in-out infinite;
+}
+
+.sylva-backdrop .pnw-moon {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 32% 32%,
+    rgba(244, 250, 242, 0.95) 0%,
+    rgba(198, 222, 208, 0.76) 100%
+  );
+  box-shadow: 0 0 26px rgba(214, 236, 220, 0.35);
+  -webkit-mask-image: radial-gradient(circle at 72% 34%, transparent 0 43%, #000 46%);
+  mask-image: radial-gradient(circle at 72% 34%, transparent 0 43%, #000 46%);
+}
+
+@keyframes sylvaMoonBreath {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.86;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.sylva-backdrop .pnw-cloud {
+  position: absolute;
+  width: 56%;
+  height: 14%;
+  z-index: 2;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse 50% 50% at 50% 50%,
+    rgba(196, 222, 208, 0.075) 0%,
+    rgba(164, 196, 182, 0.03) 56%,
+    rgba(164, 196, 182, 0) 82%
+  );
+  filter: blur(28px);
+  will-change: transform;
+}
+
+.sylva-backdrop .pnw-cloud-a {
+  top: 12%;
+  left: -12%;
+  animation: sylvaCloudDriftA 44s ease-in-out infinite alternate;
+}
+
+.sylva-backdrop .pnw-cloud-b {
+  top: 24%;
+  right: -18%;
+  width: 48%;
+  height: 12%;
+  animation: sylvaCloudDriftB 62s ease-in-out infinite alternate;
+}
+
+@keyframes sylvaCloudDriftA {
+  from {
+    transform: translate3d(-6%, 0, 0);
+  }
+  to {
+    transform: translate3d(18%, 2%, 0);
+  }
+}
+
+@keyframes sylvaCloudDriftB {
+  from {
+    transform: translate3d(8%, 0, 0);
+  }
+  to {
+    transform: translate3d(-16%, -2%, 0);
+  }
+}
+
+.sylva-backdrop .pnw-forest-wrap {
+  position: absolute;
+  left: -3%;
+  right: -3%;
+  bottom: -3%;
+  top: -3%;
+  z-index: 1;
+  will-change: transform;
+}
+
+.sylva-backdrop .pnw-forest-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+}
+
+.sylva-backdrop .pnw-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background:
+    radial-gradient(
+      66% 58% at 50% 34%,
+      rgba(11, 17, 15, 0.4) 0%,
+      rgba(11, 17, 15, 0.14) 54%,
+      rgba(11, 17, 15, 0) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(9, 14, 12, 0.1) 0%,
+      rgba(9, 14, 12, 0) 40%,
+      rgba(9, 14, 12, 0.14) 82%,
+      rgba(9, 14, 12, 0.3) 100%
+    );
+  pointer-events: none;
+}
+
+.sylva-backdrop .pnw-fog {
+  position: absolute;
+  width: 155%;
+  left: -27.5%;
+  z-index: 2;
+  border-radius: 50%;
+  filter: blur(42px);
+  will-change: transform;
+}
+
+.sylva-backdrop .pnw-fog-far {
+  top: 52%;
+  height: 28%;
+  background: radial-gradient(
+    ellipse 52% 48% at 50% 50%,
+    rgba(178, 208, 192, 0.16) 0%,
+    rgba(146, 178, 162, 0.06) 54%,
+    rgba(146, 178, 162, 0) 82%
+  );
+  animation: sylvaFogDriftFar 38s ease-in-out infinite alternate;
+}
+
+.sylva-backdrop .pnw-fog-near {
+  top: 68%;
+  height: 26%;
+  background: radial-gradient(
+    ellipse 46% 46% at 48% 50%,
+    rgba(192, 220, 202, 0.14) 0%,
+    rgba(154, 186, 166, 0.05) 56%,
+    rgba(154, 186, 166, 0) 84%
+  );
+  animation: sylvaFogDriftNear 28s ease-in-out infinite alternate;
+}
+
+@keyframes sylvaFogDriftFar {
+  from {
+    transform: translate3d(-7%, 0, 0);
+  }
+  to {
+    transform: translate3d(7%, -2%, 0);
+  }
+}
+
+@keyframes sylvaFogDriftNear {
+  from {
+    transform: translate3d(8%, 1%, 0);
+  }
+  to {
+    transform: translate3d(-8%, -2%, 0);
+  }
+}
+
+.sylva-backdrop .twilight-fireflies {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.sylva-backdrop .firefly {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    #f4f9d2 0%,
+    rgba(214, 240, 152, 0.62) 38%,
+    rgba(210, 236, 152, 0) 76%
+  );
+  box-shadow: 0 0 8px 1px rgba(214, 240, 152, 0.35);
+  opacity: 0;
+  animation: sylvaFireflyDrift var(--dur, 10s) ease-in-out var(--delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes sylvaFireflyDrift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.85);
+    opacity: 0.14;
+  }
+  28% {
+    transform: translate3d(var(--dx, 10px), var(--dy, -12px), 0) scale(1.1);
+    opacity: 0.85;
+  }
+  62% {
+    transform: translate3d(calc(var(--dx, 10px) * -0.6), calc(var(--dy, -12px) * 0.5), 0)
+      scale(0.92);
+    opacity: 0.28;
+  }
+  82% {
+    transform: translate3d(calc(var(--dx, 10px) * 0.35), calc(var(--dy, -12px) * 1.15), 0)
+      scale(1.05);
+    opacity: 0.76;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sylva-backdrop .pnw-moon-halo,
+  .sylva-backdrop .pnw-cloud-a,
+  .sylva-backdrop .pnw-cloud-b,
+  .sylva-backdrop .pnw-fog-far,
+  .sylva-backdrop .pnw-fog-near,
+  .sylva-backdrop .pnw-ground-mist {
+    animation: none;
+  }
+
+  .sylva-backdrop .firefly {
+    animation: none;
+    opacity: 0.38;
+  }
+}
+
+.sylva-backdrop .sylva-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: calc(-800 * var(--u));
+  margin-top: calc(-440 * var(--u));
+  width: calc(1600 * var(--u));
+  height: calc(880 * var(--u));
+  pointer-events: none;
+}
+
+.sylva-backdrop #sylva-scene-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 0.7s var(--ease);
+}
+
+.sylva-backdrop.is-ready #sylva-scene-canvas {
+  opacity: 1;
+}
