@@ -61,6 +61,14 @@ export const tauri = {
 
 export function listenBookmarksChanged(handler: () => void): void {
   if (window.__TAURI__.event?.listen) {
-    window.__TAURI__.event.listen("bookmarks-changed", handler);
+    window.__TAURI__.event.listen("bookmarks-changed", () => handler());
+  }
+}
+
+export function listenVaultFlushStatus(handler: (error: string | null) => void): void {
+  if (window.__TAURI__.event?.listen) {
+    window.__TAURI__.event.listen<string | null>("vault-flush-status", (event) => {
+      handler(event.payload ?? null);
+    });
   }
 }

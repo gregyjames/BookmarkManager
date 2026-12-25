@@ -9,6 +9,8 @@ use crate::crypto;
 use crate::gui::DbSession;
 
 const FLUSH_COALESCE_DELAY: Duration = Duration::from_millis(250);
+const FLUSH_RETRY_INITIAL_DELAY: Duration = Duration::from_secs(1);
+const FLUSH_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 
 struct FlushSignalState {
     pending: bool,
@@ -180,37 +182,98 @@ impl FlushCoordinator {
         Ok(())
     }
 
-    pub(crate) fn spawn_worker(&self, session: Arc<Mutex<DbSession>>) {
+    pub(crate) fn spawn_worker<F>(&self, session: Arc<Mutex<DbSession>>, on_error: F)
+    where
+        F: FnMut(Option<String>) + Send + 'static,
+    {
+        self.spawn_worker_with_delays(
+            session,
+            FLUSH_COALESCE_DELAY,
+            FLUSH_RETRY_INITIAL_DELAY,
+            FLUSH_RETRY_MAX_DELAY,
+            on_error,
+        );
+    }
+
+    fn spawn_worker_with_delays<F>(
+        &self,
+        session: Arc<Mutex<DbSession>>,
+        coalesce_delay: Duration,
+        initial_retry_delay: Duration,
+        max_retry_delay: Duration,
+        mut on_error: F,
+    ) where
+        F: FnMut(Option<String>) + Send + 'static,
+    {
         let flusher = self.clone();
         thread::spawn(move || {
+            let mut retry_delay: Option<Duration> = None;
+            let mut had_error = false;
+
             loop {
-                let should_shutdown = {
+                let (should_shutdown, was_pending) = {
                     let Ok(mut guard) = flusher.signal.state.lock() else {
                         break;
                     };
                     while !guard.pending && !guard.shutdown {
-                        guard = match flusher.signal.cv.wait(guard) {
-                            Ok(g) => g,
-                            Err(_) => return,
-                        };
+                        if let Some(delay) = retry_delay {
+                            let (g, res) = match flusher.signal.cv.wait_timeout(guard, delay) {
+                                Ok(pair) => pair,
+                                Err(_) => return,
+                            };
+                            guard = g;
+                            if res.timed_out() {
+                                break;
+                            }
+                        } else {
+                            guard = match flusher.signal.cv.wait(guard) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
                     }
-                    guard.shutdown
+                    (guard.shutdown, guard.pending)
                 };
 
-                if !should_shutdown {
-                    thread::sleep(FLUSH_COALESCE_DELAY);
+                if was_pending && !should_shutdown {
+                    let Ok(guard) = flusher.signal.state.lock() else {
+                        break;
+                    };
+                    if !guard.shutdown {
+                        let _ = flusher.signal.cv.wait_timeout(guard, coalesce_delay);
+                    }
                 }
 
-                let pending = if let Ok(mut guard) = flusher.signal.state.lock() {
-                    let was_pending = guard.pending;
+                let pending_now = if let Ok(mut guard) = flusher.signal.state.lock() {
+                    let p = guard.pending;
                     guard.pending = false;
-                    was_pending
+                    p
                 } else {
                     false
                 };
 
-                if pending {
-                    let _ = flusher.flush_now(&session, false);
+                let should_retry = retry_delay.is_some();
+                if pending_now || should_retry {
+                    match flusher.flush_now(&session, false) {
+                        Ok(()) => {
+                            retry_delay = None;
+                            if had_error {
+                                had_error = false;
+                                on_error(None);
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!("encrypted vault flush failed: {err}");
+                            had_error = true;
+                            on_error(Some(err));
+                            if !should_shutdown {
+                                retry_delay = Some(retry_delay.map_or(
+                                    initial_retry_delay,
+                                    |d| (d * 2).min(max_retry_delay),
+                                ));
+                            }
+                        }
+                    }
                 }
 
                 if should_shutdown {
@@ -321,5 +384,63 @@ mod tests {
         assert_eq!(decrypted.as_slice(), b"epoch-2-gen-2");
 
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn worker_retries_failed_flush_and_reports_recovery() {
+        use std::sync::mpsc;
+
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_flush_retry_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("retry-test-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "retry-test-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        let (tx, rx) = mpsc::channel();
+        flusher.spawn_worker_with_delays(
+            Arc::clone(&session),
+            Duration::from_millis(10),
+            Duration::from_millis(20),
+            Duration::from_millis(80),
+            move |status| {
+                let _ = tx.send(status);
+            },
+        );
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+
+        // First attempt fails because base_dir does not exist.
+        let first = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(first.is_some(), "expected flush error callback");
+
+        // Create parent dir without calling notify_dirty() again; retry must recover.
+        fs::create_dir_all(&base_dir).unwrap();
+        let recovery = loop {
+            match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                None => break true,
+                Some(_) => continue,
+            }
+        };
+        assert!(recovery, "expected recovery callback");
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "retry-test-pass").unwrap();
+
+        flusher.shutdown();
+        let _ = fs::remove_dir_all(&base_dir);
     }
 }

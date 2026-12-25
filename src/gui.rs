@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::State;
+use tauri::{Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
@@ -95,6 +95,28 @@ impl DbSession {
         self.epoch += 1;
         self.flushed_gen = self.dirty_gen;
         self.epoch
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_encrypted_for_test(
+        path: String,
+        conn: Connection,
+        passphrase: &str,
+        derived_key: crypto::DerivedKey,
+        flush_signal: Arc<FlushSignal>,
+    ) -> Self {
+        Self {
+            path,
+            mode: DbMode::EncryptedUnlocked {
+                conn,
+                passphrase: Zeroizing::new(passphrase.to_string()),
+                derived_key,
+            },
+            dirty_gen: 0,
+            flushed_gen: 0,
+            epoch: 1,
+            flush_signal,
+        }
     }
 
     pub(crate) fn info(&self) -> DbInfo {
@@ -804,11 +826,12 @@ pub fn launch_gui(db_path: Option<String>) {
         epoch: 1,
         flush_signal: flusher.signal(),
     }));
-    flusher.spawn_worker(Arc::clone(&session));
     let bridge_token = bridge::load_or_create_token();
     let session_for_bridge = Arc::clone(&session);
     let session_for_icons = Arc::clone(&session);
+    let session_for_setup = Arc::clone(&session);
     let session_for_exit = Arc::clone(&session);
+    let flusher_for_setup = flusher.clone();
     let flusher_for_exit = flusher.clone();
     let token_for_bridge = bridge_token.clone();
 
@@ -867,6 +890,10 @@ pub fn launch_gui(db_path: Option<String>) {
             bridge_token,
         })
         .setup(move |app| {
+            let app_for_flush = app.handle().clone();
+            flusher_for_setup.spawn_worker(session_for_setup, move |err| {
+                let _ = app_for_flush.emit("vault-flush-status", err);
+            });
             bridge::spawn_bridge(app.handle().clone(), session_for_bridge, token_for_bridge);
             Ok(())
         })
@@ -910,7 +937,9 @@ pub fn launch_gui(db_path: Option<String>) {
         .expect("error while building Bookmarks application")
         .run(move |_app, event| {
             if let tauri::RunEvent::Exit = event {
-                let _ = flusher_for_exit.flush_now(&session_for_exit, false);
+                if let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false) {
+                    eprintln!("final encrypted vault flush failed on exit: {err}");
+                }
                 flusher_for_exit.shutdown();
             }
         });

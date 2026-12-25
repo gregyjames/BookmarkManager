@@ -134,13 +134,18 @@ export function getLastActivityAt(): number {
   return lastActivityAt;
 }
 
-export function setStatus(msg: string): void {
+export function setStatus(msg: string, durationMs = 4500): void {
   setStatusMessage(msg);
-  if (statusTimer != null) clearTimeout(statusTimer);
-  statusTimer = setTimeout(() => {
-    setStatusMessage(null);
+  if (statusTimer != null) {
+    clearTimeout(statusTimer);
     statusTimer = null;
-  }, 4500);
+  }
+  if (durationMs > 0) {
+    statusTimer = setTimeout(() => {
+      setStatusMessage(null);
+      statusTimer = null;
+    }, durationMs);
+  }
 }
 
 export function resetDeleteConfirm(): void {

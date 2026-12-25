@@ -34,7 +34,7 @@ import {
   welcomeOpen,
 } from "./store";
 import { syncSylvaBackdrop } from "./sylva";
-import { listenBookmarksChanged, tauri } from "./tauri";
+import { listenBookmarksChanged, listenVaultFlushStatus, tauri } from "./tauri";
 import { computeScrollTopForIndex, IS_MAC, isFileDrag } from "./utils";
 
 function applyPlatformAdjustments(): void {
@@ -210,6 +210,14 @@ export function App() {
     listenBookmarksChanged(() => {
       if (!dbInfo()?.locked) {
         reloadAll().catch(() => {});
+      }
+    });
+
+    listenVaultFlushStatus((err) => {
+      if (err) {
+        setStatus(`Failed to save encrypted vault: ${err}`, 0);
+      } else {
+        setStatus("Encrypted vault saved.");
       }
     });
 
