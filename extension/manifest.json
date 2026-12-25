@@ -3,7 +3,7 @@
   "name": "Evermark Clipper",
   "version": "0.3.0",
   "description": "Companion clipper for the local Evermark desktop app. Save, edit, search (bm), and capture windows privately.",
-  "homepage_url": "https://github.com/gregyjames/BookmarkManager",
+  "homepage_url": "https://github.com/gregyjames/Evermark",
   "permissions": ["tabs", "storage"],
   "host_permissions": ["http://127.0.0.1/*"],
   "omnibox": {
