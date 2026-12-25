@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 import { loadRecentDbs, RECENT_DBS_KEY, recordRecentDb, removeRecentDbEntry } from "./recents";
 import { tauri } from "./tauri";
 import type {
@@ -183,9 +183,9 @@ export async function loadOverview(): Promise<void> {
     totalCount: data.totalCount,
     unfiledCount: data.unfiledCount ?? 0,
     untaggedCount: data.untaggedCount,
-    folders: data.folders,
-    tags: data.tags,
   });
+  setState("folders", reconcile(data.folders, { key: "id" }));
+  setState("tags", reconcile(data.tags, { key: "id" }));
 
   if (expandedFolders().size === 0) {
     const next = new Set<number>();
@@ -222,7 +222,7 @@ export async function refreshBookmarks(): Promise<void> {
   const seq = ++refreshSeq;
   const rows = await tauri.queryBookmarks(state.filter);
   if (seq !== refreshSeq) return;
-  setState("bookmarks", rows);
+  setState("bookmarks", reconcile(rows, { key: "id" }));
   clampSelection();
 }
 
@@ -246,7 +246,7 @@ export async function reloadAll(): Promise<void> {
   const seq = ++refreshSeq;
   const [, rows] = await Promise.all([loadOverview(), tauri.queryBookmarks(state.filter)]);
   if (seq !== refreshSeq) return;
-  setState("bookmarks", rows);
+  setState("bookmarks", reconcile(rows, { key: "id" }));
   clampSelection();
 }
 
