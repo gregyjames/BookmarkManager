@@ -1,4 +1,4 @@
-# Bookmarks
+# Evermark
 
 A local-first, private bookmark manager built with Rust, Tauri, and SQLite.
 
