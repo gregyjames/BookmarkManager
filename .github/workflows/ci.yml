@@ -8,6 +8,7 @@ on:
       - "LICENSE"
       - "THIRD_PARTY_LICENSES.md"
       - "assets/**"
+      - "docs/**"
       - "extension/**"
   pull_request:
     paths-ignore:
@@ -15,7 +16,12 @@ on:
       - "LICENSE"
       - "THIRD_PARTY_LICENSES.md"
       - "assets/**"
+      - "docs/**"
       - "extension/**"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check-and-test:
