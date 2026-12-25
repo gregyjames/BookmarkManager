@@ -108,6 +108,10 @@ impl DbSession {
         }
     }
 
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     fn advance_epoch(&mut self) -> u64 {
         self.epoch += 1;
         self.flushed_gen = self.dirty_gen;
@@ -861,8 +865,9 @@ fn compact_database(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let valid_url = db::validate_bookmark_url(&url).map_err(|e| e.to_string())?;
     app.opener()
-        .open_url(url, None::<&str>)
+        .open_url(valid_url, None::<&str>)
         .map_err(|e| e.to_string())
 }
 
@@ -966,42 +971,40 @@ pub fn launch_gui(db_path: Option<String>) {
                 .split('/')
                 .next()
                 .and_then(|s| s.parse::<i64>().ok());
-            let Some(icon_id) = icon_id else {
-                return tauri::http::Response::builder()
-                    .status(400)
+            let empty_response = |status: u16| {
+                tauri::http::Response::builder()
+                    .status(status)
                     .body(Vec::new())
-                    .unwrap();
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+            };
+            let Some(icon_id) = icon_id else {
+                return empty_response(400);
             };
             let result = {
                 let Ok(mut guard) = session_for_icons.lock() else {
-                    return tauri::http::Response::builder()
-                        .status(500)
-                        .body(Vec::new())
-                        .unwrap();
+                    return empty_response(500);
                 };
                 let Ok(conn) = guard.conn_mut() else {
-                    return tauri::http::Response::builder()
-                        .status(423)
-                        .body(Vec::new())
-                        .unwrap();
+                    return empty_response(423);
                 };
                 db::get_icon_by_id(conn, icon_id)
             };
             match result {
-                Ok(Some((mime, bytes))) => tauri::http::Response::builder()
-                    .status(200)
-                    .header("content-type", mime)
-                    .header("cache-control", "private, max-age=31536000, immutable")
-                    .body(bytes)
-                    .unwrap(),
-                Ok(None) => tauri::http::Response::builder()
-                    .status(404)
-                    .body(Vec::new())
-                    .unwrap(),
-                Err(_) => tauri::http::Response::builder()
-                    .status(500)
-                    .body(Vec::new())
-                    .unwrap(),
+                Ok(Some((mime, bytes))) => {
+                    if !crate::favicon::is_allowed_image_mime(&mime) {
+                        return empty_response(415);
+                    }
+                    tauri::http::Response::builder()
+                        .status(200)
+                        .header("content-type", mime)
+                        .header("x-content-type-options", "nosniff")
+                        .header("content-security-policy", "default-src 'none'; sandbox")
+                        .header("cache-control", "private, max-age=31536000, immutable")
+                        .body(bytes)
+                        .unwrap_or_else(|_| empty_response(500))
+                }
+                Ok(None) => empty_response(404),
+                Err(_) => empty_response(500),
             }
         })
         .manage(AppState {

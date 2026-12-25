@@ -560,6 +560,7 @@ pub fn upsert_bookmark(
     conn: &Connection,
     input: &BookmarkInput<'_>,
 ) -> Result<(i64, bool), AppError> {
+    let valid_url = validate_bookmark_url(input.url)?;
     let icon_id = match input.icon_uri {
         Some(uri) => get_or_insert_icon(conn, uri)?,
         None => None,
@@ -568,7 +569,7 @@ pub fn upsert_bookmark(
     let by_url = conn
         .query_row(
             "SELECT id FROM bookmarks WHERE url = ?1",
-            [input.url],
+            [valid_url.as_str()],
             |row| row.get::<_, i64>(0),
         )
         .optional()?;
@@ -599,7 +600,7 @@ pub fn upsert_bookmark(
              WHERE id = ?7",
             params![
                 input.title,
-                input.url,
+                valid_url.as_str(),
                 icon_id,
                 input.position,
                 input.date_added,
@@ -615,7 +616,7 @@ pub fn upsert_bookmark(
             params![
                 input.folder_id,
                 input.title,
-                input.url,
+                valid_url.as_str(),
                 icon_id,
                 input.source_guid,
                 input.position,
@@ -1049,7 +1050,7 @@ fn now_micros() -> i64 {
         .unwrap_or(0)
 }
 
-fn validate_bookmark_url(raw: &str) -> Result<String, AppError> {
+pub(crate) fn validate_bookmark_url(raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();
     match Url::parse(trimmed) {
         Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => Ok(parsed.into()),
@@ -1091,6 +1092,85 @@ fn propagate_icon_to_host_missing(
     }
 
     Ok(matching_ids.len())
+}
+
+pub fn enrich_bookmark_metadata(
+    conn: &Connection,
+    id: i64,
+    expected_url: &str,
+    replace_title_if: Option<&str>,
+    title: Option<&str>,
+    icon_uri: Option<&str>,
+    thumbnail_uri: Option<&str>,
+) -> Result<bool, AppError> {
+    let existing: Option<(String, String, Option<i64>, Option<i64>)> = conn
+        .query_row(
+            "SELECT title, url, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((current_title, current_url, current_icon_id, current_thumbnail_id)) = existing
+    else {
+        return Ok(false);
+    };
+
+    if current_url != expected_url {
+        return Ok(false);
+    }
+
+    let can_replace_title = current_title.trim().is_empty()
+        || replace_title_if.is_some_and(|generated| current_title == generated);
+    let (next_title, title_changed) = if can_replace_title {
+        match title.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(t) if t != current_title => (t.to_string(), true),
+            _ => (current_title, false),
+        }
+    } else {
+        (current_title, false)
+    };
+
+    let (next_icon_id, icon_changed) = if current_icon_id.is_none() {
+        match icon_uri.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(uri) => {
+                let iid = get_or_insert_icon(conn, uri)?;
+                (iid, iid.is_some())
+            }
+            None => (None, false),
+        }
+    } else {
+        (current_icon_id, false)
+    };
+
+    let (next_thumbnail_id, thumb_changed) = if current_thumbnail_id.is_none() {
+        match thumbnail_uri.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(uri) => {
+                let tid = get_or_insert_thumbnail(conn, uri)?;
+                (tid, tid.is_some())
+            }
+            None => (None, false),
+        }
+    } else {
+        (current_thumbnail_id, false)
+    };
+
+    if !title_changed && !icon_changed && !thumb_changed {
+        return Ok(false);
+    }
+
+    let now = now_micros();
+    conn.execute(
+        "UPDATE bookmarks
+         SET title = ?1, icon_id = ?2, thumbnail_id = ?3, last_modified = ?4
+         WHERE id = ?5",
+        params![next_title, next_icon_id, next_thumbnail_id, now, id],
+    )?;
+
+    if icon_changed && let Some(iid) = next_icon_id {
+        propagate_icon_to_host_missing(conn, &current_url, iid)?;
+    }
+
+    Ok(true)
 }
 
 pub fn update_bookmark(
@@ -2491,5 +2571,130 @@ mod tests {
             Some("https://cdn.example.com/cover.jpg")
         );
         assert_eq!(get_bookmark_thumbnail(&conn, 9999).unwrap(), None);
+    }
+
+    #[test]
+    fn enrich_bookmark_metadata_fills_missing_fields_only() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "   ".to_string(),
+                url: "https://enrich.example.com/".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let (stored_url, generated_title): (String, String) = conn
+            .query_row(
+                "SELECT url, title FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(generated_title, "enrich.example.com");
+
+        // Wrong expected_url must not enrich or modify the bookmark.
+        let skipped = enrich_bookmark_metadata(
+            &conn,
+            id,
+            "https://other.example.com/",
+            Some(&generated_title),
+            Some("Wrong Host Title"),
+            Some("data:image/png;base64,iVBORw0KGgo="),
+            Some("https://cdn.example.com/wrong.jpg"),
+        )
+        .unwrap();
+        assert!(!skipped);
+
+        let updated = enrich_bookmark_metadata(
+            &conn,
+            id,
+            &stored_url,
+            Some(&generated_title),
+            Some("Fetched Title"),
+            Some("data:image/png;base64,iVBORw0KGgo="),
+            Some("https://cdn.example.com/thumb.jpg"),
+        )
+        .unwrap();
+        assert!(updated);
+
+        let (title, icon_id, thumb_id): (String, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "Fetched Title");
+        assert!(icon_id.is_some());
+        assert!(thumb_id.is_some());
+
+        // Preserves existing title, icon_id, and thumbnail_id even when icon_uri is None.
+        let updated_again = enrich_bookmark_metadata(
+            &conn,
+            id,
+            &stored_url,
+            Some(&generated_title),
+            Some("Different Title"),
+            None,
+            Some("https://cdn.example.com/other.jpg"),
+        )
+        .unwrap();
+        assert!(!updated_again);
+
+        let (title2, icon_id2, thumb_id2): (String, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT title, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(title2, "Fetched Title");
+        assert_eq!(icon_id2, icon_id);
+        assert_eq!(thumb_id2, thumb_id);
+
+        // Returns Ok(false) for deleted or nonexistent bookmark IDs.
+        assert!(
+            !enrich_bookmark_metadata(
+                &conn,
+                9999,
+                "https://ghost.example.com/",
+                None,
+                Some("Ghost"),
+                None,
+                None,
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn upsert_bookmark_rejects_disallowed_url_schemes() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi"] {
+            let err = upsert_bookmark(
+                &conn,
+                &BookmarkInput {
+                    folder_id: None,
+                    title: "Bad".to_string().as_str(),
+                    url: bad,
+                    icon_uri: None,
+                    source_guid: None,
+                    position: 0,
+                    date_added: None,
+                    last_modified: None,
+                },
+            );
+            assert!(err.is_err(), "expected error for {bad}");
+        }
     }
 }

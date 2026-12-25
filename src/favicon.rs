@@ -44,12 +44,27 @@ pub fn format_data_uri(mime: &str, data: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64_encode(data))
 }
 
+pub fn is_allowed_image_mime(mime: &str) -> bool {
+    matches!(
+        mime.trim().to_ascii_lowercase().as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/gif"
+            | "image/webp"
+            | "image/x-icon"
+            | "image/vnd.microsoft.icon"
+            | "image/bmp"
+            | "image/avif"
+    )
+}
+
 pub fn parse_data_uri(uri: &str) -> Option<(String, Vec<u8>)> {
     let rest = uri.trim().strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
     let mut parts = meta.split(';');
-    let mime = parts.next().unwrap_or("").trim();
-    if mime.is_empty() {
+    let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    if !is_allowed_image_mime(&mime) {
         return None;
     }
     let is_base64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
@@ -58,7 +73,7 @@ pub fn parse_data_uri(uri: &str) -> Option<(String, Vec<u8>)> {
     }
     let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
     let decoded = BASE64.decode(cleaned.as_bytes()).ok()?;
-    Some((mime.to_ascii_lowercase(), decoded))
+    Some((mime, decoded))
 }
 
 fn downscale_rgba(rgba: &[u8], src_w: u32, src_h: u32, max_dim: u32) -> (u32, u32, Vec<u8>) {
@@ -905,6 +920,12 @@ mod tests {
         assert_eq!(decoded, bytes);
         assert!(parse_data_uri("https://example.com/icon.png").is_none());
         assert!(parse_data_uri("data:image/svg+xml,<svg></svg>").is_none());
+        assert!(parse_data_uri("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=").is_none());
+        assert!(parse_data_uri("data:text/html;base64,PHNjcmlwdD4=").is_none());
+        assert!(parse_data_uri("data:image/png\r\nX-Injected:1;base64,iVBORw0KGgo=").is_none());
+        assert!(is_allowed_image_mime("image/x-icon"));
+        assert!(!is_allowed_image_mime("image/svg+xml"));
+        assert!(!is_allowed_image_mime("text/html"));
     }
 
     #[test]
