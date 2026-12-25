@@ -262,12 +262,12 @@ async fn pick_and_create_database(
 
 #[tauri::command]
 fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbInfo, String> {
-    let path_str = {
+    let (path_str, expected_epoch) = {
         let session = state.session.lock().map_err(|_| "database lock poisoned")?;
         if !matches!(session.mode, DbMode::EncryptedLocked) {
             return Ok(session.info());
         }
-        session.path.clone()
+        (session.path.clone(), session.epoch)
     };
 
     let passphrase = Zeroizing::new(passphrase);
@@ -275,6 +275,12 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
         crypto::open_encrypted_connection_with_key(Path::new(&path_str), passphrase.as_str())
             .map_err(|e| e.to_string())?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    if session.epoch != expected_epoch
+        || session.path != path_str
+        || !matches!(session.mode, DbMode::EncryptedLocked)
+    {
+        return Ok(session.info());
+    }
     session.mode = DbMode::EncryptedUnlocked {
         conn,
         passphrase,
