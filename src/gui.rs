@@ -41,16 +41,28 @@ pub(crate) struct DbSession {
     dirty_gen: u64,
     flushed_gen: u64,
     epoch: u64,
+    closing: bool,
     flush_signal: Arc<FlushSignal>,
 }
 
 impl DbSession {
     pub(crate) fn conn_mut(&mut self) -> Result<&mut Connection, String> {
+        if self.closing {
+            return Err("Application is shutting down.".to_string());
+        }
         match &mut self.mode {
             DbMode::Unopened => Err("No database is open.".to_string()),
             DbMode::Plain { conn } | DbMode::EncryptedUnlocked { conn, .. } => Ok(conn),
             DbMode::EncryptedLocked => Err("Database is locked.".to_string()),
         }
+    }
+
+    pub(crate) fn begin_shutdown(&mut self) {
+        self.closing = true;
+    }
+
+    pub(crate) fn has_pending_flush(&self) -> bool {
+        matches!(self.mode, DbMode::EncryptedUnlocked { .. }) && self.dirty_gen > self.flushed_gen
     }
 
     pub(crate) fn schedule_flush_if_encrypted(&mut self) {
@@ -116,6 +128,7 @@ impl DbSession {
             dirty_gen: 0,
             flushed_gen: 0,
             epoch: 1,
+            closing: false,
             flush_signal,
         }
     }
@@ -861,6 +874,7 @@ pub fn launch_gui(db_path: Option<String>) {
         dirty_gen: 0,
         flushed_gen: 0,
         epoch: 1,
+        closing: false,
         flush_signal: flusher.signal(),
     }));
     let bridge_token = bridge::load_or_create_token();
@@ -1009,8 +1023,11 @@ pub fn launch_gui(db_path: Option<String>) {
                 }
             }
             tauri::RunEvent::Exit => {
+                if let Ok(mut session) = session_for_exit.lock() {
+                    session.begin_shutdown();
+                }
                 if !allow_exit_without_flush.load(Ordering::SeqCst)
-                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
+                    && let Err(err) = flusher_for_exit.flush_until_clean(&session_for_exit)
                 {
                     eprintln!("final encrypted vault flush failed on exit: {err}");
                 }

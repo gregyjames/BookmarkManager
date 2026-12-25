@@ -115,6 +115,7 @@ pub(crate) struct FlushCoordinator {
     io_state: Arc<Mutex<FlushWriteState>>,
     signal: Arc<FlushSignal>,
     had_error: Arc<AtomicBool>,
+    worker: Arc<Mutex<Option<thread::JoinHandle<()>>>>,
 }
 
 impl FlushCoordinator {
@@ -123,6 +124,7 @@ impl FlushCoordinator {
             io_state: Arc::new(Mutex::new(FlushWriteState::new())),
             signal: Arc::new(FlushSignal::new()),
             had_error: Arc::new(AtomicBool::new(false)),
+            worker: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -223,7 +225,7 @@ impl FlushCoordinator {
         F: FnMut(Option<String>) + Send + 'static,
     {
         let flusher = self.clone();
-        thread::spawn(move || {
+        let handle = thread::spawn(move || {
             let mut retry_delay: Option<Duration> = None;
 
             loop {
@@ -296,10 +298,31 @@ impl FlushCoordinator {
                 }
             }
         });
+        if let Ok(mut guard) = self.worker.lock() {
+            *guard = Some(handle);
+        }
+    }
+
+    pub(crate) fn flush_until_clean(&self, session: &Arc<Mutex<DbSession>>) -> Result<(), String> {
+        loop {
+            self.flush_now(session, false)?;
+            let pending = session
+                .lock()
+                .map_err(|_| "database lock poisoned")?
+                .has_pending_flush();
+            if !pending {
+                return Ok(());
+            }
+        }
     }
 
     pub(crate) fn shutdown(&self) {
         self.signal.notify_shutdown();
+        if let Ok(mut guard) = self.worker.lock()
+            && let Some(handle) = guard.take()
+        {
+            let _ = handle.join();
+        }
     }
 }
 
