@@ -50,15 +50,16 @@ export function renderLensBar(cb: ListCallbacks): void {
   }
 
   els.lensBar.classList.remove("hidden");
-  els.lensChips.innerHTML = "";
+  const frag = document.createDocumentFragment();
   for (const c of chips) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "lens-chip";
     btn.textContent = c.label;
     btn.addEventListener("click", c.onClick);
-    els.lensChips.appendChild(btn);
+    frag.appendChild(btn);
   }
+  els.lensChips.replaceChildren(frag);
 }
 
 export function buildRowIcon(bm: BookmarkRow): HTMLImageElement | HTMLSpanElement {
@@ -141,7 +142,6 @@ export function renderMain(cb: ListCallbacks): void {
   renderLensBar(cb);
   els.btnInspect.setAttribute("aria-pressed", String(state.inspectorMode === "edit"));
 
-  els.listContainer.innerHTML = "";
   if (state.bookmarks.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-state";
@@ -173,11 +173,12 @@ export function renderMain(cb: ListCallbacks): void {
     }
 
     empty.append(emblem, title, msg, action);
-    els.listContainer.appendChild(empty);
+    els.listContainer.replaceChildren(empty);
     cb.renderInspector();
     return;
   }
 
+  const frag = document.createDocumentFragment();
   state.bookmarks.forEach((bm, ix) => {
     const row = document.createElement("div");
     row.className = "bm-row";
@@ -281,8 +282,9 @@ export function renderMain(cb: ListCallbacks): void {
     row.addEventListener("dblclick", () => {
       void cb.openUrl(bm.url);
     });
-    els.listContainer.appendChild(row);
+    frag.appendChild(row);
   });
 
+  els.listContainer.replaceChildren(frag);
   cb.renderInspector();
 }

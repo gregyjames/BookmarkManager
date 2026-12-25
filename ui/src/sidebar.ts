@@ -19,7 +19,7 @@ export function renderSidebar(cb: SidebarCallbacks): void {
     btn.classList.toggle("active", state.filter.collection.type === btn.dataset.collection);
   }
 
-  els.folderList.innerHTML = "";
+  const folderFrag = document.createDocumentFragment();
 
   if (state.creatingFolder) {
     const input = document.createElement("input");
@@ -55,7 +55,7 @@ export function renderSidebar(cb: SidebarCallbacks): void {
         renderSidebar(cb);
       }
     });
-    els.folderList.appendChild(input);
+    folderFrag.appendChild(input);
     setTimeout(() => input.focus(), 0);
   }
 
@@ -102,7 +102,7 @@ export function renderSidebar(cb: SidebarCallbacks): void {
       });
       input.addEventListener("blur", cancel);
       wrap.appendChild(input);
-      els.folderList.appendChild(wrap);
+      folderFrag.appendChild(wrap);
       setTimeout(() => {
         input.focus();
         input.select();
@@ -374,10 +374,11 @@ export function renderSidebar(cb: SidebarCallbacks): void {
       wrap.appendChild(confirmBar);
     }
 
-    els.folderList.appendChild(wrap);
+    folderFrag.appendChild(wrap);
   }
+  els.folderList.replaceChildren(folderFrag);
 
-  els.tagList.innerHTML = "";
+  const tagFrag = document.createDocumentFragment();
   for (const t of state.tags.slice(0, 40)) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -396,8 +397,9 @@ export function renderSidebar(cb: SidebarCallbacks): void {
 
     btn.append(label, count);
     btn.addEventListener("click", () => cb.toggleTagFilter(t.name));
-    els.tagList.appendChild(btn);
+    tagFrag.appendChild(btn);
   }
+  els.tagList.replaceChildren(tagFrag);
 }
 
 export function initSidebarListeners(cb: SidebarCallbacks): void {
