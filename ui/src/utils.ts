@@ -1,15 +1,10 @@
 import type { BookmarkRow, FlatFolder, FolderPathOption, FolderRow } from "./types";
 
-export function svgIcon(id: string, cls = "ico"): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", cls);
-  svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", `#${id}`);
-  svg.appendChild(use);
-  return svg;
-}
+export const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || "");
+
+export const MOD_KEY = IS_MAC ? "⌘" : "Ctrl+";
 
 export function domainFromUrl(url: string): string {
   try {

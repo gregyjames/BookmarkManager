@@ -24,7 +24,7 @@ import {
 } from "../store";
 import { tauri } from "../tauri";
 import type { CollectionFilter, FlatFolder } from "../types";
-import { allFolderPaths, flattenFolders, subtreeIds } from "../utils";
+import { allFolderPaths, flattenFolders, MOD_KEY, subtreeIds } from "../utils";
 import { Icon } from "./Icon";
 
 export function Sidebar() {
@@ -437,7 +437,7 @@ export function Sidebar() {
               >
                 <Icon id="ic-lock" class="ico ico-sm" />
                 <span>Lock database</span>
-                <span class="db-menu-kbd">⌘L</span>
+                <span class="db-menu-kbd">{`${MOD_KEY}L`}</span>
               </button>
               <button
                 id="btn-db-change-pass"

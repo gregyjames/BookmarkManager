@@ -35,24 +35,10 @@ import {
 } from "./store";
 import { syncSylvaBackdrop } from "./sylva";
 import { listenBookmarksChanged, tauri } from "./tauri";
-import { isFileDrag } from "./utils";
+import { IS_MAC, isFileDrag } from "./utils";
 
 function applyPlatformAdjustments(): void {
-  const isMac = /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || "");
-  document.documentElement.dataset.platform = isMac ? "macos" : "other";
-  if (!isMac) {
-    for (const el of document.querySelectorAll(".kbd-hint, .db-menu-kbd")) {
-      if (el.textContent?.includes("⌘")) {
-        el.textContent = el.textContent.replaceAll("⌘", "Ctrl+");
-      }
-    }
-    for (const el of document.querySelectorAll('[title*="⌘"]')) {
-      const title = el.getAttribute("title");
-      if (title) {
-        el.setAttribute("title", title.replaceAll("⌘", "Ctrl+"));
-      }
-    }
-  }
+  document.documentElement.dataset.platform = IS_MAC ? "macos" : "other";
 }
 
 export function App() {

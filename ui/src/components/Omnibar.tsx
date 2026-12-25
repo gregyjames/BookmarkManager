@@ -10,6 +10,7 @@ import {
   state,
   toggleTagFilter,
 } from "../store";
+import { MOD_KEY } from "../utils";
 import { Icon } from "./Icon";
 
 export function Omnibar() {
@@ -97,7 +98,7 @@ export function Omnibar() {
             onInput={(e) => scheduleSearchRefresh(e.currentTarget.value)}
           />
           <span class="kbd-hint" aria-hidden="true">
-            ⌘K
+            {`${MOD_KEY}K`}
           </span>
         </div>
 
@@ -123,7 +124,7 @@ export function Omnibar() {
           id="btn-new"
           class="btn btn-ghost"
           type="button"
-          title="New bookmark (⌘N)"
+          title={`New bookmark (${MOD_KEY}N)`}
           onClick={openCreateMode}
         >
           <Icon id="ic-plus" class="ico ico-sm" />
@@ -133,7 +134,7 @@ export function Omnibar() {
           id="btn-import"
           class="btn btn-primary"
           type="button"
-          title="Import Firefox JSON or Netscape HTML (⌘I)"
+          title={`Import Firefox JSON or Netscape HTML (${MOD_KEY}I)`}
           onClick={() => void importViaDialog()}
         >
           <Icon id="ic-import" class="ico ico-sm" />
