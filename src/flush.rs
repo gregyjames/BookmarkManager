@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -110,11 +109,16 @@ fn write_flush_snapshot(
     write_flush_snapshot_locked(&mut guard, snap, &encrypted)
 }
 
+struct FlushErrorState {
+    next_seq: u64,
+    failed_seq: Option<u64>,
+}
+
 #[derive(Clone)]
 pub(crate) struct FlushCoordinator {
     io_state: Arc<Mutex<FlushWriteState>>,
     signal: Arc<FlushSignal>,
-    had_error: Arc<AtomicBool>,
+    error_state: Arc<Mutex<FlushErrorState>>,
     worker: Arc<Mutex<Option<thread::JoinHandle<()>>>>,
 }
 
@@ -123,13 +127,42 @@ impl FlushCoordinator {
         Self {
             io_state: Arc::new(Mutex::new(FlushWriteState::new())),
             signal: Arc::new(FlushSignal::new()),
-            had_error: Arc::new(AtomicBool::new(false)),
+            error_state: Arc::new(Mutex::new(FlushErrorState {
+                next_seq: 1,
+                failed_seq: None,
+            })),
             worker: Arc::new(Mutex::new(None)),
         }
     }
 
+    fn begin_attempt(&self) -> u64 {
+        let Ok(mut guard) = self.error_state.lock() else {
+            return 0;
+        };
+        let seq = guard.next_seq;
+        guard.next_seq += 1;
+        seq
+    }
+
+    fn record_failure_at(&self, seq: u64) {
+        if let Ok(mut guard) = self.error_state.lock() {
+            guard.failed_seq = Some(guard.failed_seq.map_or(seq, |prev| prev.max(seq)));
+        }
+    }
+
+    fn try_clear_failure(&self, attempt_seq: u64) -> bool {
+        if let Ok(mut guard) = self.error_state.lock()
+            && matches!(guard.failed_seq, Some(failed) if attempt_seq > failed)
+        {
+            guard.failed_seq = None;
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn record_flush_error(&self) {
-        self.had_error.store(true, Ordering::SeqCst);
+        let seq = self.begin_attempt();
+        self.record_failure_at(seq);
         self.signal.notify_dirty();
     }
 
@@ -176,12 +209,22 @@ impl FlushCoordinator {
         session: &Arc<Mutex<DbSession>>,
         force: bool,
     ) -> Result<(), String> {
+        let seq = self.begin_attempt();
+        self.flush_now_attempt(session, force, seq)
+    }
+
+    fn flush_now_attempt(
+        &self,
+        session: &Arc<Mutex<DbSession>>,
+        force: bool,
+        attempt_seq: u64,
+    ) -> Result<(), String> {
         let snap = {
             let mut guard = session.lock().map_err(|_| "database lock poisoned")?;
             match guard.take_flush_snapshot(force) {
                 Ok(snap) => snap,
                 Err(err) => {
-                    self.had_error.store(true, Ordering::SeqCst);
+                    self.record_failure_at(attempt_seq);
                     return Err(err);
                 }
             }
@@ -192,7 +235,7 @@ impl FlushCoordinator {
         let path = snap.path.clone();
         let generation = snap.generation;
         if let Err(err) = write_flush_snapshot(&self.io_state, snap) {
-            self.had_error.store(true, Ordering::SeqCst);
+            self.record_failure_at(attempt_seq);
             return Err(err);
         }
         if let Ok(mut guard) = session.lock() {
@@ -272,16 +315,16 @@ impl FlushCoordinator {
 
                 let should_retry = retry_delay.is_some();
                 if pending_now || should_retry {
-                    match flusher.flush_now(&session, false) {
+                    let attempt_seq = flusher.begin_attempt();
+                    match flusher.flush_now_attempt(&session, false, attempt_seq) {
                         Ok(()) => {
                             retry_delay = None;
-                            if flusher.had_error.swap(false, Ordering::SeqCst) {
+                            if flusher.try_clear_failure(attempt_seq) {
                                 on_error(None);
                             }
                         }
                         Err(err) => {
                             eprintln!("encrypted vault flush failed: {err}");
-                            flusher.had_error.store(true, Ordering::SeqCst);
                             on_error(Some(err));
                             if !should_shutdown {
                                 retry_delay = Some(retry_delay.map_or(
@@ -554,5 +597,21 @@ mod tests {
         let snap1 = session.take_flush_snapshot(false).unwrap().unwrap();
         let snap2 = session.take_flush_snapshot(true).unwrap().unwrap();
         assert!(snap2.generation > snap1.generation);
+    }
+
+    #[test]
+    fn earlier_success_does_not_clear_later_failure() {
+        let flusher = FlushCoordinator::new();
+        let s1 = flusher.begin_attempt();
+        let s2 = flusher.begin_attempt();
+        flusher.record_failure_at(s2);
+
+        // Earlier attempt completing after s2 failed must not emit recovery.
+        assert!(!flusher.try_clear_failure(s1));
+
+        // A subsequent successful attempt resolves the recorded failure once.
+        let s3 = flusher.begin_attempt();
+        assert!(flusher.try_clear_failure(s3));
+        assert!(!flusher.try_clear_failure(flusher.begin_attempt()));
     }
 }
