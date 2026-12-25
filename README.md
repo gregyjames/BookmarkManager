@@ -38,4 +38,4 @@ See [`extension/README.md`](extension/README.md) for installation and local brid
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party attributions (including [ThreeUI](https://github.com/MengTo/threeui)).
