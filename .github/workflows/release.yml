@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +27,11 @@ jobs:
 
   release:
     needs: test
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,11 +40,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Package Firefox extension
+        if: matrix.os == 'macos-latest'
         run: |
           cd extension
           zip -r ../bookmarks-firefox-extension.zip .
 
-      - name: Build macOS app and create GitHub Release
+      - name: Build app and upload release assets
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -44,11 +53,12 @@ jobs:
           projectPath: "."
           tagName: "${{ github.ref_name }}"
           releaseName: "Bookmarks ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download the macOS app and the Firefox extension."
+          releaseBody: "See the assets below to download the macOS and Windows apps and the browser extension."
           releaseDraft: false
           prerelease: false
 
       - name: Upload Firefox extension asset
+        if: matrix.os == 'macos-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "${{ github.ref_name }}" bookmarks-firefox-extension.zip --clobber

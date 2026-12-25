@@ -2383,4 +2383,23 @@ async function initApp() {
   }
 }
 
+function applyPlatformAdjustments() {
+  const isMac = /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || "");
+  document.documentElement.dataset.platform = isMac ? "macos" : "other";
+  if (!isMac) {
+    document.querySelectorAll(".kbd-hint, .db-menu-kbd").forEach((el) => {
+      if (el.textContent && el.textContent.includes("⌘")) {
+        el.textContent = el.textContent.replaceAll("⌘", "Ctrl+");
+      }
+    });
+    document.querySelectorAll('[title*="⌘"]').forEach((el) => {
+      const title = el.getAttribute("title");
+      if (title) {
+        el.setAttribute("title", title.replaceAll("⌘", "Ctrl+"));
+      }
+    });
+  }
+}
+
+applyPlatformAdjustments();
 initApp().catch((err) => setStatus(`Load error: ${err}`));
