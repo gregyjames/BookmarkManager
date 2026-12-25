@@ -60,6 +60,7 @@ jobs:
           tagName: "${{ github.ref_name }}"
           releaseName: "Evermark ${{ github.ref_name }}"
           releaseBody: "See the assets below to download the macOS and Windows apps and the Firefox and Chrome extensions."
+          generateReleaseNotes: true
           releaseDraft: false
           prerelease: false
 
