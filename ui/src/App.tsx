@@ -1,4 +1,4 @@
-import { createEffect, onCleanup, onMount } from "solid-js";
+import { createEffect, onCleanup, onMount, Show } from "solid-js";
 import { AuthOverlay } from "./components/AuthOverlay";
 import { BookmarkList } from "./components/BookmarkList";
 import { Inspector } from "./components/Inspector";
@@ -248,14 +248,11 @@ export function App() {
         </main>
       </div>
 
-      <div
-        id="drop-overlay"
-        class="drop-overlay"
-        classList={{ hidden: !dropOverlayOpen() }}
-        aria-hidden="true"
-      >
-        <div class="drop-card">Drop Firefox JSON or Netscape HTML to import</div>
-      </div>
+      <Show when={dropOverlayOpen()}>
+        <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+          <div class="drop-card">Drop Firefox JSON or Netscape HTML to import</div>
+        </div>
+      </Show>
 
       <div
         ref={sylvaRef}
@@ -266,8 +263,12 @@ export function App() {
         data-state="idle"
       />
 
-      <WelcomeOverlay />
-      <AuthOverlay />
+      <Show when={welcomeOpen()}>
+        <WelcomeOverlay />
+      </Show>
+      <Show when={authMode()}>
+        <AuthOverlay />
+      </Show>
     </>
   );
 }

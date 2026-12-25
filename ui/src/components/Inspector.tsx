@@ -423,42 +423,39 @@ export function Inspector() {
               Remove
             </button>
           </div>
-          <section
-            id="cover-url-popover"
-            class="icon-popover"
-            classList={{ hidden: !state.coverPopoverOpen }}
-            aria-label="Cover image URL"
-          >
-            <label class="field-label" for="cover-url-input">
-              Cover URL
-            </label>
-            <div class="icon-url-row">
-              <input
-                ref={coverUrlRef}
-                id="cover-url-input"
-                class="field-input field-mono"
-                type="url"
-                placeholder="https://… or data:image/…"
-                spellcheck={false}
-                value={coverUrlInput()}
-                onInput={(e) => setCoverUrlInput(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void applyCoverUrl();
-                  }
-                }}
-              />
-              <button
-                id="btn-cover-apply"
-                class="btn btn-ghost"
-                type="button"
-                onClick={() => void applyCoverUrl()}
-              >
-                Apply
-              </button>
-            </div>
-          </section>
+          <Show when={state.coverPopoverOpen}>
+            <section id="cover-url-popover" class="icon-popover" aria-label="Cover image URL">
+              <label class="field-label" for="cover-url-input">
+                Cover URL
+              </label>
+              <div class="icon-url-row">
+                <input
+                  ref={coverUrlRef}
+                  id="cover-url-input"
+                  class="field-input field-mono"
+                  type="url"
+                  placeholder="https://… or data:image/…"
+                  spellcheck={false}
+                  value={coverUrlInput()}
+                  onInput={(e) => setCoverUrlInput(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void applyCoverUrl();
+                    }
+                  }}
+                />
+                <button
+                  id="btn-cover-apply"
+                  class="btn btn-ghost"
+                  type="button"
+                  onClick={() => void applyCoverUrl()}
+                >
+                  Apply
+                </button>
+              </div>
+            </section>
+          </Show>
         </div>
 
         <div class="inspector-identity">
@@ -525,112 +522,109 @@ export function Inspector() {
           </div>
         </div>
 
-        <section
-          id="icon-popover"
-          class="icon-popover"
-          classList={{ hidden: !state.iconPopoverOpen }}
-          aria-label="Icon options"
-        >
-          <label class="field-label" for="icon-url-input">
-            Icon URL
-          </label>
-          <div class="icon-url-row">
-            <input
-              ref={iconUrlRef}
-              id="icon-url-input"
-              class="field-input field-mono"
-              type="text"
-              placeholder="https://… or data:image/…"
-              spellcheck={false}
-              value={iconUrlInput()}
-              onInput={(e) => setIconUrlInput(e.currentTarget.value)}
-            />
-            <button
-              id="btn-icon-apply"
-              class="btn btn-ghost"
-              type="button"
-              onClick={async () => {
-                const uri = iconUrlInput().trim() || null;
-                setState("iconPopoverOpen", false);
-                if (isCreate()) {
-                  setState("draft", "iconUri", uri);
-                } else {
-                  await saveEditPatch({ iconUri: uri });
-                }
-              }}
-            >
-              Apply
-            </button>
-          </div>
-          <div class="icon-popover-actions">
-            <button
-              id="btn-icon-fetch"
-              class="btn btn-ghost"
-              type="button"
-              disabled={fetchingIcon()}
-              onClick={async () => {
-                const url = urlInput().trim();
-                if (!url) {
-                  setStatus("Enter a URL first");
-                  return;
-                }
-                setFetchingIcon(true);
-                try {
-                  const dataUri = await tauri.fetchIconForUrl(url);
+        <Show when={state.iconPopoverOpen}>
+          <section id="icon-popover" class="icon-popover" aria-label="Icon options">
+            <label class="field-label" for="icon-url-input">
+              Icon URL
+            </label>
+            <div class="icon-url-row">
+              <input
+                ref={iconUrlRef}
+                id="icon-url-input"
+                class="field-input field-mono"
+                type="text"
+                placeholder="https://… or data:image/…"
+                spellcheck={false}
+                value={iconUrlInput()}
+                onInput={(e) => setIconUrlInput(e.currentTarget.value)}
+              />
+              <button
+                id="btn-icon-apply"
+                class="btn btn-ghost"
+                type="button"
+                onClick={async () => {
+                  const uri = iconUrlInput().trim() || null;
                   setState("iconPopoverOpen", false);
                   if (isCreate()) {
-                    setState("draft", "iconUri", dataUri);
-                    setStatus("Fetched icon");
+                    setState("draft", "iconUri", uri);
                   } else {
-                    await saveEditPatch({ iconUri: dataUri }, "Fetched icon");
+                    await saveEditPatch({ iconUri: uri });
                   }
-                } catch (err) {
-                  setStatus(`Icon fetch failed: ${err}`);
-                } finally {
-                  setFetchingIcon(false);
-                }
-              }}
-            >
-              {fetchingIcon() ? "Fetching…" : "Fetch icon"}
-            </button>
-            <button
-              id="btn-icon-file"
-              class="btn btn-ghost"
-              type="button"
-              onClick={async () => {
-                try {
-                  const dataUri = await tauri.pickIconFile();
-                  if (!dataUri) return;
+                }}
+              >
+                Apply
+              </button>
+            </div>
+            <div class="icon-popover-actions">
+              <button
+                id="btn-icon-fetch"
+                class="btn btn-ghost"
+                type="button"
+                disabled={fetchingIcon()}
+                onClick={async () => {
+                  const url = urlInput().trim();
+                  if (!url) {
+                    setStatus("Enter a URL first");
+                    return;
+                  }
+                  setFetchingIcon(true);
+                  try {
+                    const dataUri = await tauri.fetchIconForUrl(url);
+                    setState("iconPopoverOpen", false);
+                    if (isCreate()) {
+                      setState("draft", "iconUri", dataUri);
+                      setStatus("Fetched icon");
+                    } else {
+                      await saveEditPatch({ iconUri: dataUri }, "Fetched icon");
+                    }
+                  } catch (err) {
+                    setStatus(`Icon fetch failed: ${err}`);
+                  } finally {
+                    setFetchingIcon(false);
+                  }
+                }}
+              >
+                {fetchingIcon() ? "Fetching…" : "Fetch icon"}
+              </button>
+              <button
+                id="btn-icon-file"
+                class="btn btn-ghost"
+                type="button"
+                onClick={async () => {
+                  try {
+                    const dataUri = await tauri.pickIconFile();
+                    if (!dataUri) return;
+                    setState("iconPopoverOpen", false);
+                    if (isCreate()) {
+                      setState("draft", "iconUri", dataUri);
+                    } else {
+                      await saveEditPatch({ iconUri: dataUri });
+                    }
+                  } catch (err) {
+                    setStatus(`Icon error: ${err}`);
+                  }
+                }}
+              >
+                Choose image…
+              </button>
+              <button
+                id="btn-icon-reset"
+                class="btn-link"
+                type="button"
+                onClick={async () => {
                   setState("iconPopoverOpen", false);
                   if (isCreate()) {
-                    setState("draft", "iconUri", dataUri);
+                    setState("draft", "iconUri", null);
                   } else {
-                    await saveEditPatch({ iconUri: dataUri });
+                    await saveEditPatch({ iconUri: null });
                   }
-                } catch (err) {
-                  setStatus(`Icon error: ${err}`);
-                }
-              }}
-            >
-              Choose image…
-            </button>
-            <button
-              id="btn-icon-reset"
-              class="btn-link"
-              type="button"
-              onClick={async () => {
-                setState("iconPopoverOpen", false);
-                if (isCreate()) {
-                  setState("draft", "iconUri", null);
-                } else {
-                  await saveEditPatch({ iconUri: null });
-                }
-              }}
-            >
-              Use monogram
-            </button>
-          </div>
-        </section>
+                }}
+              >
+                Use monogram
+              </button>
+            </div>
+          </section>
+        </Show>
 
         <div class="inspector-card">
           <div class="field-group">

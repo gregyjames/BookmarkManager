@@ -7,7 +7,6 @@ import {
   removeRecentDb,
   setWelcomeError,
   welcomeError,
-  welcomeOpen,
 } from "../store";
 import { cueWelcomeButterfly, cueWelcomePulse } from "../sylva";
 import { tauri } from "../tauri";
@@ -18,7 +17,6 @@ export function WelcomeOverlay() {
     <div
       id="welcome-overlay"
       class="welcome-overlay"
-      classList={{ hidden: !welcomeOpen() }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="welcome-title"

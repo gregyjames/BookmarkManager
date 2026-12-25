@@ -140,7 +140,6 @@ export function AuthOverlay() {
     <div
       id="auth-overlay"
       class="auth-overlay"
-      classList={{ hidden: !authMode() }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-title"
