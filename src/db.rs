@@ -189,6 +189,7 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
             folder_id     INTEGER REFERENCES folders(id) ON DELETE SET NULL,
             title         TEXT NOT NULL DEFAULT '',
             url           TEXT NOT NULL,
+            domain        TEXT NOT NULL DEFAULT '',
             icon_id       INTEGER REFERENCES icons(id) ON DELETE SET NULL,
             thumbnail_id  INTEGER REFERENCES thumbnails(id) ON DELETE SET NULL,
             source_guid   TEXT UNIQUE,
@@ -417,6 +418,42 @@ pub fn init_db(conn: &Connection) -> Result<(), AppError> {
         [],
     )?;
 
+    // Backfill bookmarks.domain for legacy databases before creating idx_bookmarks_domain.
+    let bookmark_cols = table_columns(conn, "bookmarks")?;
+    if !bookmark_cols.iter().any(|c| c == "domain") {
+        conn.execute(
+            "ALTER TABLE bookmarks ADD COLUMN domain TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = conn.prepare("SELECT id, url FROM bookmarks")?;
+            let mapped = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut out = Vec::new();
+            for r in mapped {
+                out.push(r?);
+            }
+            out
+        };
+        for (id, url) in rows {
+            let domain = extract_domain(&url);
+            conn.execute(
+                "UPDATE bookmarks SET domain = ?1 WHERE id = ?2",
+                params![domain, id],
+            )?;
+        }
+        migrated = true;
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_bookmarks_icon_id ON bookmarks(icon_id);
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_thumbnail_id ON bookmarks(thumbnail_id);
+        CREATE INDEX IF NOT EXISTS idx_bookmark_tags_tag_id ON bookmark_tags(tag_id);
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_domain ON bookmarks(domain COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_date_added ON bookmarks(date_added DESC, id DESC);",
+    )?;
+
     if migrated {
         prune_orphans(conn)?;
         conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")?;
@@ -477,15 +514,15 @@ pub fn get_or_insert_thumbnail(conn: &Connection, raw: &str) -> Result<Option<i6
 
 pub fn prune_orphans(conn: &Connection) -> Result<(usize, usize, usize), AppError> {
     let icons = conn.execute(
-        "DELETE FROM icons WHERE id NOT IN (SELECT icon_id FROM bookmarks WHERE icon_id IS NOT NULL)",
+        "DELETE FROM icons WHERE NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.icon_id = icons.id)",
         [],
     )?;
     let thumbs = conn.execute(
-        "DELETE FROM thumbnails WHERE id NOT IN (SELECT thumbnail_id FROM bookmarks WHERE thumbnail_id IS NOT NULL)",
+        "DELETE FROM thumbnails WHERE NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.thumbnail_id = thumbnails.id)",
         [],
     )?;
     let tags = conn.execute(
-        "DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM bookmark_tags)",
+        "DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.tag_id = tags.id)",
         [],
     )?;
     Ok((icons, thumbs, tags))
@@ -587,20 +624,23 @@ pub fn upsert_bookmark(
 
     // Prefer global URL match when it differs from GUID match to prevent UNIQUE(url) violations.
     let existing_id = by_url.or(by_guid);
+    let domain = extract_domain(input.url);
 
     if let Some(id) = existing_id {
         conn.execute(
             "UPDATE bookmarks
              SET title = ?1,
                  url = ?2,
-                 icon_id = COALESCE(?3, icon_id),
-                 position = ?4,
-                 date_added = COALESCE(?5, date_added),
-                 last_modified = COALESCE(?6, last_modified)
-             WHERE id = ?7",
+                 domain = ?3,
+                 icon_id = COALESCE(?4, icon_id),
+                 position = ?5,
+                 date_added = COALESCE(?6, date_added),
+                 last_modified = COALESCE(?7, last_modified)
+             WHERE id = ?8",
             params![
                 input.title,
                 valid_url.as_str(),
+                domain,
                 icon_id,
                 input.position,
                 input.date_added,
@@ -611,12 +651,13 @@ pub fn upsert_bookmark(
         Ok((id, false))
     } else {
         conn.execute(
-            "INSERT INTO bookmarks (folder_id, title, url, icon_id, source_guid, position, date_added, last_modified)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO bookmarks (folder_id, title, url, domain, icon_id, source_guid, position, date_added, last_modified)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 input.folder_id,
                 input.title,
                 valid_url.as_str(),
+                domain,
                 icon_id,
                 input.source_guid,
                 input.position,
@@ -782,21 +823,21 @@ pub fn query_bookmarks(
     let folder_sql: String;
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
         }
         CollectionFilter::Unfiled => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE b.folder_id IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
@@ -815,7 +856,7 @@ pub fn query_bookmarks(
                 .collect::<Vec<_>>()
                 .join(",");
             folder_sql = format!(
-                "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+                "SELECT b.id, b.folder_id, b.title, b.url, b.domain, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
                  FROM bookmarks b
                  LEFT JOIN icons i ON i.id = b.icon_id
                  WHERE b.folder_id IN ({ids_csv})
@@ -824,7 +865,7 @@ pub fn query_bookmarks(
             &folder_sql
         }
         CollectionFilter::All => {
-            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, b.domain, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
              ORDER BY b.position ASC, b.id ASC"
@@ -880,16 +921,18 @@ pub fn query_bookmarks(
         let folder_id: Option<i64> = row.get(1)?;
         let title: String = row.get(2)?;
         let url: String = row.get(3)?;
-        let icon_id: Option<i64> = row.get(4)?;
-        let icon_url: Option<String> = row.get(5)?;
-        let has_thumbnail: bool = row.get(6)?;
-        let date_added: Option<i64> = row.get(7)?;
-        let last_modified: Option<i64> = row.get(8)?;
+        let domain: String = row.get(4)?;
+        let icon_id: Option<i64> = row.get(5)?;
+        let icon_url: Option<String> = row.get(6)?;
+        let has_thumbnail: bool = row.get(7)?;
+        let date_added: Option<i64> = row.get(8)?;
+        let last_modified: Option<i64> = row.get(9)?;
         Ok((
             id,
             folder_id,
             title,
             url,
+            domain,
             icon_id,
             icon_url,
             has_thumbnail,
@@ -905,6 +948,7 @@ pub fn query_bookmarks(
             folder_id,
             title,
             url,
+            domain,
             icon_id,
             icon_url,
             has_thumbnail,
@@ -912,7 +956,6 @@ pub fn query_bookmarks(
             last_modified,
         ) = row?;
 
-        let domain = extract_domain(&url);
         let tags = tags_by_bookmark.remove(&id).unwrap_or_default();
 
         if !required_domains.is_empty() {
@@ -1070,28 +1113,11 @@ fn propagate_icon_to_host_missing(
         return Ok(0);
     }
 
-    let mut matching_ids = Vec::new();
-    {
-        let mut stmt = conn.prepare("SELECT id, url FROM bookmarks WHERE icon_id IS NULL")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (id, url) = row?;
-            if extract_domain(&url).eq_ignore_ascii_case(&target_domain) {
-                matching_ids.push(id);
-            }
-        }
-    }
-
-    for id in &matching_ids {
-        conn.execute(
-            "UPDATE bookmarks SET icon_id = ?1 WHERE id = ?2",
-            params![icon_id, id],
-        )?;
-    }
-
-    Ok(matching_ids.len())
+    let updated = conn.execute(
+        "UPDATE bookmarks SET icon_id = ?1 WHERE domain = ?2 COLLATE NOCASE AND icon_id IS NULL",
+        params![icon_id, target_domain],
+    )?;
+    Ok(updated)
 }
 
 pub fn enrich_bookmark_metadata(
@@ -1218,13 +1244,15 @@ pub fn update_bookmark(
         },
     };
     let now = now_micros();
+    let domain = extract_domain(&valid_url);
     conn.execute(
         "UPDATE bookmarks
-         SET title = ?1, url = ?2, folder_id = ?3, icon_id = ?4, thumbnail_id = ?5, last_modified = ?6
-         WHERE id = ?7",
+         SET title = ?1, url = ?2, domain = ?3, folder_id = ?4, icon_id = ?5, thumbnail_id = ?6, last_modified = ?7
+         WHERE id = ?8",
         params![
             input.title.trim(),
             valid_url,
+            domain,
             input.folder_id,
             icon_id,
             thumbnail_id,
@@ -1247,19 +1275,17 @@ pub fn find_host_icon_id(conn: &Connection, host_url: &str) -> Result<Option<i64
         return Ok(None);
     }
 
-    let mut stmt = conn.prepare(
-        "SELECT url, icon_id FROM bookmarks WHERE icon_id IS NOT NULL ORDER BY id DESC",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-    })?;
-    for row in rows {
-        let (url, icon_id) = row?;
-        if extract_domain(&url).eq_ignore_ascii_case(&target_domain) {
-            return Ok(Some(icon_id));
-        }
-    }
-    Ok(None)
+    conn.query_row(
+        "SELECT icon_id
+         FROM bookmarks
+         WHERE domain = ?1 COLLATE NOCASE AND icon_id IS NOT NULL
+         ORDER BY id DESC
+         LIMIT 1",
+        [target_domain],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(AppError::from)
 }
 
 pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result<i64, AppError> {
@@ -1291,15 +1317,16 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
         None => None,
     };
     let now = now_micros();
+    let domain = extract_domain(&valid_url);
     let title = if input.title.trim().is_empty() {
-        extract_domain(&valid_url)
+        domain.clone()
     } else {
         input.title.trim().to_string()
     };
     conn.execute(
-        "INSERT INTO bookmarks (folder_id, title, url, icon_id, thumbnail_id, position, date_added, last_modified)
-         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
-        params![input.folder_id, title, valid_url, icon_id, thumbnail_id, now, now],
+        "INSERT INTO bookmarks (folder_id, title, url, domain, icon_id, thumbnail_id, position, date_added, last_modified)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8)",
+        params![input.folder_id, title, valid_url, domain, icon_id, thumbnail_id, now, now],
     )?;
     let id = conn.last_insert_rowid();
     for tag in &input.tags {
@@ -2696,5 +2723,138 @@ mod tests {
             );
             assert!(err.is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn init_db_migrates_legacy_bookmarks_domain_and_creates_indexes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE bookmarks (
+                id            INTEGER PRIMARY KEY,
+                folder_id     INTEGER,
+                title         TEXT NOT NULL DEFAULT '',
+                url           TEXT NOT NULL,
+                icon_id       INTEGER,
+                thumbnail_id  INTEGER,
+                source_guid   TEXT UNIQUE,
+                position      INTEGER NOT NULL DEFAULT 0,
+                date_added    INTEGER,
+                last_modified INTEGER
+            );
+            INSERT INTO bookmarks (title, url) VALUES ('Rust', 'https://www.rust-lang.org/learn');",
+        )
+        .unwrap();
+
+        init_db(&conn).unwrap();
+
+        let domain: String = conn
+            .query_row("SELECT domain FROM bookmarks WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(domain, "rust-lang.org");
+
+        for idx in [
+            "idx_bookmarks_icon_id",
+            "idx_bookmarks_thumbnail_id",
+            "idx_bookmark_tags_tag_id",
+            "idx_bookmarks_domain",
+            "idx_bookmarks_date_added",
+        ] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                    [idx],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing index {idx}");
+        }
+    }
+
+    #[test]
+    fn query_plans_use_new_indexes() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let plan_for = |sql: &str| -> String {
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let host_plan = plan_for(
+            "SELECT icon_id FROM bookmarks WHERE domain = 'example.com' COLLATE NOCASE AND icon_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+        );
+        assert!(
+            host_plan.contains("idx_bookmarks_domain"),
+            "expected idx_bookmarks_domain in: {host_plan}"
+        );
+
+        let icon_prune_plan = plan_for(
+            "DELETE FROM icons WHERE NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.icon_id = icons.id)",
+        );
+        assert!(
+            icon_prune_plan.contains("idx_bookmarks_icon_id"),
+            "expected idx_bookmarks_icon_id in: {icon_prune_plan}"
+        );
+
+        let thumb_prune_plan = plan_for(
+            "DELETE FROM thumbnails WHERE NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.thumbnail_id = thumbnails.id)",
+        );
+        assert!(
+            thumb_prune_plan.contains("idx_bookmarks_thumbnail_id"),
+            "expected idx_bookmarks_thumbnail_id in: {thumb_prune_plan}"
+        );
+
+        let tag_prune_plan = plan_for(
+            "DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.tag_id = tags.id)",
+        );
+        assert!(
+            tag_prune_plan.contains("idx_bookmark_tags_tag_id"),
+            "expected idx_bookmark_tags_tag_id in: {tag_prune_plan}"
+        );
+    }
+
+    #[test]
+    fn update_bookmark_updates_stored_domain() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Initial".to_string(),
+                url: "https://www.alpha.example/page".to_string(),
+                folder_id: None,
+                icon_uri: Some("data:image/png;base64,iVBORw0KGgo=".to_string()),
+                thumbnail_uri: None,
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        update_bookmark(
+            &conn,
+            id,
+            &UpdateBookmarkInput {
+                title: "Moved".to_string(),
+                url: "https://BETA.example/home".to_string(),
+                folder_id: None,
+                icon_uri: None,
+                thumbnail_uri: None,
+            },
+        )
+        .unwrap();
+
+        let domain: String = conn
+            .query_row("SELECT domain FROM bookmarks WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(domain, "beta.example");
+        assert!(find_host_icon_id(&conn, "https://BETA.EXAMPLE/other").unwrap().is_some());
+        assert!(find_host_icon_id(&conn, "https://alpha.example/other").unwrap().is_none());
     }
 }
