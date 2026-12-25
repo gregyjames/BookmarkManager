@@ -8,6 +8,7 @@ import {
   reloadAll,
   resetDeleteConfirm,
   selectedBookmark,
+  setNotesModalOpen,
   setState,
   setStatus,
   state,
@@ -888,9 +889,19 @@ export function Inspector() {
           </div>
 
           <div class="field-group">
-            <label class="field-label" for="insp-notes">
-              NOTES
-            </label>
+            <div class="field-label-row">
+              <label class="field-label" for="insp-notes">
+                NOTES
+              </label>
+              <button
+                id="btn-notes-expand"
+                class="btn-link"
+                type="button"
+                onClick={() => setNotesModalOpen(true)}
+              >
+                Expand
+              </button>
+            </div>
             <textarea
               id="insp-notes"
               class="field-input field-textarea"

@@ -108,6 +108,7 @@ export const [recentDbs, setRecentDbs] = createSignal<RecentDbEntry[]>(loadRecen
 export const [authMode, setAuthMode] = createSignal<AuthMode | null>(null);
 export const [authDescOverride, setAuthDescOverride] = createSignal<string | null>(null);
 export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
+export const [notesModalOpen, setNotesModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
 export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   (() => {
@@ -364,6 +365,7 @@ export function clearUiForLock(): void {
   overviewSeq += 1;
   cancelSearchDebounce();
   clearThumbnailCache();
+  setNotesModalOpen(false);
   setState({
     totalCount: 0,
     unfiledCount: 0,
@@ -414,6 +416,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
       selectedIndex: 0,
     });
     setExpandedFolders(new Set<number>());
+    setNotesModalOpen(false);
     resetDeleteConfirm();
     setFlushError(null);
     setDbInfo(info);
