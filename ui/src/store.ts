@@ -123,6 +123,7 @@ export function clearThumbnailCache(): void {
 let statusTimer: ReturnType<typeof setTimeout> | null = null;
 let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshSeq = 0;
+let overviewSeq = 0;
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivityAt = Date.now();
 let isLocking = false;
@@ -196,7 +197,9 @@ export function cancelSearchDebounce(): void {
 }
 
 export async function loadOverview(): Promise<void> {
+  const seq = ++overviewSeq;
   const data = await tauri.getOverview();
+  if (seq !== overviewSeq || dbInfo()?.locked) return;
   batch(() => {
     setState({
       totalCount: data.totalCount,
@@ -241,7 +244,7 @@ export async function refreshBookmarks(): Promise<void> {
   cancelSearchDebounce();
   const seq = ++refreshSeq;
   const rows = await tauri.queryBookmarks(state.filter);
-  if (seq !== refreshSeq) return;
+  if (seq !== refreshSeq || dbInfo()?.locked) return;
   batch(() => {
     setState("bookmarks", reconcile(rows, { key: "id" }));
     clampSelection();
@@ -267,7 +270,7 @@ export async function reloadAll(): Promise<void> {
   cancelSearchDebounce();
   const seq = ++refreshSeq;
   const [, rows] = await Promise.all([loadOverview(), tauri.queryBookmarks(state.filter)]);
-  if (seq !== refreshSeq) return;
+  if (seq !== refreshSeq || dbInfo()?.locked) return;
   batch(() => {
     setState("bookmarks", reconcile(rows, { key: "id" }));
     clampSelection();
@@ -350,6 +353,10 @@ export async function copySelectedUrl(): Promise<void> {
 }
 
 export function clearUiForLock(): void {
+  refreshSeq += 1;
+  overviewSeq += 1;
+  cancelSearchDebounce();
+  clearThumbnailCache();
   setState({
     totalCount: 0,
     unfiledCount: 0,
