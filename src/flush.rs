@@ -55,9 +55,9 @@ pub(crate) struct FlushSnapshot {
 }
 
 pub(crate) struct FlushWriteState {
-    pub(crate) last_path: String,
-    pub(crate) last_generation: u64,
-    pub(crate) min_epoch: u64,
+    last_path: String,
+    last_generation: u64,
+    min_epoch: u64,
 }
 
 impl FlushWriteState {
@@ -67,6 +67,16 @@ impl FlushWriteState {
             last_generation: 0,
             min_epoch: 1,
         }
+    }
+
+    pub(crate) fn fence_epoch(&mut self, new_epoch: u64) {
+        self.min_epoch = new_epoch;
+    }
+
+    pub(crate) fn record_direct_write(&mut self, path: String, generation: u64, new_epoch: u64) {
+        self.min_epoch = new_epoch;
+        self.last_path = path;
+        self.last_generation = generation;
     }
 }
 
@@ -115,8 +125,21 @@ impl FlushCoordinator {
         Arc::clone(&self.signal)
     }
 
-    pub(crate) fn lock_io(&self) -> Result<MutexGuard<'_, FlushWriteState>, String> {
+    fn lock_io(&self) -> Result<MutexGuard<'_, FlushWriteState>, String> {
         self.io_state.lock().map_err(|_| "flush lock poisoned".to_string())
+    }
+
+    pub(crate) fn with_io_and_session<T, F>(
+        &self,
+        session: &Mutex<DbSession>,
+        f: F,
+    ) -> Result<T, String>
+    where
+        F: FnOnce(&mut FlushWriteState, &mut DbSession) -> Result<T, String>,
+    {
+        let mut io_guard = self.lock_io()?;
+        let mut session_guard = session.lock().map_err(|_| "database lock poisoned")?;
+        f(&mut io_guard, &mut session_guard)
     }
 
     pub(crate) fn flush_locked(
@@ -266,7 +289,7 @@ mod tests {
         .unwrap();
 
         // Simulate epoch advance (e.g. lock/reopen/rekey) without resetting generation.
-        io_state.lock().unwrap().min_epoch = 2;
+        io_state.lock().unwrap().fence_epoch(2);
 
         write_flush_snapshot(
             &io_state,
