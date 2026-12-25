@@ -33,6 +33,8 @@ export interface BookmarkRow {
   title: string;
   url: string;
   domain: string;
+  description: string;
+  notes: string;
   iconId: number | null;
   iconUri: string | null;
   hasThumbnail: boolean;
@@ -66,6 +68,8 @@ export interface UpdateBookmarkInput {
   title: string;
   url: string;
   folderId: number | null;
+  description?: string;
+  notes?: string;
   iconUri?: string | null;
   thumbnailUri?: string | null;
 }
@@ -74,6 +78,8 @@ export interface CreateBookmarkInput {
   title: string;
   url: string;
   folderId: number | null;
+  description?: string;
+  notes?: string;
   iconUri: string | null;
   thumbnailUri: string | null;
   tags: string[];
@@ -116,6 +122,8 @@ export interface DraftBookmark {
   title: string;
   url: string;
   folderId: number | null;
+  description: string;
+  notes: string;
   iconUri: string | null;
   thumbnailUri: string | null;
   tags: string[];

@@ -219,6 +219,12 @@
   font-size: 12px;
 }
 
+.field-textarea {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.45;
+}
+
 .field-input:focus {
   outline: none;
   border-color: var(--accent);

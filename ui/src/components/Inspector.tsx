@@ -35,6 +35,8 @@ export function Inspector() {
   const [urlError, setUrlError] = createSignal("");
   const [titleInput, setTitleInput] = createSignal("");
   const [urlInput, setUrlInput] = createSignal("");
+  const [descriptionInput, setDescriptionInput] = createSignal("");
+  const [notesInput, setNotesInput] = createSignal("");
   const [iconUrlInput, setIconUrlInput] = createSignal("");
   const [coverUrlInput, setCoverUrlInput] = createSignal("");
   const [tagInput, setTagInput] = createSignal("");
@@ -109,6 +111,8 @@ export function Inspector() {
       }
       setTitleInput(state.draft.title);
       setUrlInput(state.draft.url);
+      setDescriptionInput(state.draft.description);
+      setNotesInput(state.draft.notes);
       setIconUrlInput(state.draft.iconUri ?? "");
       setCoverUri(state.draft.thumbnailUri);
       setCoverFailed(false);
@@ -126,6 +130,8 @@ export function Inspector() {
     if (!bm) return;
     setTitleInput(bm.title);
     setUrlInput(bm.url);
+    setDescriptionInput(bm.description);
+    setNotesInput(bm.notes);
     setIconUrlInput(bm.iconUri ?? "");
     if (!bm.hasThumbnail) {
       setCoverUri(null);
@@ -173,6 +179,9 @@ export function Inspector() {
       title: overrides.title !== undefined ? overrides.title : titleInput().trim(),
       url: overrides.url !== undefined ? overrides.url : urlInput().trim(),
       folderId: overrides.folderId !== undefined ? overrides.folderId : bm.folderId,
+      description:
+        overrides.description !== undefined ? overrides.description : descriptionInput().trim(),
+      notes: overrides.notes !== undefined ? overrides.notes : notesInput().trim(),
     };
     if (overrides.iconUri !== undefined) input.iconUri = overrides.iconUri;
     if (overrides.thumbnailUri !== undefined) input.thumbnailUri = overrides.thumbnailUri;
@@ -192,6 +201,8 @@ export function Inspector() {
           title: input.title,
           url: input.url,
           domain: domainFromUrl(input.url),
+          description: input.description ?? prev.description,
+          notes: input.notes ?? prev.notes,
           iconUri: overrides.iconUri !== undefined ? overrides.iconUri : prev.iconUri,
           iconId: overrides.iconUri !== undefined ? null : prev.iconId,
           hasThumbnail:
@@ -225,7 +236,14 @@ export function Inspector() {
     } catch {
       return;
     }
-    if (titleInput().trim() && state.draft.iconUri && state.draft.thumbnailUri) return;
+    if (
+      titleInput().trim() &&
+      descriptionInput().trim() &&
+      state.draft.iconUri &&
+      state.draft.thumbnailUri
+    ) {
+      return;
+    }
 
     lastAutofilledUrl = trimmed;
     const seq = ++metaFetchSeq;
@@ -236,6 +254,10 @@ export function Inspector() {
       if (!titleInput().trim() && meta.title) {
         setTitleInput(meta.title);
         setState("draft", "title", meta.title);
+      }
+      if (!descriptionInput().trim() && meta.description) {
+        setDescriptionInput(meta.description);
+        setState("draft", "description", meta.description);
       }
       if (!state.draft.iconUri && meta.iconUri) {
         setState("draft", "iconUri", meta.iconUri);
@@ -259,6 +281,8 @@ export function Inspector() {
   const saveCreate = async () => {
     const url = urlInput().trim();
     const title = titleInput().trim();
+    const description = descriptionInput().trim();
+    const notes = notesInput().trim();
     const folderId = state.draft.folderId;
     try {
       const hadThumbnail = Boolean(state.draft.thumbnailUri);
@@ -267,6 +291,8 @@ export function Inspector() {
         title,
         url,
         folderId,
+        description,
+        notes,
         iconUri: savedIconUri,
         thumbnailUri: state.draft.thumbnailUri,
         tags: [...state.draft.tags],
@@ -277,18 +303,28 @@ export function Inspector() {
       const idx = state.bookmarks.findIndex((b) => b.id === newId);
       if (idx >= 0) setState("selectedIndex", idx);
 
-      if (!hadThumbnail || !savedIconUri || !title) {
+      if (!hadThumbnail || !savedIconUri || !title || !description) {
         tauri
           .fetchMetadataForUrl(url)
           .then(async (meta) => {
             const nextTitle = title || meta.title || "";
+            const nextDescription = description || meta.description || "";
             const nextIcon = savedIconUri ?? meta.iconUri;
             const nextCover = hadThumbnail ? state.draft.thumbnailUri : meta.coverUri;
-            if (!nextCover && !meta.iconUri && nextTitle === title) return;
+            if (
+              !nextCover &&
+              !meta.iconUri &&
+              nextTitle === title &&
+              nextDescription === description
+            ) {
+              return;
+            }
             await tauri.updateBookmark(newId, {
               title: nextTitle,
               url,
               folderId,
+              description: nextDescription,
+              notes,
               iconUri: nextIcon,
               thumbnailUri: nextCover,
             });
@@ -300,12 +336,14 @@ export function Inspector() {
               setState("bookmarks", targetIdx, (prev) => ({
                 ...prev,
                 title: nextTitle,
+                description: nextDescription,
                 iconUri: nextIcon ?? prev.iconUri,
                 hasThumbnail: Boolean(nextCover) || prev.hasThumbnail,
               }));
             }
             if (selectedBookmark()?.id === newId) {
               if (!title && meta.title) setTitleInput(meta.title);
+              if (!description && meta.description) setDescriptionInput(meta.description);
               if (nextCover) {
                 setCoverUri(nextCover);
                 setCoverFailed(false);
@@ -783,6 +821,54 @@ export function Inspector() {
                 {(f) => <option value={String(f.id)}>{f.path}</option>}
               </For>
             </select>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="insp-description">
+              DESCRIPTION
+            </label>
+            <textarea
+              id="insp-description"
+              class="field-input field-textarea"
+              placeholder="Auto-captured page description…"
+              rows={2}
+              value={descriptionInput()}
+              onInput={(e) => {
+                setDescriptionInput(e.currentTarget.value);
+                if (isCreate()) setState("draft", "description", e.currentTarget.value);
+              }}
+              onBlur={() => {
+                if (state.inspectorMode !== "edit") return;
+                const bm = selectedBookmark();
+                if (bm && descriptionInput().trim() !== bm.description) {
+                  void saveEditPatch();
+                }
+              }}
+            />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="insp-notes">
+              NOTES
+            </label>
+            <textarea
+              id="insp-notes"
+              class="field-input field-textarea"
+              placeholder="Add personal notes…"
+              rows={3}
+              value={notesInput()}
+              onInput={(e) => {
+                setNotesInput(e.currentTarget.value);
+                if (isCreate()) setState("draft", "notes", e.currentTarget.value);
+              }}
+              onBlur={() => {
+                if (state.inspectorMode !== "edit") return;
+                const bm = selectedBookmark();
+                if (bm && notesInput().trim() !== bm.notes) {
+                  void saveEditPatch();
+                }
+              }}
+            />
           </div>
 
           <div class="field-group">
