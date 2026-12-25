@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  test:
+  release:
     strategy:
       fail-fast: false
       matrix:
@@ -26,22 +26,6 @@ jobs:
 
       - name: Run unit tests
         run: cargo test
-
-  release:
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: "evermark"
 
       - name: Setup Task
         if: matrix.os == 'macos-latest'
