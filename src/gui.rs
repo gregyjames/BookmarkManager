@@ -799,6 +799,7 @@ fn compact_database(state: State<'_, AppState>) -> Result<(), String> {
     {
         let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
         db::compact_db(session.conn_mut()?).map_err(|e| e.to_string())?;
+        session.schedule_flush_if_encrypted();
     }
     state.flusher.flush_now(&state.session, true)
 }
