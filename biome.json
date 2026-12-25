@@ -3,10 +3,11 @@
   "files": {
     "includes": [
       "ui/src/**/*.ts",
+      "ui/src/**/*.tsx",
       "ui/src/**/*.css",
       "ui/styles.css",
       "ui/styles/**/*.css",
-      "scripts/**/*.ts",
+      "vite.config.ts",
       "!ui/src/sylva-scene.ts",
       "!extension/**",
       "!ui/dist/**",

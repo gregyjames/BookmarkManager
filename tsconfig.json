@@ -8,7 +8,9 @@
     "strict": true,
     "noEmit": true,
     "isolatedModules": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js"
   },
-  "include": ["ui/src/**/*.ts", "scripts/**/*.ts"]
+  "include": ["ui/src/**/*.ts", "ui/src/**/*.tsx", "vite.config.ts"]
 }
