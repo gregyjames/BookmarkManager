@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
-use argon2::Argon2;
+use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use flate2::Compression;
@@ -20,6 +20,19 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 const HEADER_LEN: usize = MAGIC_V2.len() + SALT_LEN + NONCE_LEN;
 
+// Pinned to argon2 0.6's current defaults so future crate upgrades cannot
+// silently change KDF parameters and break existing encrypted vaults.
+const ARGON2_M_COST_KIB: u32 = 19 * 1024;
+const ARGON2_T_COST: u32 = 2;
+const ARGON2_P_COST: u32 = 1;
+const KEY_LEN: usize = 32;
+
+fn argon2_kdf() -> Result<Argon2<'static>, AppError> {
+    let params = Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, Some(KEY_LEN))
+        .map_err(|e| AppError::InvalidInput(format!("Invalid KDF parameters: {e}")))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+}
+
 pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
     if !path.exists() {
         return Ok(false);
@@ -32,7 +45,7 @@ pub fn is_encrypted_file(path: &Path) -> Result<bool, AppError> {
 
 pub struct DerivedKey {
     salt: [u8; SALT_LEN],
-    key: Zeroizing<[u8; 32]>,
+    key: Zeroizing<[u8; KEY_LEN]>,
 }
 
 impl DerivedKey {
@@ -49,8 +62,8 @@ impl DerivedKey {
     }
 
     pub fn derive_with_salt(passphrase: &str, salt: [u8; SALT_LEN]) -> Result<Self, AppError> {
-        let mut key = Zeroizing::new([0u8; 32]);
-        Argon2::default()
+        let mut key = Zeroizing::new([0u8; KEY_LEN]);
+        argon2_kdf()?
             .hash_password_into(passphrase.as_bytes(), &salt, key.as_mut())
             .map_err(|e| AppError::InvalidInput(format!("Key derivation failed: {e}")))?;
         Ok(Self { salt, key })
@@ -225,6 +238,18 @@ pub fn save_encrypted_connection(
 mod tests {
     use super::*;
     use crate::db::{self, CreateBookmarkInput};
+
+    #[test]
+    fn pinned_argon2_matches_current_default() {
+        let passphrase = "compat-check-passphrase";
+        let salt = [42u8; SALT_LEN];
+        let pinned = DerivedKey::derive_with_salt(passphrase, salt).unwrap();
+        let mut default_key = [0u8; KEY_LEN];
+        Argon2::default()
+            .hash_password_into(passphrase.as_bytes(), &salt, &mut default_key)
+            .unwrap();
+        assert_eq!(*pinned.key, default_key);
+    }
 
     #[test]
     fn encrypt_and_decrypt_roundtrip() {
