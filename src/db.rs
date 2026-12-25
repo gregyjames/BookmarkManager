@@ -56,11 +56,19 @@ pub struct BookmarkRow {
     pub title: String,
     pub url: String,
     pub domain: String,
+    pub icon_id: Option<i64>,
     pub icon_uri: Option<String>,
-    pub thumbnail_uri: Option<String>,
+    pub has_thumbnail: bool,
     pub date_added: Option<i64>,
     pub last_modified: Option<i64>,
     pub tags: Vec<String>,
+}
+
+fn deserialize_patch_opt<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,8 +77,10 @@ pub struct UpdateBookmarkInput {
     pub title: String,
     pub url: String,
     pub folder_id: Option<i64>,
-    pub icon_uri: Option<String>,
-    pub thumbnail_uri: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_patch_opt")]
+    pub icon_uri: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch_opt")]
+    pub thumbnail_uri: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,17 +128,6 @@ fn hash_url_key(prefix: &[u8], uri: &str) -> [u8; 32] {
     hasher.update(prefix);
     hasher.update(uri.as_bytes());
     hasher.finalize().into()
-}
-
-fn decode_icon_row(
-    mime: Option<String>,
-    data: Option<Vec<u8>>,
-    url: Option<String>,
-) -> Option<String> {
-    match (mime, data) {
-        (Some(m), Some(d)) => Some(favicon::format_data_uri(&m, &d)),
-        _ => url,
-    }
 }
 
 fn prepare_icon_record(raw: &str) -> Option<([u8; 32], Option<String>, Option<Vec<u8>>, Option<String>)> {
@@ -779,36 +778,54 @@ pub fn query_bookmarks(
         _ => None,
     };
 
+    let folder_sql: String;
     let sql = match filter.collection {
         CollectionFilter::Recent => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              ORDER BY COALESCE(b.date_added, 0) DESC, b.id DESC
              LIMIT 100"
         }
         CollectionFilter::Unfiled => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.folder_id IS NULL
              ORDER BY b.position ASC, b.id ASC"
         }
         CollectionFilter::Untagged => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE NOT EXISTS (SELECT 1 FROM bookmark_tags bt WHERE bt.bookmark_id = b.id)
              ORDER BY b.position ASC, b.id ASC"
         }
-        _ => {
-            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+        CollectionFilter::Folder(_) => {
+            let Some(ref allowed) = subtree_ids else {
+                return Ok(Vec::new());
+            };
+            if allowed.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids_csv = allowed
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            folder_sql = format!(
+                "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
+                 FROM bookmarks b
+                 LEFT JOIN icons i ON i.id = b.icon_id
+                 WHERE b.folder_id IN ({ids_csv})
+                 ORDER BY b.position ASC, b.id ASC"
+            );
+            &folder_sql
+        }
+        CollectionFilter::All => {
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              ORDER BY b.position ASC, b.id ASC"
         }
     };
@@ -862,26 +879,37 @@ pub fn query_bookmarks(
         let folder_id: Option<i64> = row.get(1)?;
         let title: String = row.get(2)?;
         let url: String = row.get(3)?;
-        let icon_mime: Option<String> = row.get(4)?;
-        let icon_data: Option<Vec<u8>> = row.get(5)?;
-        let icon_url: Option<String> = row.get(6)?;
-        let thumbnail_uri: Option<String> = row.get(7)?;
-        let date_added: Option<i64> = row.get(8)?;
-        let last_modified: Option<i64> = row.get(9)?;
-        let icon_uri = decode_icon_row(icon_mime, icon_data, icon_url);
-        Ok((id, folder_id, title, url, icon_uri, thumbnail_uri, date_added, last_modified))
+        let icon_id: Option<i64> = row.get(4)?;
+        let icon_url: Option<String> = row.get(5)?;
+        let has_thumbnail: bool = row.get(6)?;
+        let date_added: Option<i64> = row.get(7)?;
+        let last_modified: Option<i64> = row.get(8)?;
+        Ok((
+            id,
+            folder_id,
+            title,
+            url,
+            icon_id,
+            icon_url,
+            has_thumbnail,
+            date_added,
+            last_modified,
+        ))
     })?;
 
     let mut result = Vec::new();
     for row in rows {
-        let (id, folder_id, title, url, icon_uri, thumbnail_uri, date_added, last_modified) = row?;
-
-        if let Some(ref allowed) = subtree_ids {
-            match folder_id {
-                Some(fid) if allowed.contains(&fid) => {}
-                _ => continue,
-            }
-        }
+        let (
+            id,
+            folder_id,
+            title,
+            url,
+            icon_id,
+            icon_url,
+            has_thumbnail,
+            date_added,
+            last_modified,
+        ) = row?;
 
         let domain = extract_domain(&url);
         let tags = tags_by_bookmark.remove(&id).unwrap_or_default();
@@ -934,8 +962,9 @@ pub fn query_bookmarks(
             title,
             url,
             domain,
-            icon_uri,
-            thumbnail_uri,
+            icon_id,
+            icon_uri: icon_url,
+            has_thumbnail,
             date_added,
             last_modified,
             tags,
@@ -943,6 +972,37 @@ pub fn query_bookmarks(
     }
 
     Ok(result)
+}
+
+pub fn get_icon_by_id(conn: &Connection, icon_id: i64) -> Result<Option<(String, Vec<u8>)>, AppError> {
+    let row: Option<(Option<String>, Option<Vec<u8>>)> = conn
+        .query_row(
+            "SELECT mime, data FROM icons WHERE id = ?1",
+            [icon_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(match row {
+        Some((Some(mime), Some(data))) => Some((mime, data)),
+        _ => None,
+    })
+}
+
+pub fn get_bookmark_thumbnail(
+    conn: &Connection,
+    bookmark_id: i64,
+) -> Result<Option<String>, AppError> {
+    let uri: Option<String> = conn
+        .query_row(
+            "SELECT th.uri
+             FROM bookmarks b
+             JOIN thumbnails th ON th.id = b.thumbnail_id
+             WHERE b.id = ?1",
+            [bookmark_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(uri)
 }
 
 pub fn add_tag_to_bookmark(
@@ -1052,18 +1112,30 @@ pub fn update_bookmark(
         ));
     }
 
-    let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(uri) => get_or_insert_icon(conn, uri)?,
-        None => None,
+    let (existing_icon_id, existing_thumbnail_id): (Option<i64>, Option<i64>) = conn
+        .query_row(
+            "SELECT icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+
+    let icon_id = match &input.icon_uri {
+        None => existing_icon_id,
+        Some(None) => None,
+        Some(Some(raw)) => match Some(raw.trim()).filter(|s| !s.is_empty()) {
+            Some(uri) => get_or_insert_icon(conn, uri)?,
+            None => None,
+        },
     };
-    let thumbnail_id = match input
-        .thumbnail_uri
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(uri) => get_or_insert_thumbnail(conn, uri)?,
-        None => None,
+    let thumbnail_id = match &input.thumbnail_uri {
+        None => existing_thumbnail_id,
+        Some(None) => None,
+        Some(Some(raw)) => match Some(raw.trim()).filter(|s| !s.is_empty()) {
+            Some(uri) => get_or_insert_thumbnail(conn, uri)?,
+            None => None,
+        },
     };
     let now = now_micros();
     conn.execute(
@@ -1080,9 +1152,9 @@ pub fn update_bookmark(
             id
         ],
     )?;
-    let propagated = match icon_id {
-        Some(iid) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
-        None => 0,
+    let propagated = match (input.icon_uri.is_some(), icon_id) {
+        (true, Some(iid)) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
+        _ => 0,
     };
     prune_orphans(conn)?;
     let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
@@ -1173,17 +1245,15 @@ fn load_bookmark_row(
         Option<i64>,
         String,
         String,
+        Option<i64>,
         Option<String>,
-        Option<Vec<u8>>,
-        Option<String>,
-        Option<String>,
+        bool,
         Option<i64>,
         Option<i64>,
     ),
 ) -> Result<BookmarkRow, AppError> {
-    let (id, folder_id, title, url, icon_mime, icon_data, icon_url, thumbnail_uri, date_added, last_modified) =
+    let (id, folder_id, title, url, icon_id, icon_uri, has_thumbnail, date_added, last_modified) =
         row;
-    let icon_uri = decode_icon_row(icon_mime, icon_data, icon_url);
     let mut tags_stmt = conn.prepare(
         "SELECT t.name
          FROM bookmark_tags bt
@@ -1213,8 +1283,9 @@ fn load_bookmark_row(
         title,
         url,
         domain,
+        icon_id,
         icon_uri,
-        thumbnail_uri,
+        has_thumbnail,
         date_added,
         last_modified,
         tags,
@@ -1230,10 +1301,9 @@ pub fn find_bookmark_by_url(
     };
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.url = ?1",
             [&valid_url],
             |row| {
@@ -1247,7 +1317,6 @@ pub fn find_bookmark_by_url(
                     row.get(6)?,
                     row.get(7)?,
                     row.get(8)?,
-                    row.get(9)?,
                 ))
             },
         )
@@ -1261,10 +1330,9 @@ pub fn find_bookmark_by_url(
 pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<BookmarkRow>, AppError> {
     let row = conn
         .query_row(
-            "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, th.uri, b.date_added, b.last_modified
+            "SELECT b.id, b.folder_id, b.title, b.url, CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END, i.url, b.thumbnail_id IS NOT NULL, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
-             LEFT JOIN thumbnails th ON th.id = b.thumbnail_id
              WHERE b.id = ?1",
             [id],
             |row| {
@@ -1278,7 +1346,6 @@ pub fn find_bookmark_by_id(conn: &Connection, id: i64) -> Result<Option<Bookmark
                     row.get(6)?,
                     row.get(7)?,
                     row.get(8)?,
-                    row.get(9)?,
                 ))
             },
         )
@@ -1631,8 +1698,8 @@ mod tests {
                 title: "The Rust Language".to_string(),
                 url: "https://www.rust-lang.org/learn".to_string(),
                 folder_id: Some(root_id),
-                icon_uri: Some("data:image/png;base64,abc".to_string()),
-                thumbnail_uri: Some("https://i.ytimg.com/vi/abc/hqdefault.jpg".to_string()),
+                icon_uri: Some(Some("data:image/png;base64,abc".to_string())),
+                thumbnail_uri: Some(Some("https://i.ytimg.com/vi/abc/hqdefault.jpg".to_string())),
             },
         )
         .unwrap();
@@ -1655,8 +1722,9 @@ mod tests {
         assert_eq!(b1_row.url, "https://www.rust-lang.org/learn");
         assert_eq!(b1_row.folder_id, Some(root_id));
         assert_eq!(b1_row.icon_uri.as_deref(), Some("data:image/png;base64,abc"));
+        assert!(b1_row.has_thumbnail);
         assert_eq!(
-            b1_row.thumbnail_uri.as_deref(),
+            get_bookmark_thumbnail(&conn, bm1).unwrap().as_deref(),
             Some("https://i.ytimg.com/vi/abc/hqdefault.jpg")
         );
         assert_eq!(b1_row.tags, vec!["rust"]);
@@ -1749,7 +1817,7 @@ mod tests {
                 title: "A".to_string(),
                 url: "https://example.com/a".to_string(),
                 folder_id: None,
-                icon_uri: Some("data:image/png;base64,shared".to_string()),
+                icon_uri: Some(Some("data:image/png;base64,shared".to_string())),
                 thumbnail_uri: None,
             },
         )
@@ -2059,7 +2127,16 @@ mod tests {
 
         let rows = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
         let second = rows.iter().find(|r| r.id == second_id).unwrap();
-        assert_eq!(second.icon_uri.as_deref(), Some("data:image/png;base64,hosticon"));
+        let first = rows.iter().find(|r| r.id != second_id).unwrap();
+        let second_icon_id = second
+            .icon_id
+            .expect("reused binary host icon should expose icon_id");
+        assert_eq!(second_icon_id, first.icon_id.unwrap());
+        let (mime, bytes) = get_icon_by_id(&conn, second_icon_id).unwrap().unwrap();
+        assert_eq!(
+            favicon::format_data_uri(&mime, &bytes),
+            "data:image/png;base64,hosticon"
+        );
     }
 
     #[test]
@@ -2230,9 +2307,13 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let one = rows.iter().find(|r| r.id == 1).unwrap();
         let two = rows.iter().find(|r| r.id == 2).unwrap();
-        assert_eq!(one.icon_uri.as_deref(), Some(data_uri.as_str()));
+        let one_icon_id = one.icon_id.expect("migrated binary icon should expose icon_id");
+        assert_eq!(one.icon_uri, None);
+        let (one_mime, one_bytes) = get_icon_by_id(&conn, one_icon_id).unwrap().unwrap();
+        assert_eq!(favicon::format_data_uri(&one_mime, &one_bytes), data_uri);
+        assert!(one.has_thumbnail);
         assert_eq!(
-            one.thumbnail_uri.as_deref(),
+            get_bookmark_thumbnail(&conn, one.id).unwrap().as_deref(),
             Some("https://cdn.example.com/cover.jpg")
         );
         assert_eq!(one.tags, vec!["alpha"]);
@@ -2240,8 +2321,9 @@ mod tests {
             two.icon_uri.as_deref(),
             Some("https://example.com/favicon.ico")
         );
+        assert!(two.has_thumbnail);
         assert_eq!(
-            two.thumbnail_uri.as_deref(),
+            get_bookmark_thumbnail(&conn, two.id).unwrap().as_deref(),
             Some("https://cdn.example.com/cover.jpg")
         );
     }
@@ -2374,5 +2456,40 @@ mod tests {
         assert_eq!(name1, "Window");
         assert_eq!(name2, "Window (2)");
         assert_eq!(name3, "Window (3)");
+    }
+
+    #[test]
+    fn media_lookup_helpers_return_icon_blob_and_thumbnail() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let id = create_bookmark(
+            &conn,
+            &CreateBookmarkInput {
+                title: "Media Test".to_string(),
+                url: "https://media.example.com/".to_string(),
+                folder_id: None,
+                icon_uri: Some("data:image/png;base64,iVBORw0KGgo=".to_string()),
+                thumbnail_uri: Some("https://cdn.example.com/cover.jpg".to_string()),
+                tags: vec![],
+            },
+        )
+        .unwrap();
+
+        let icon_id: i64 = conn
+            .query_row("SELECT icon_id FROM bookmarks WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let (mime, data) = get_icon_by_id(&conn, icon_id).unwrap().unwrap();
+        assert_eq!(mime, "image/png");
+        assert!(!data.is_empty());
+        assert_eq!(get_icon_by_id(&conn, 9999).unwrap(), None);
+
+        assert_eq!(
+            get_bookmark_thumbnail(&conn, id).unwrap().as_deref(),
+            Some("https://cdn.example.com/cover.jpg")
+        );
+        assert_eq!(get_bookmark_thumbnail(&conn, 9999).unwrap(), None);
     }
 }

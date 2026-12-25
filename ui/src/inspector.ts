@@ -1,7 +1,14 @@
 import { els, resetDeleteConfirm, selectedBookmark, setStatus, state } from "./state";
 import { tauri } from "./tauri";
 import type { UpdateBookmarkInput } from "./types";
-import { allFolderPaths, domainFromUrl, formatDate, monogramChar, svgIcon } from "./utils";
+import {
+  allFolderPaths,
+  domainFromUrl,
+  formatDate,
+  monogramChar,
+  resolveBookmarkIconSrc,
+  svgIcon,
+} from "./utils";
 
 export interface InspectorCallbacks {
   reloadAll: () => Promise<void>;
@@ -11,6 +18,12 @@ export interface InspectorCallbacks {
   syncSelection: () => void;
   openUrl: (url: string) => Promise<void>;
   copySelectedUrl: () => Promise<void>;
+}
+
+const thumbnailCache = new Map<number, string | null>();
+
+export function clearThumbnailCache(): void {
+  thumbnailCache.clear();
 }
 
 export function populateFolderSelect(selectedId: number | null): void {
@@ -158,11 +171,37 @@ export function renderInspector(cb: InspectorCallbacks): void {
   els.inspUrl.value = bm.url;
   els.inspDomain.textContent = bm.domain || "—";
   populateFolderSelect(bm.folderId);
-  renderSwatch(bm.iconUri, bm.domain, bm.title);
-  renderCover(bm.thumbnailUri);
+  renderSwatch(resolveBookmarkIconSrc(bm, state.dbGeneration), bm.domain, bm.title);
   els.iconUrlInput.value = bm.iconUri ?? "";
-  if (document.activeElement !== els.coverUrlInput) {
-    els.coverUrlInput.value = bm.thumbnailUri ?? "";
+  if (!bm.hasThumbnail) {
+    renderCover(null);
+    if (document.activeElement !== els.coverUrlInput) {
+      els.coverUrlInput.value = "";
+    }
+  } else if (thumbnailCache.has(bm.id)) {
+    const cached = thumbnailCache.get(bm.id) ?? null;
+    renderCover(cached);
+    if (document.activeElement !== els.coverUrlInput) {
+      els.coverUrlInput.value = cached ?? "";
+    }
+  } else {
+    renderCover(null);
+    if (document.activeElement !== els.coverUrlInput) {
+      els.coverUrlInput.value = "";
+    }
+    const targetId = bm.id;
+    tauri
+      .getBookmarkThumbnail(targetId)
+      .then((uri) => {
+        thumbnailCache.set(targetId, uri);
+        if (state.inspectorMode === "edit" && selectedBookmark()?.id === targetId) {
+          renderCover(uri);
+          if (document.activeElement !== els.coverUrlInput) {
+            els.coverUrlInput.value = uri ?? "";
+          }
+        }
+      })
+      .catch(() => {});
   }
 
   els.inspTags.innerHTML = "";
@@ -213,9 +252,13 @@ export async function saveEditPatch(
         : els.inspFolder.value
           ? Number(els.inspFolder.value)
           : null,
-    iconUri: overrides.iconUri !== undefined ? overrides.iconUri : bm.iconUri,
-    thumbnailUri: overrides.thumbnailUri !== undefined ? overrides.thumbnailUri : bm.thumbnailUri,
   };
+  if (overrides.iconUri !== undefined) {
+    input.iconUri = overrides.iconUri;
+  }
+  if (overrides.thumbnailUri !== undefined) {
+    input.thumbnailUri = overrides.thumbnailUri;
+  }
 
   try {
     const propagated = await tauri.updateBookmark(bm.id, input);
@@ -229,14 +272,20 @@ export async function saveEditPatch(
       !folderChanged &&
       input.title === bm.title &&
       input.url === bm.url &&
-      input.iconUri === bm.iconUri;
+      overrides.iconUri === undefined;
     const filterMayExclude = Boolean(state.filter.query.trim() || state.filter.domain);
     if (!folderChanged && propagated === 0 && !filterMayExclude) {
       bm.title = input.title;
       bm.url = input.url;
       bm.domain = domainFromUrl(input.url);
-      bm.iconUri = input.iconUri;
-      bm.thumbnailUri = input.thumbnailUri;
+      if (overrides.iconUri !== undefined) {
+        bm.iconUri = overrides.iconUri;
+        bm.iconId = null;
+      }
+      if (overrides.thumbnailUri !== undefined) {
+        bm.hasThumbnail = Boolean(overrides.thumbnailUri);
+        thumbnailCache.set(bm.id, overrides.thumbnailUri);
+      }
       bm.lastModified = Date.now() * 1000;
       if (onlyCoverChanged) {
         renderInspector(cb);
@@ -340,7 +389,8 @@ export async function saveCreate(cb: InspectorCallbacks): Promise<void> {
           });
           const target = state.bookmarks.find((b) => b.id === newId);
           if (target) {
-            target.thumbnailUri = coverUri;
+            target.hasThumbnail = true;
+            thumbnailCache.set(newId, coverUri);
             if (selectedBookmark()?.id === newId) {
               renderInspector(cb);
             }

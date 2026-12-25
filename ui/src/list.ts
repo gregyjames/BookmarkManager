@@ -1,6 +1,6 @@
 import { els, resetDeleteConfirm, setStatus, state } from "./state";
 import type { BookmarkRow } from "./types";
-import { formatDate, monogramChar, svgIcon } from "./utils";
+import { formatDate, monogramChar, resolveBookmarkIconSrc, svgIcon } from "./utils";
 
 export interface ListCallbacks {
   renderSidebar: () => void;
@@ -63,10 +63,11 @@ export function renderLensBar(cb: ListCallbacks): void {
 }
 
 export function buildRowIcon(bm: BookmarkRow): HTMLImageElement | HTMLSpanElement {
-  if (bm.iconUri) {
+  const iconSrc = resolveBookmarkIconSrc(bm, state.dbGeneration);
+  if (iconSrc) {
     const img = document.createElement("img");
     img.className = "bm-favicon";
-    img.src = bm.iconUri;
+    img.src = iconSrc;
     img.alt = "";
     img.loading = "lazy";
     img.addEventListener("error", () => {

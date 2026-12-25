@@ -1,4 +1,5 @@
 import {
+  clearThumbnailCache,
   type InspectorCallbacks,
   initInspectorListeners,
   openCreateMode,
@@ -118,6 +119,8 @@ async function refreshOverview(): Promise<void> {
 }
 
 async function reloadAll(): Promise<void> {
+  state.dbGeneration += 1;
+  clearThumbnailCache();
   await loadOverview();
   await refreshBookmarks();
   renderSidebar(sidebarCb);

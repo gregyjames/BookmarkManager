@@ -17,6 +17,8 @@ function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
 export const tauri = {
   getOverview: () => invoke<OverviewData>("get_overview"),
   queryBookmarks: (filter: BookmarkFilter) => invoke<BookmarkRow[]>("query_bookmarks", { filter }),
+  getBookmarkThumbnail: (bookmarkId: number) =>
+    invoke<string | null>("get_bookmark_thumbnail", { bookmarkId }),
   createFolder: (parentId: number | null, name: string) =>
     invoke<number>("create_folder", { parentId, name }),
   renameFolder: (folderId: number, name: string) =>

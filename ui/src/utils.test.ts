@@ -5,7 +5,9 @@ import {
   domainFromUrl,
   flattenFolders,
   formatDate,
+  iconProtocolUrl,
   monogramChar,
+  resolveBookmarkIconSrc,
   subtreeIds,
 } from "./utils";
 
@@ -80,5 +82,20 @@ describe("folder helpers", () => {
     expect([...subtreeIds(sampleFolders, 1)].sort()).toEqual([1, 2, 3]);
     expect([...subtreeIds(sampleFolders, 2)].sort()).toEqual([2, 3]);
     expect([...subtreeIds(sampleFolders, 4)]).toEqual([4]);
+  });
+});
+
+describe("icon protocol helpers", () => {
+  it("builds platform-appropriate evermark-icon URLs with cache-busting generation", () => {
+    expect(iconProtocolUrl(7, 3, false)).toBe("evermark-icon://localhost/7?v=3");
+    expect(iconProtocolUrl(7, 3, true)).toBe("http://evermark-icon.localhost/7?v=3");
+  });
+
+  it("prefers protocol URL when iconId is set and falls back to iconUri", () => {
+    expect(resolveBookmarkIconSrc({ iconId: 5, iconUri: null }, 2)).toContain("/5?v=2");
+    expect(
+      resolveBookmarkIconSrc({ iconId: null, iconUri: "https://example.com/favicon.ico" }, 2),
+    ).toBe("https://example.com/favicon.ico");
+    expect(resolveBookmarkIconSrc({ iconId: null, iconUri: null }, 2)).toBeNull();
   });
 });

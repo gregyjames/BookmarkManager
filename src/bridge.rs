@@ -636,8 +636,8 @@ fn handle_client(
                                     title: saved_title,
                                     url: saved_url,
                                     folder_id: saved_folder,
-                                    icon_uri: fetched_icon.or(saved_icon),
-                                    thumbnail_uri: fetched_cover,
+                                    icon_uri: Some(fetched_icon.or(saved_icon)),
+                                    thumbnail_uri: fetched_cover.map(Some),
                                 },
                             );
                             updated_any = true;
@@ -749,8 +749,8 @@ fn handle_client(
                                 title: saved_title,
                                 url: saved_url,
                                 folder_id: saved_folder,
-                                icon_uri: fetched_icon.or(saved_icon),
-                                thumbnail_uri: fetched_cover.or(saved_cover),
+                                icon_uri: Some(fetched_icon.or(saved_icon)),
+                                thumbnail_uri: Some(fetched_cover.or(saved_cover)),
                             },
                         );
                         let _ = guard.flush_if_encrypted();
@@ -789,7 +789,7 @@ fn handle_client(
                     return;
                 }
             };
-            let existing = match db::find_bookmark_by_id(conn, id) {
+            let _existing = match db::find_bookmark_by_id(conn, id) {
                 Ok(Some(bm)) => bm,
                 Ok(None) => {
                     write_response(
@@ -814,8 +814,8 @@ fn handle_client(
                 title: input.title,
                 url: input.url,
                 folder_id: input.folder_id,
-                icon_uri: input.icon_uri.or(existing.icon_uri),
-                thumbnail_uri: input.thumbnail_uri.or(existing.thumbnail_uri),
+                icon_uri: input.icon_uri.map(Some),
+                thumbnail_uri: input.thumbnail_uri.map(Some),
             };
             if let Err(err) = db::update_bookmark(conn, id, &update_input) {
                 let msg = err.to_string();

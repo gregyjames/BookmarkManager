@@ -20,6 +20,7 @@ export const state: AppState = {
   expandedFolders: new Set(),
   tags: [],
   bookmarks: [],
+  dbGeneration: 0,
   filter: {
     collection: { type: "all" },
     query: "",

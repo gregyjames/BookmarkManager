@@ -376,6 +376,15 @@ fn get_overview(state: State<'_, AppState>) -> Result<OverviewData, String> {
 }
 
 #[tauri::command]
+fn get_bookmark_thumbnail(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+) -> Result<Option<String>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::get_bookmark_thumbnail(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn query_bookmarks(
     state: State<'_, AppState>,
     filter: BookmarkFilter,
@@ -688,11 +697,58 @@ pub fn launch_gui(db_path: Option<String>) {
     let session = Arc::new(Mutex::new(DbSession { path, mode }));
     let bridge_token = bridge::load_or_create_token();
     let session_for_bridge = Arc::clone(&session);
+    let session_for_icons = Arc::clone(&session);
     let token_for_bridge = bridge_token.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .register_uri_scheme_protocol("evermark-icon", move |_ctx, request| {
+            let icon_id = request
+                .uri()
+                .path()
+                .trim_start_matches('/')
+                .split('/')
+                .next()
+                .and_then(|s| s.parse::<i64>().ok());
+            let Some(icon_id) = icon_id else {
+                return tauri::http::Response::builder()
+                    .status(400)
+                    .body(Vec::new())
+                    .unwrap();
+            };
+            let result = {
+                let Ok(mut guard) = session_for_icons.lock() else {
+                    return tauri::http::Response::builder()
+                        .status(500)
+                        .body(Vec::new())
+                        .unwrap();
+                };
+                let Ok(conn) = guard.conn_mut() else {
+                    return tauri::http::Response::builder()
+                        .status(423)
+                        .body(Vec::new())
+                        .unwrap();
+                };
+                db::get_icon_by_id(conn, icon_id)
+            };
+            match result {
+                Ok(Some((mime, bytes))) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("content-type", mime)
+                    .header("cache-control", "private, max-age=31536000, immutable")
+                    .body(bytes)
+                    .unwrap(),
+                Ok(None) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
+                Err(_) => tauri::http::Response::builder()
+                    .status(500)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        })
         .manage(AppState {
             session,
             bridge_token,
@@ -714,6 +770,7 @@ pub fn launch_gui(db_path: Option<String>) {
             change_passphrase,
             get_overview,
             query_bookmarks,
+            get_bookmark_thumbnail,
             pick_and_import_firefox_json,
             import_firefox_json_content,
             pick_and_import_bookmarks,
