@@ -1,11 +1,12 @@
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{Emitter, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
 
@@ -809,6 +810,41 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn prompt_discard_on_flush_error(
+    app: &tauri::AppHandle,
+    err: &str,
+    dialog_open: &Arc<AtomicBool>,
+    allow_exit_without_flush: &Arc<AtomicBool>,
+) {
+    let _ = app.emit("vault-flush-status", Some(err.to_string()));
+    if dialog_open
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let app_handle = app.clone();
+    let dialog_open = Arc::clone(dialog_open);
+    let allow_exit = Arc::clone(allow_exit_without_flush);
+    app.dialog()
+        .message(format!(
+            "Your encrypted vault could not be saved:\n\n{err}\n\nKeep the app open to retry saving, or discard unsaved changes and quit."
+        ))
+        .title("Unable to Save Encrypted Vault")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Discard Changes & Quit".to_string(),
+            "Keep App Open".to_string(),
+        ))
+        .show(move |discard| {
+            dialog_open.store(false, Ordering::SeqCst);
+            if discard {
+                allow_exit.store(true, Ordering::SeqCst);
+                app_handle.exit(0);
+            }
+        });
+}
+
 pub fn launch_gui(db_path: Option<String>) {
     let (path, mode) = match db_path {
         Some(p) => {
@@ -833,6 +869,8 @@ pub fn launch_gui(db_path: Option<String>) {
     let session_for_exit = Arc::clone(&session);
     let flusher_for_setup = flusher.clone();
     let flusher_for_exit = flusher.clone();
+    let allow_exit_without_flush = Arc::new(AtomicBool::new(false));
+    let exit_dialog_open = Arc::new(AtomicBool::new(false));
     let token_for_bridge = bridge_token.clone();
 
     tauri::Builder::default()
@@ -935,12 +973,46 @@ pub fn launch_gui(db_path: Option<String>) {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Bookmarks application")
-        .run(move |_app, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false) {
+        .run(move |app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } => {
+                if !allow_exit_without_flush.load(Ordering::SeqCst)
+                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
+                {
+                    eprintln!("encrypted vault flush failed on close: {err}");
+                    api.prevent_close();
+                    prompt_discard_on_flush_error(
+                        app,
+                        &err,
+                        &exit_dialog_open,
+                        &allow_exit_without_flush,
+                    );
+                }
+            }
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if !allow_exit_without_flush.load(Ordering::SeqCst)
+                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
+                {
+                    eprintln!("encrypted vault flush failed on exit request: {err}");
+                    api.prevent_exit();
+                    prompt_discard_on_flush_error(
+                        app,
+                        &err,
+                        &exit_dialog_open,
+                        &allow_exit_without_flush,
+                    );
+                }
+            }
+            tauri::RunEvent::Exit => {
+                if !allow_exit_without_flush.load(Ordering::SeqCst)
+                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
+                {
                     eprintln!("final encrypted vault flush failed on exit: {err}");
                 }
                 flusher_for_exit.shutdown();
             }
+            _ => {}
         });
 }
