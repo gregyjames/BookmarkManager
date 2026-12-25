@@ -87,6 +87,16 @@ export function SvgSprite() {
       <symbol id="ic-restore" viewBox="0 0 16 16">
         <path d="M3.5 8a4.5 4.5 0 1 0 1.32-3.18L3 6.5M3 3.5v3h3" />
       </symbol>
+      <symbol id="ic-arrow-left" viewBox="0 0 16 16">
+        <path d="M12.5 8H3.5M7 4.5 3.5 8 7 11.5" />
+      </symbol>
+      <symbol id="ic-arrow-right" viewBox="0 0 16 16">
+        <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" />
+      </symbol>
+      <symbol id="ic-link" viewBox="0 0 16 16">
+        <path d="M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.12-2.12a2.5 2.5 0 0 0-3.54-3.54L7.75 4.7" />
+        <path d="M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.59 8.87a2.5 2.5 0 0 0 3.54 3.54l1.12-1.11" />
+      </symbol>
     </svg>
   );
 }
