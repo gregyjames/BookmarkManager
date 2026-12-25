@@ -7,6 +7,7 @@ import { Sidebar } from "./components/Sidebar";
 import { SvgSprite } from "./components/SvgSprite";
 import { WelcomeOverlay } from "./components/WelcomeOverlay";
 import {
+  activeStatusMessage,
   applyThemeMode,
   authMode,
   autoLockMinutes,
@@ -25,11 +26,11 @@ import {
   resetDeleteConfirm,
   selectedBookmark,
   setDropOverlayOpen,
+  setFlushError,
   setState,
   setStatus,
   showImportSummary,
   state,
-  statusMessage,
   themeMode,
   welcomeOpen,
 } from "./store";
@@ -215,8 +216,9 @@ export function App() {
 
     listenVaultFlushStatus((err) => {
       if (err) {
-        setStatus(`Failed to save encrypted vault: ${err}`, 0);
+        setFlushError(err);
       } else {
+        setFlushError(null);
         setStatus("Encrypted vault saved.");
       }
     });
@@ -261,11 +263,11 @@ export function App() {
             <footer
               id="status-bar"
               class="status-bar"
-              classList={{ hidden: !statusMessage() }}
+              classList={{ hidden: !activeStatusMessage() }}
               role="status"
               aria-live="polite"
             >
-              {statusMessage() ?? ""}
+              {activeStatusMessage() ?? ""}
             </footer>
           </div>
         </main>

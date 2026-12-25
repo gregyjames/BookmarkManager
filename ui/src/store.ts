@@ -112,6 +112,7 @@ export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   })(),
 );
 export const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
+export const [flushErrorMessage, setFlushErrorMessage] = createSignal<string | null>(null);
 export const [dropOverlayOpen, setDropOverlayOpen] = createSignal(false);
 
 export const thumbnailCache = new Map<number, string | null>();
@@ -134,18 +135,21 @@ export function getLastActivityAt(): number {
   return lastActivityAt;
 }
 
-export function setStatus(msg: string, durationMs = 4500): void {
+export function setFlushError(err: string | null): void {
+  setFlushErrorMessage(err ? `Failed to save encrypted vault: ${err}` : null);
+}
+
+export function activeStatusMessage(): string | null {
+  return statusMessage() ?? flushErrorMessage();
+}
+
+export function setStatus(msg: string): void {
   setStatusMessage(msg);
-  if (statusTimer != null) {
-    clearTimeout(statusTimer);
+  if (statusTimer != null) clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => {
+    setStatusMessage(null);
     statusTimer = null;
-  }
-  if (durationMs > 0) {
-    statusTimer = setTimeout(() => {
-      setStatusMessage(null);
-      statusTimer = null;
-    }, durationMs);
-  }
+  }, 4500);
 }
 
 export function resetDeleteConfirm(): void {
