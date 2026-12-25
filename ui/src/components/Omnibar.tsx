@@ -13,7 +13,7 @@ import {
 import { MOD_KEY } from "../utils";
 import { Icon } from "./Icon";
 
-export function Omnibar() {
+export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
   const stageMeta = createMemo(() => {
     let title = "All Bookmarks";
     let breadcrumb = "";
@@ -88,6 +88,7 @@ export function Omnibar() {
         <div class="search-wrap">
           <Icon id="ic-search" class="ico search-ico" />
           <input
+            ref={props.searchRef}
             id="search-input"
             type="search"
             placeholder="Filter title, #tag, or site:domain…"

@@ -43,6 +43,8 @@ function applyPlatformAdjustments(): void {
 
 export function App() {
   let sylvaRef: HTMLDivElement | undefined;
+  let searchInputRef: HTMLInputElement | undefined;
+  let listContainerRef: HTMLDivElement | undefined;
   let dragDepth = 0;
   let activityThrottled = 0;
   let lastTickAt = Date.now();
@@ -74,9 +76,8 @@ export function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        const search = document.getElementById("search-input") as HTMLInputElement | null;
-        search?.focus();
-        search?.select();
+        searchInputRef?.focus();
+        searchInputRef?.select();
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
@@ -109,9 +110,7 @@ export function App() {
           resetDeleteConfirm();
           const next = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
           setState("selectedIndex", next);
-          document
-            .getElementById("list-container")
-            ?.children[next]?.scrollIntoView({ block: "nearest" });
+          listContainerRef?.children[next]?.scrollIntoView({ block: "nearest" });
         }
       } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
@@ -119,9 +118,7 @@ export function App() {
           resetDeleteConfirm();
           const next = Math.max(state.selectedIndex - 1, 0);
           setState("selectedIndex", next);
-          document
-            .getElementById("list-container")
-            ?.children[next]?.scrollIntoView({ block: "nearest" });
+          listContainerRef?.children[next]?.scrollIntoView({ block: "nearest" });
         }
       } else if (e.key === "Enter") {
         const bm = selectedBookmark();
@@ -230,9 +227,17 @@ export function App() {
         <Sidebar />
         <main class="stage-wrap">
           <div class="stage">
-            <Omnibar />
+            <Omnibar
+              searchRef={(el) => {
+                searchInputRef = el;
+              }}
+            />
             <div class="stage-body">
-              <BookmarkList />
+              <BookmarkList
+                listRef={(el) => {
+                  listContainerRef = el;
+                }}
+              />
               <Inspector />
             </div>
             <footer

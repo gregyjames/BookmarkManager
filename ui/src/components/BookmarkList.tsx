@@ -38,7 +38,7 @@ function RowIcon(props: { bm: BookmarkRow }) {
   );
 }
 
-export function BookmarkList() {
+export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) {
   const isSelected = createSelector(() => state.selectedIndex);
 
   const sublineOf = (bm: BookmarkRow) => {
@@ -51,7 +51,13 @@ export function BookmarkList() {
   };
 
   return (
-    <div id="list-container" class="bookmark-list" role="listbox" aria-label="Bookmarks">
+    <div
+      ref={props.listRef}
+      id="list-container"
+      class="bookmark-list"
+      role="listbox"
+      aria-label="Bookmarks"
+    >
       <Show
         when={state.bookmarks.length > 0}
         fallback={
