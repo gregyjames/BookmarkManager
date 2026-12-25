@@ -1,0 +1,434 @@
+import { createSignal } from "solid-js";
+import { createStore } from "solid-js/store";
+import { loadRecentDbs, RECENT_DBS_KEY, recordRecentDb, removeRecentDbEntry } from "./recents";
+import { tauri } from "./tauri";
+import type {
+  AuthMode,
+  BookmarkFilter,
+  BookmarkRow,
+  DbInfo,
+  DraftBookmark,
+  FolderRow,
+  ImportStats,
+  InspectorMode,
+  RecentDbEntry,
+  TagCount,
+  ThemeMode,
+} from "./types";
+
+const SEARCH_DEBOUNCE_MS = 100;
+const AUTO_LOCK_KEY = "bookmarks.autoLockMinutes";
+export const AUTO_LOCK_OPTIONS = [15, 30, 60, 0, 5] as const;
+
+export const THEME_MODES: readonly ThemeMode[] = ["system", "dark", "light"];
+export const THEME_LABELS: Record<ThemeMode, string> = {
+  system: "System",
+  dark: "Dark",
+  light: "Light",
+};
+
+function isThemeMode(value: string | null): value is ThemeMode {
+  return value === "system" || value === "dark" || value === "light";
+}
+
+function initialAutoLockMinutes(): number {
+  const stored = localStorage.getItem(AUTO_LOCK_KEY);
+  const parsed = stored == null ? 15 : Number(stored);
+  return (AUTO_LOCK_OPTIONS as readonly number[]).includes(parsed) ? parsed : 15;
+}
+
+export interface ReactiveStore {
+  totalCount: number;
+  unfiledCount: number;
+  untaggedCount: number;
+  folders: FolderRow[];
+  tags: TagCount[];
+  bookmarks: BookmarkRow[];
+  dbGeneration: number;
+  filter: BookmarkFilter;
+  selectedIndex: number;
+  inspectorMode: InspectorMode;
+  iconPopoverOpen: boolean;
+  coverPopoverOpen: boolean;
+  confirmingDeleteId: number | null;
+  creatingFolder: boolean;
+  renamingFolderId: number | null;
+  deletingFolderId: number | null;
+  movingFolderId: number | null;
+  draggingFolderId: number | null;
+  draggingBookmarkId: number | null;
+  draft: DraftBookmark;
+}
+
+export const [state, setState] = createStore<ReactiveStore>({
+  totalCount: 0,
+  unfiledCount: 0,
+  untaggedCount: 0,
+  folders: [],
+  tags: [],
+  bookmarks: [],
+  dbGeneration: 0,
+  filter: {
+    collection: { type: "all" },
+    query: "",
+    tags: [],
+    domain: null,
+  },
+  selectedIndex: 0,
+  inspectorMode: "closed",
+  iconPopoverOpen: false,
+  coverPopoverOpen: false,
+  confirmingDeleteId: null,
+  creatingFolder: false,
+  renamingFolderId: null,
+  deletingFolderId: null,
+  movingFolderId: null,
+  draggingFolderId: null,
+  draggingBookmarkId: null,
+  draft: {
+    title: "",
+    url: "",
+    folderId: null,
+    iconUri: null,
+    thumbnailUri: null,
+    tags: [],
+  },
+});
+
+export const [expandedFolders, setExpandedFolders] = createSignal<Set<number>>(new Set());
+export const [dbInfo, setDbInfo] = createSignal<DbInfo | null>(null);
+export const [welcomeOpen, setWelcomeOpen] = createSignal(false);
+export const [welcomeError, setWelcomeError] = createSignal("");
+export const [recentDbs, setRecentDbs] = createSignal<RecentDbEntry[]>(loadRecentDbs());
+export const [authMode, setAuthMode] = createSignal<AuthMode | null>(null);
+export const [authDescOverride, setAuthDescOverride] = createSignal<string | null>(null);
+export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
+export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
+export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
+  (() => {
+    const saved = localStorage.getItem("bookmarks.theme");
+    return isThemeMode(saved) ? saved : "system";
+  })(),
+);
+export const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
+export const [dropOverlayOpen, setDropOverlayOpen] = createSignal(false);
+
+export const thumbnailCache = new Map<number, string | null>();
+export function clearThumbnailCache(): void {
+  thumbnailCache.clear();
+}
+
+let statusTimer: ReturnType<typeof setTimeout> | null = null;
+let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+let refreshSeq = 0;
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let lastActivityAt = Date.now();
+let isLocking = false;
+
+export function markUserActivity(): void {
+  lastActivityAt = Date.now();
+}
+
+export function getLastActivityAt(): number {
+  return lastActivityAt;
+}
+
+export function setStatus(msg: string): void {
+  setStatusMessage(msg);
+  if (statusTimer != null) clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => {
+    setStatusMessage(null);
+    statusTimer = null;
+  }, 4500);
+}
+
+export function resetDeleteConfirm(): void {
+  if (deleteConfirmTimer != null) {
+    clearTimeout(deleteConfirmTimer);
+    deleteConfirmTimer = null;
+  }
+  setState("confirmingDeleteId", null);
+}
+
+export function armDeleteConfirm(bookmarkId: number): void {
+  setState("confirmingDeleteId", bookmarkId);
+  if (deleteConfirmTimer != null) clearTimeout(deleteConfirmTimer);
+  deleteConfirmTimer = setTimeout(resetDeleteConfirm, 3000);
+}
+
+export function selectedBookmark(): BookmarkRow | null {
+  return state.bookmarks[state.selectedIndex] ?? null;
+}
+
+function clampSelection(): void {
+  if (state.bookmarks.length === 0) {
+    setState("selectedIndex", -1);
+  } else if (state.selectedIndex >= state.bookmarks.length) {
+    setState("selectedIndex", state.bookmarks.length - 1);
+  } else if (state.selectedIndex < 0) {
+    setState("selectedIndex", 0);
+  }
+}
+
+export function cancelSearchDebounce(): void {
+  if (searchDebounceTimer != null) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+}
+
+export async function loadOverview(): Promise<void> {
+  const data = await tauri.getOverview();
+  setState({
+    totalCount: data.totalCount,
+    unfiledCount: data.unfiledCount ?? 0,
+    untaggedCount: data.untaggedCount,
+    folders: data.folders,
+    tags: data.tags,
+  });
+
+  if (expandedFolders().size === 0) {
+    const next = new Set<number>();
+    for (const f of data.folders) {
+      if (f.parentId == null) next.add(f.id);
+    }
+    setExpandedFolders(next);
+  }
+}
+
+export function toggleExpandedFolder(folderId: number): void {
+  setExpandedFolders((prev) => {
+    const next = new Set(prev);
+    if (next.has(folderId)) {
+      next.delete(folderId);
+    } else {
+      next.add(folderId);
+    }
+    return next;
+  });
+}
+
+export function expandFolder(folderId: number): void {
+  setExpandedFolders((prev) => {
+    if (prev.has(folderId)) return prev;
+    const next = new Set(prev);
+    next.add(folderId);
+    return next;
+  });
+}
+
+export async function refreshBookmarks(): Promise<void> {
+  cancelSearchDebounce();
+  const seq = ++refreshSeq;
+  const rows = await tauri.queryBookmarks(state.filter);
+  if (seq !== refreshSeq) return;
+  setState("bookmarks", rows);
+  clampSelection();
+}
+
+export function scheduleSearchRefresh(query: string): void {
+  setState("filter", "query", query);
+  cancelSearchDebounce();
+  if (query === "") {
+    void refreshBookmarks();
+    return;
+  }
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    void refreshBookmarks();
+  }, SEARCH_DEBOUNCE_MS);
+}
+
+export async function reloadAll(): Promise<void> {
+  setState("dbGeneration", (g) => g + 1);
+  clearThumbnailCache();
+  cancelSearchDebounce();
+  const seq = ++refreshSeq;
+  const [, rows] = await Promise.all([loadOverview(), tauri.queryBookmarks(state.filter)]);
+  if (seq !== refreshSeq) return;
+  setState("bookmarks", rows);
+  clampSelection();
+}
+
+export function toggleTagFilter(tag: string): void {
+  const idx = state.filter.tags.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
+  if (idx >= 0) {
+    setState("filter", "tags", (tags) => tags.filter((_, i) => i !== idx));
+  } else {
+    setState("filter", "tags", (tags) => [...tags, tag]);
+  }
+  void refreshBookmarks();
+}
+
+export function clearFilters(): void {
+  setState("filter", { collection: { type: "all" }, query: "", tags: [], domain: null });
+  void refreshBookmarks();
+}
+
+export function openCreateMode(): void {
+  const defaultFolderId =
+    state.filter.collection.type === "folder" ? state.filter.collection.value : null;
+  setState({
+    inspectorMode: "create",
+    iconPopoverOpen: false,
+    coverPopoverOpen: false,
+    draft: {
+      title: "",
+      url: "",
+      folderId: defaultFolderId,
+      iconUri: null,
+      thumbnailUri: null,
+      tags: [],
+    },
+  });
+  resetDeleteConfirm();
+}
+
+export function showImportSummary(stats: ImportStats): void {
+  setStatus(
+    `Imported ${stats.bookmarksInserted} new, ${stats.bookmarksUpdated} updated (${stats.foldersInserted} folders, ${stats.tagsLinked} tags linked)`,
+  );
+}
+
+export async function importViaDialog(): Promise<void> {
+  try {
+    const stats = await tauri.pickAndImportBookmarks();
+    if (stats) {
+      showImportSummary(stats);
+      await reloadAll();
+    }
+  } catch (err) {
+    setStatus(`Import failed: ${err}`);
+  }
+}
+
+export async function openUrl(url: string): Promise<void> {
+  try {
+    await tauri.openUrl(url);
+  } catch (err) {
+    setStatus(`Could not open URL: ${err}`);
+  }
+}
+
+export async function copySelectedUrl(): Promise<void> {
+  const bm = selectedBookmark();
+  if (!bm) return;
+  try {
+    await navigator.clipboard.writeText(bm.url);
+    setStatus(`Copied ${bm.domain || "URL"}`);
+  } catch (err) {
+    setStatus(`Copy failed: ${err}`);
+  }
+}
+
+export function clearUiForLock(): void {
+  setState({
+    totalCount: 0,
+    unfiledCount: 0,
+    untaggedCount: 0,
+    folders: [],
+    tags: [],
+    bookmarks: [],
+    inspectorMode: "closed",
+    selectedIndex: -1,
+  });
+}
+
+export function openAuthDialog(mode: AuthMode, descOverride: string | null = null): void {
+  setAuthDescOverride(descOverride);
+  setAuthMode(mode);
+}
+
+export function closeAuthDialog(): void {
+  setAuthMode(null);
+  setAuthDescOverride(null);
+}
+
+export function removeRecentDb(path: string): void {
+  setRecentDbs(removeRecentDbEntry(path));
+}
+
+export function clearRecentDbs(): void {
+  localStorage.removeItem(RECENT_DBS_KEY);
+  setRecentDbs([]);
+}
+
+export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<void> {
+  setRecentDbs(recordRecentDb(info));
+  setState({
+    filter: { collection: { type: "all" }, query: "", tags: [], domain: null },
+    inspectorMode: "closed",
+    iconPopoverOpen: false,
+    coverPopoverOpen: false,
+    selectedIndex: 0,
+  });
+  setExpandedFolders(new Set<number>());
+  resetDeleteConfirm();
+  setDbInfo(info);
+  setWelcomeOpen(false);
+  if (info.locked) {
+    clearUiForLock();
+    openAuthDialog("unlock");
+    return;
+  }
+  closeAuthDialog();
+  await reloadAll();
+  setStatus(`${verb} ${info.name}`);
+}
+
+export async function lockVault(reason?: string): Promise<void> {
+  const current = dbInfo();
+  if (!current?.encrypted || current?.locked || isLocking) return;
+  isLocking = true;
+  try {
+    const info = await tauri.lockDatabase();
+    setDbInfo(info);
+    clearUiForLock();
+    openAuthDialog("unlock", reason ?? null);
+  } catch (err) {
+    setStatus(`Lock failed: ${err}`);
+  } finally {
+    isLocking = false;
+  }
+}
+
+export function cycleAutoLock(): void {
+  const current = autoLockMinutes();
+  const idx = AUTO_LOCK_OPTIONS.indexOf(current as (typeof AUTO_LOCK_OPTIONS)[number]);
+  const next = AUTO_LOCK_OPTIONS[(idx + 1) % AUTO_LOCK_OPTIONS.length];
+  setAutoLockMinutes(next);
+  localStorage.setItem(AUTO_LOCK_KEY, String(next));
+  lastActivityAt = Date.now();
+  setStatus(next > 0 ? `Auto-lock set to ${next} min` : "Auto-lock disabled");
+}
+
+export function applyThemeMode(mode: ThemeMode): void {
+  if (mode === "system") {
+    delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.dataset.theme = mode;
+  }
+  localStorage.setItem("bookmarks.theme", mode);
+  setThemeMode(mode);
+}
+
+export function cycleTheme(): void {
+  const current = themeMode();
+  const next = THEME_MODES[(THEME_MODES.indexOf(current) + 1) % THEME_MODES.length];
+  applyThemeMode(next);
+}
+
+export async function initVaultOnLoad(): Promise<void> {
+  const info = await tauri.getDbInfo();
+  setDbInfo(info);
+  if (!info.opened) {
+    clearUiForLock();
+    setRecentDbs(loadRecentDbs());
+    setWelcomeOpen(true);
+  } else if (info.locked) {
+    clearUiForLock();
+    openAuthDialog("unlock");
+  } else {
+    await reloadAll();
+  }
+}

@@ -1,4 +1,3 @@
-import { els } from "./state";
 import type { SylvaMood, SylvaSceneController } from "./sylva-scene";
 
 let controller: SylvaSceneController | null = null;
@@ -24,11 +23,12 @@ function destroyScene(host: HTMLElement | null): void {
   }
 }
 
-export function syncSylvaBackdrop(): void {
-  const host = els.sylvaBackdrop;
+export function syncSylvaBackdrop(
+  host: HTMLElement | null,
+  welcomeOpen: boolean,
+  authOpen: boolean,
+): void {
   if (!host) return;
-  const welcomeOpen = !els.welcomeOverlay.classList.contains("hidden");
-  const authOpen = !els.authOverlay.classList.contains("hidden");
   if ((!welcomeOpen && !authOpen) || document.hidden) {
     destroyScene(host);
     return;
@@ -85,8 +85,4 @@ export function cueWelcomePulse(): void {
   if (now - lastPulseCue < 1800) return;
   lastPulseCue = now;
   controller?.triggerPulse();
-}
-
-export function initSylvaListeners(): void {
-  document.addEventListener("visibilitychange", syncSylvaBackdrop);
 }
