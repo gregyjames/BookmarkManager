@@ -61,6 +61,10 @@ impl DbSession {
         self.closing = true;
     }
 
+    pub(crate) fn cancel_shutdown(&mut self) {
+        self.closing = false;
+    }
+
     pub(crate) fn has_pending_flush(&self) -> bool {
         matches!(self.mode, DbMode::EncryptedUnlocked { .. }) && self.dirty_gen > self.flushed_gen
     }
@@ -832,11 +836,25 @@ fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn drain_for_exit_request(
+    session: &Arc<Mutex<DbSession>>,
+    flusher: &FlushCoordinator,
+) -> Result<(), String> {
+    {
+        let mut guard = session
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        guard.begin_shutdown();
+    }
+    flusher.flush_until_clean(session)
+}
+
 fn prompt_discard_on_flush_error(
     app: &tauri::AppHandle,
     err: &str,
     dialog_open: &Arc<AtomicBool>,
     allow_exit_without_flush: &Arc<AtomicBool>,
+    session: &Arc<Mutex<DbSession>>,
 ) {
     let _ = app.emit("vault-flush-status", Some(err.to_string()));
     if dialog_open
@@ -848,6 +866,7 @@ fn prompt_discard_on_flush_error(
     let app_handle = app.clone();
     let dialog_open = Arc::clone(dialog_open);
     let allow_exit = Arc::clone(allow_exit_without_flush);
+    let session = Arc::clone(session);
     app.dialog()
         .message(format!(
             "Your encrypted vault could not be saved:\n\n{err}\n\nKeep the app open to retry saving, or discard unsaved changes and quit."
@@ -863,6 +882,8 @@ fn prompt_discard_on_flush_error(
             if discard {
                 allow_exit.store(true, Ordering::SeqCst);
                 app_handle.exit(0);
+            } else if let Ok(mut guard) = session.lock() {
+                guard.cancel_shutdown();
             }
         });
 }
@@ -1012,12 +1033,13 @@ pub fn launch_gui(db_path: Option<String>) {
                         &err,
                         &exit_dialog_open,
                         &allow_exit_without_flush,
+                        &session_for_exit,
                     );
                 }
             }
             tauri::RunEvent::ExitRequested { api, .. } => {
                 if !allow_exit_without_flush.load(Ordering::SeqCst)
-                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
+                    && let Err(err) = drain_for_exit_request(&session_for_exit, &flusher_for_exit)
                 {
                     eprintln!("encrypted vault flush failed on exit request: {err}");
                     flusher_for_exit.record_flush_error();
@@ -1027,6 +1049,7 @@ pub fn launch_gui(db_path: Option<String>) {
                         &err,
                         &exit_dialog_open,
                         &allow_exit_without_flush,
+                        &session_for_exit,
                     );
                 }
             }
@@ -1044,4 +1067,93 @@ pub fn launch_gui(db_path: Option<String>) {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_request_drain_blocks_mutations_and_flushes() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_exit_drain_ok_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        fs::create_dir_all(&base_dir).unwrap();
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("exit-drain-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "exit-drain-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+        drain_for_exit_request(&session, &flusher).unwrap();
+
+        let mut guard = session.lock().unwrap();
+        assert_eq!(
+            guard.conn_mut().unwrap_err(),
+            "Application is shutting down."
+        );
+        assert!(!guard.has_pending_flush());
+        drop(guard);
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "exit-drain-pass").unwrap();
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn exit_request_drain_failure_restores_mutations_on_cancel() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_exit_drain_fail_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("exit-drain-fail-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "exit-drain-fail-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+        assert!(drain_for_exit_request(&session, &flusher).is_err());
+
+        {
+            let mut guard = session.lock().unwrap();
+            assert_eq!(
+                guard.conn_mut().unwrap_err(),
+                "Application is shutting down."
+            );
+            guard.cancel_shutdown();
+            assert!(guard.conn_mut().is_ok());
+        }
+
+        fs::create_dir_all(&base_dir).unwrap();
+        flusher.flush_now(&session, false).unwrap();
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "exit-drain-fail-pass").unwrap();
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
 }
