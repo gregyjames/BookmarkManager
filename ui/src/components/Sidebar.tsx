@@ -237,6 +237,22 @@ export function Sidebar() {
             {Math.min(state.totalCount, 100)}
           </span>
         </button>
+
+        <button
+          class="nav-row"
+          classList={{ active: state.filter.collection.type === "trash" }}
+          data-collection="trash"
+          type="button"
+          onClick={() => selectCollection({ type: "trash" })}
+        >
+          <span class="nav-left">
+            <Icon id="ic-trash" />
+            <span class="nav-label">Trash</span>
+          </span>
+          <span class="nav-count" id="count-trash">
+            {state.trashCount}
+          </span>
+        </button>
       </div>
 
       <section class="sidebar-section">

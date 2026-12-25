@@ -13,12 +13,15 @@ import {
   clearFilters,
   importViaDialog,
   openUrl,
+  refreshBookmarks,
+  reloadAll,
   resetDeleteConfirm,
   setState,
   setStatus,
   state,
   toggleTagFilter,
 } from "../store";
+import { tauri } from "../tauri";
 import type { BookmarkRow } from "../types";
 import {
   BOOKMARK_ROW_STRIDE,
@@ -109,9 +112,17 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
     });
   };
 
+  const isTrashView = () => state.filter.collection.type === "trash";
+  const isTrashEmpty = () => isTrashView() && state.trashCount === 0;
+
   const sublineOf = (bm: BookmarkRow) => {
     const parts: string[] = [];
     if (bm.domain) parts.push(bm.domain);
+    if (bm.deletedAt != null) {
+      const deleted = formatDate(bm.deletedAt);
+      if (deleted) parts.push(`Deleted ${deleted}`);
+      return parts.join(" · ");
+    }
     if (bm.folderPath) parts.push(bm.folderPath);
     const added = formatDate(bm.dateAdded);
     if (added) parts.push(added);
@@ -135,29 +146,47 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
         fallback={
           <div class="empty-state">
             <div class="empty-emblem">
-              <Icon id={state.totalCount === 0 ? "ic-bookmark" : "ic-search"} class="ico ico-lg" />
+              <Icon
+                id={
+                  isTrashEmpty() ? "ic-trash" : state.totalCount === 0 ? "ic-bookmark" : "ic-search"
+                }
+                class="ico ico-lg"
+              />
             </div>
             <h3 class="empty-title">
-              {state.totalCount === 0 ? "Your archive is empty" : "No matching bookmarks"}
+              {isTrashEmpty()
+                ? "Trash is empty"
+                : !isTrashView() && state.totalCount === 0
+                  ? "Your archive is empty"
+                  : "No matching bookmarks"}
             </h3>
             <p class="empty-subtitle">
-              {state.totalCount === 0
-                ? "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window."
-                : "Try adjusting your search query or clearing the active filters."}
+              {isTrashEmpty()
+                ? "Deleted bookmarks stay here for 30 days before being permanently removed."
+                : !isTrashView() && state.totalCount === 0
+                  ? "Import a Firefox JSON or Netscape HTML export, or drop a file anywhere on this window."
+                  : "Try adjusting your search query or clearing the active filters."}
             </p>
-            <button
-              type="button"
-              class={state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"}
-              onClick={() => {
-                if (state.totalCount === 0) {
-                  void importViaDialog();
-                } else {
-                  clearFilters();
+            <Show when={!isTrashEmpty()}>
+              <button
+                type="button"
+                class={
+                  !isTrashView() && state.totalCount === 0 ? "btn btn-primary" : "btn btn-ghost"
                 }
-              }}
-            >
-              {state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
-            </button>
+                onClick={() => {
+                  if (isTrashView()) {
+                    setState("filter", { query: "", tags: [], domain: null });
+                    void refreshBookmarks();
+                  } else if (state.totalCount === 0) {
+                    void importViaDialog();
+                  } else {
+                    clearFilters();
+                  }
+                }}
+              >
+                {!isTrashView() && state.totalCount === 0 ? "Import Bookmarks…" : "Clear filters"}
+              </button>
+            </Show>
           </div>
         }
       >
@@ -180,7 +209,7 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                   aria-selected={isSelected(ix())}
                   aria-posinset={ix() + 1}
                   aria-setsize={state.bookmarks.length}
-                  draggable={true}
+                  draggable={bm.deletedAt == null}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -232,33 +261,87 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                     </For>
 
                     <div class="bm-quick-actions">
-                      <button
-                        type="button"
-                        class="quick-act-btn"
-                        title="Copy URL"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          try {
-                            await navigator.clipboard.writeText(bm.url);
-                            setStatus(`Copied ${bm.domain || "URL"}`);
-                          } catch (err) {
-                            setStatus(`Copy failed: ${err}`);
-                          }
-                        }}
+                      <Show
+                        when={bm.deletedAt == null}
+                        fallback={
+                          <>
+                            <button
+                              type="button"
+                              class="quick-act-btn"
+                              title="Restore bookmark"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                try {
+                                  await tauri.restoreBookmark(bm.id);
+                                } catch (err) {
+                                  setStatus(`Restore failed: ${err}`);
+                                  return;
+                                }
+                                try {
+                                  await reloadAll();
+                                  setStatus("Restored bookmark");
+                                } catch (err) {
+                                  setStatus(`Restored bookmark, but refresh failed: ${err}`);
+                                }
+                              }}
+                            >
+                              <Icon id="ic-restore" class="ico ico-sm" />
+                            </button>
+                            <button
+                              type="button"
+                              class="quick-act-btn"
+                              title="Delete permanently"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                try {
+                                  await tauri.permanentlyDeleteBookmark(bm.id);
+                                } catch (err) {
+                                  setStatus(`Delete failed: ${err}`);
+                                  return;
+                                }
+                                try {
+                                  await reloadAll();
+                                  setStatus("Permanently deleted bookmark");
+                                } catch (err) {
+                                  setStatus(
+                                    `Permanently deleted bookmark, but refresh failed: ${err}`,
+                                  );
+                                }
+                              }}
+                            >
+                              <Icon id="ic-x" class="ico ico-sm" />
+                            </button>
+                          </>
+                        }
                       >
-                        <Icon id="ic-copy" class="ico ico-sm" />
-                      </button>
-                      <button
-                        type="button"
-                        class="quick-act-btn"
-                        title="Open link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void openUrl(bm.url);
-                        }}
-                      >
-                        <Icon id="ic-external" class="ico ico-sm" />
-                      </button>
+                        <button
+                          type="button"
+                          class="quick-act-btn"
+                          title="Copy URL"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            try {
+                              await navigator.clipboard.writeText(bm.url);
+                              setStatus(`Copied ${bm.domain || "URL"}`);
+                            } catch (err) {
+                              setStatus(`Copy failed: ${err}`);
+                            }
+                          }}
+                        >
+                          <Icon id="ic-copy" class="ico ico-sm" />
+                        </button>
+                        <button
+                          type="button"
+                          class="quick-act-btn"
+                          title="Open link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openUrl(bm.url);
+                          }}
+                        >
+                          <Icon id="ic-external" class="ico ico-sm" />
+                        </button>
+                      </Show>
                     </div>
                   </div>
                 </div>

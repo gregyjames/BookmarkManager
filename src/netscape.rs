@@ -600,6 +600,7 @@ pub fn export_netscape_html_string(conn: &Connection) -> Result<(String, ExportS
             "SELECT b.id, b.folder_id, b.title, b.url, i.mime, i.data, i.url, b.date_added, b.last_modified
              FROM bookmarks b
              LEFT JOIN icons i ON i.id = b.icon_id
+             WHERE b.deleted_at IS NULL
              ORDER BY b.position ASC, b.id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -756,6 +757,7 @@ mod tests {
                 title: "Unfiled Link".to_string(),
                 url: "https://example.com/unfiled".to_string(),
                 folder_id: None,
+                notes: None,
                 icon_uri: None,
                 thumbnail_uri: None,
                 tags: vec!["inbox".to_string()],
@@ -769,6 +771,7 @@ mod tests {
                 title: "A & B <Essay>".to_string(),
                 url: "https://example.com/essay?x=1&y=2".to_string(),
                 folder_id: Some(child_id),
+                notes: None,
                 icon_uri: Some("https://example.com/favicon.ico".to_string()),
                 thumbnail_uri: None,
                 tags: vec!["longform".to_string(), "tech".to_string()],

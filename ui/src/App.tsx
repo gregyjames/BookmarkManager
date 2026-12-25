@@ -2,6 +2,7 @@ import { createEffect, onCleanup, onMount, Show } from "solid-js";
 import { AuthOverlay } from "./components/AuthOverlay";
 import { BookmarkList } from "./components/BookmarkList";
 import { Inspector } from "./components/Inspector";
+import { NotesModal } from "./components/NotesModal";
 import { Omnibar } from "./components/Omnibar";
 import { Sidebar } from "./components/Sidebar";
 import { SvgSprite } from "./components/SvgSprite";
@@ -19,6 +20,7 @@ import {
   getLastActivityAt,
   importViaDialog,
   initVaultOnLoad,
+  isNotesModalVisible,
   lockVault,
   markUserActivity,
   openCreateMode,
@@ -75,6 +77,7 @@ export function App() {
           return;
         }
       }
+      if (isNotesModalVisible()) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchInputRef?.focus();
@@ -292,6 +295,7 @@ export function App() {
       <Show when={authMode()}>
         <AuthOverlay />
       </Show>
+      <NotesModal />
     </>
   );
 }

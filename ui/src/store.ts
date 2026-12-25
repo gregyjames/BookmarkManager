@@ -42,10 +42,12 @@ export interface ReactiveStore {
   totalCount: number;
   unfiledCount: number;
   untaggedCount: number;
+  trashCount: number;
   folders: FolderRow[];
   tags: TagCount[];
   bookmarks: BookmarkRow[];
   dbGeneration: number;
+  dbSession: number;
   filter: BookmarkFilter;
   selectedIndex: number;
   inspectorMode: InspectorMode;
@@ -65,10 +67,12 @@ export const [state, setState] = createStore<ReactiveStore>({
   totalCount: 0,
   unfiledCount: 0,
   untaggedCount: 0,
+  trashCount: 0,
   folders: [],
   tags: [],
   bookmarks: [],
   dbGeneration: 0,
+  dbSession: 0,
   filter: {
     collection: { type: "all" },
     query: "",
@@ -90,6 +94,7 @@ export const [state, setState] = createStore<ReactiveStore>({
     title: "",
     url: "",
     folderId: null,
+    notes: "",
     iconUri: null,
     thumbnailUri: null,
     tags: [],
@@ -104,6 +109,7 @@ export const [recentDbs, setRecentDbs] = createSignal<RecentDbEntry[]>(loadRecen
 export const [authMode, setAuthMode] = createSignal<AuthMode | null>(null);
 export const [authDescOverride, setAuthDescOverride] = createSignal<string | null>(null);
 export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
+export const [notesModalOpen, setNotesModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
 export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   (() => {
@@ -179,9 +185,16 @@ export function selectedBookmark(): BookmarkRow | null {
   return state.bookmarks[state.selectedIndex] ?? null;
 }
 
+export function isNotesModalVisible(): boolean {
+  return notesModalOpen() && (state.inspectorMode === "create" || selectedBookmark() != null);
+}
+
 function clampSelection(): void {
   if (state.bookmarks.length === 0) {
     setState("selectedIndex", -1);
+    if (state.inspectorMode !== "create") {
+      setNotesModalOpen(false);
+    }
   } else if (state.selectedIndex >= state.bookmarks.length) {
     setState("selectedIndex", state.bookmarks.length - 1);
   } else if (state.selectedIndex < 0) {
@@ -205,6 +218,7 @@ export async function loadOverview(): Promise<void> {
       totalCount: data.totalCount,
       unfiledCount: data.unfiledCount ?? 0,
       untaggedCount: data.untaggedCount,
+      trashCount: data.trashCount ?? 0,
     });
     setState("folders", reconcile(data.folders, { key: "id" }));
     setState("tags", reconcile(data.tags, { key: "id" }));
@@ -307,6 +321,7 @@ export function openCreateMode(): void {
       title: "",
       url: "",
       folderId: defaultFolderId,
+      notes: "",
       iconUri: null,
       thumbnailUri: null,
       tags: [],
@@ -357,10 +372,13 @@ export function clearUiForLock(): void {
   overviewSeq += 1;
   cancelSearchDebounce();
   clearThumbnailCache();
+  setNotesModalOpen(false);
+  setState("dbSession", (s) => s + 1);
   setState({
     totalCount: 0,
     unfiledCount: 0,
     untaggedCount: 0,
+    trashCount: 0,
     folders: [],
     tags: [],
     bookmarks: [],
@@ -406,6 +424,8 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
       selectedIndex: 0,
     });
     setExpandedFolders(new Set<number>());
+    setNotesModalOpen(false);
+    setState("dbSession", (s) => s + 1);
     resetDeleteConfirm();
     setFlushError(null);
     setDbInfo(info);

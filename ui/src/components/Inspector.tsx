@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { renderMarkdown } from "../markdown";
 import {
   armDeleteConfirm,
   copySelectedUrl,
@@ -8,6 +9,7 @@ import {
   reloadAll,
   resetDeleteConfirm,
   selectedBookmark,
+  setNotesModalOpen,
   setState,
   setStatus,
   state,
@@ -35,6 +37,7 @@ export function Inspector() {
   const [urlError, setUrlError] = createSignal("");
   const [titleInput, setTitleInput] = createSignal("");
   const [urlInput, setUrlInput] = createSignal("");
+  const [notesInput, setNotesInput] = createSignal("");
   const [iconUrlInput, setIconUrlInput] = createSignal("");
   const [coverUrlInput, setCoverUrlInput] = createSignal("");
   const [tagInput, setTagInput] = createSignal("");
@@ -45,6 +48,7 @@ export function Inspector() {
   const [fetchingIcon, setFetchingIcon] = createSignal(false);
   const [fetchingCover, setFetchingCover] = createSignal(false);
   const [fetchingMeta, setFetchingMeta] = createSignal(false);
+  const [fetchingDesc, setFetchingDesc] = createSignal(false);
   let metaFetchSeq = 0;
   let lastAutofilledUrl = "";
 
@@ -93,6 +97,8 @@ export function Inspector() {
     const parts: string[] = [];
     const added = formatDate(bm.dateAdded);
     const edited = formatDate(bm.lastModified);
+    const deleted = formatDate(bm.deletedAt);
+    if (deleted) parts.push(`Deleted ${deleted}`);
     if (added) parts.push(`Added ${added}`);
     if (edited && edited !== added) parts.push(`Edited ${edited}`);
     return parts.join("  ·  ");
@@ -109,6 +115,7 @@ export function Inspector() {
       }
       setTitleInput(state.draft.title);
       setUrlInput(state.draft.url);
+      setNotesInput(state.draft.notes);
       setIconUrlInput(state.draft.iconUri ?? "");
       setCoverUri(state.draft.thumbnailUri);
       setCoverFailed(false);
@@ -126,6 +133,7 @@ export function Inspector() {
     if (!bm) return;
     setTitleInput(bm.title);
     setUrlInput(bm.url);
+    setNotesInput(bm.notes);
     setIconUrlInput(bm.iconUri ?? "");
     if (!bm.hasThumbnail) {
       setCoverUri(null);
@@ -173,6 +181,7 @@ export function Inspector() {
       title: overrides.title !== undefined ? overrides.title : titleInput().trim(),
       url: overrides.url !== undefined ? overrides.url : urlInput().trim(),
       folderId: overrides.folderId !== undefined ? overrides.folderId : bm.folderId,
+      notes: overrides.notes !== undefined ? overrides.notes : notesInput().trim(),
     };
     if (overrides.iconUri !== undefined) input.iconUri = overrides.iconUri;
     if (overrides.thumbnailUri !== undefined) input.thumbnailUri = overrides.thumbnailUri;
@@ -192,6 +201,7 @@ export function Inspector() {
           title: input.title,
           url: input.url,
           domain: domainFromUrl(input.url),
+          notes: input.notes ?? prev.notes,
           iconUri: overrides.iconUri !== undefined ? overrides.iconUri : prev.iconUri,
           iconId: overrides.iconUri !== undefined ? null : prev.iconId,
           hasThumbnail:
@@ -225,7 +235,14 @@ export function Inspector() {
     } catch {
       return;
     }
-    if (titleInput().trim() && state.draft.iconUri && state.draft.thumbnailUri) return;
+    if (
+      titleInput().trim() &&
+      notesInput().trim() &&
+      state.draft.iconUri &&
+      state.draft.thumbnailUri
+    ) {
+      return;
+    }
 
     lastAutofilledUrl = trimmed;
     const seq = ++metaFetchSeq;
@@ -236,6 +253,10 @@ export function Inspector() {
       if (!titleInput().trim() && meta.title) {
         setTitleInput(meta.title);
         setState("draft", "title", meta.title);
+      }
+      if (!notesInput().trim() && meta.description) {
+        setNotesInput(meta.description);
+        setState("draft", "notes", meta.description);
       }
       if (!state.draft.iconUri && meta.iconUri) {
         setState("draft", "iconUri", meta.iconUri);
@@ -259,6 +280,7 @@ export function Inspector() {
   const saveCreate = async () => {
     const url = urlInput().trim();
     const title = titleInput().trim();
+    const notes = notesInput().trim();
     const folderId = state.draft.folderId;
     try {
       const hadThumbnail = Boolean(state.draft.thumbnailUri);
@@ -267,6 +289,7 @@ export function Inspector() {
         title,
         url,
         folderId,
+        notes,
         iconUri: savedIconUri,
         thumbnailUri: state.draft.thumbnailUri,
         tags: [...state.draft.tags],
@@ -277,21 +300,32 @@ export function Inspector() {
       const idx = state.bookmarks.findIndex((b) => b.id === newId);
       if (idx >= 0) setState("selectedIndex", idx);
 
-      if (!hadThumbnail || !savedIconUri || !title) {
+      if (!hadThumbnail || !savedIconUri || !title || !notes) {
+        const reqSession = state.dbSession;
         tauri
           .fetchMetadataForUrl(url)
           .then(async (meta) => {
+            if (state.dbSession !== reqSession) return;
+            const currentBm = state.bookmarks.find((b) => b.id === newId);
+            const currentNotes = currentBm?.notes ?? notes;
             const nextTitle = title || meta.title || "";
+            const shouldFillNotes = !currentNotes.trim() && Boolean(meta.description);
+            const nextNotes = shouldFillNotes ? (meta.description ?? "") : currentNotes;
             const nextIcon = savedIconUri ?? meta.iconUri;
             const nextCover = hadThumbnail ? state.draft.thumbnailUri : meta.coverUri;
-            if (!nextCover && !meta.iconUri && nextTitle === title) return;
-            await tauri.updateBookmark(newId, {
+            if (!nextCover && !meta.iconUri && nextTitle === title && !shouldFillNotes) {
+              return;
+            }
+            const updatePayload: UpdateBookmarkInput = {
               title: nextTitle,
               url,
               folderId,
               iconUri: nextIcon,
               thumbnailUri: nextCover,
-            });
+            };
+            if (shouldFillNotes) updatePayload.notes = nextNotes;
+            await tauri.updateBookmark(newId, updatePayload);
+            if (state.dbSession !== reqSession) return;
             if (nextCover) {
               thumbnailCache.set(newId, nextCover);
             }
@@ -300,12 +334,14 @@ export function Inspector() {
               setState("bookmarks", targetIdx, (prev) => ({
                 ...prev,
                 title: nextTitle,
+                notes: shouldFillNotes && !prev.notes.trim() ? nextNotes : prev.notes,
                 iconUri: nextIcon ?? prev.iconUri,
                 hasThumbnail: Boolean(nextCover) || prev.hasThumbnail,
               }));
             }
             if (selectedBookmark()?.id === newId) {
               if (!title && meta.title) setTitleInput(meta.title);
+              if (shouldFillNotes) setNotesInput(nextNotes);
               if (nextCover) {
                 setCoverUri(nextCover);
                 setCoverFailed(false);
@@ -786,6 +822,118 @@ export function Inspector() {
           </div>
 
           <div class="field-group">
+            <div class="field-label-row">
+              <label class="field-label" for="insp-notes">
+                NOTES
+              </label>
+              <div class="field-label-actions">
+                <button
+                  id="btn-notes-fetch"
+                  class="btn-link"
+                  type="button"
+                  disabled={fetchingDesc()}
+                  onClick={async () => {
+                    const url = urlInput().trim();
+                    if (!url) {
+                      setStatus("Enter a URL first");
+                      return;
+                    }
+                    const reqMode = state.inspectorMode;
+                    const reqBmId = selectedBookmark()?.id ?? null;
+                    const reqUrl = url;
+                    const reqSession = state.dbSession;
+                    setFetchingDesc(true);
+                    try {
+                      const desc = await tauri.fetchDescriptionForUrl(url);
+                      const stillSameTarget =
+                        state.dbSession === reqSession &&
+                        state.inspectorMode === reqMode &&
+                        urlInput().trim() === reqUrl &&
+                        (reqMode === "create" || selectedBookmark()?.id === reqBmId);
+                      if (!stillSameTarget) return;
+                      if (desc?.trim()) {
+                        const trimmed = desc.trim();
+                        setNotesInput(trimmed);
+                        if (reqMode === "create") {
+                          setState("draft", "notes", trimmed);
+                          setStatus("Fetched description into notes");
+                        } else {
+                          await saveEditPatch({ notes: trimmed }, "Fetched description into notes");
+                        }
+                      } else {
+                        setStatus("No description found on page");
+                      }
+                    } catch (err) {
+                      setStatus(`Description fetch failed: ${err}`);
+                    } finally {
+                      setFetchingDesc(false);
+                    }
+                  }}
+                >
+                  {fetchingDesc() ? "Fetching…" : "Fetch"}
+                </button>
+                <button
+                  id="btn-notes-expand"
+                  class="btn-link"
+                  type="button"
+                  onClick={() => setNotesModalOpen(true)}
+                >
+                  {isCreate() ? "Expand" : "Edit"}
+                </button>
+              </div>
+            </div>
+            <Show
+              when={isCreate()}
+              fallback={
+                // biome-ignore lint/a11y/useSemanticElements: contains rendered markdown and links
+                <div
+                  id="insp-notes"
+                  class="insp-notes-preview"
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Edit notes"
+                  onClick={(e) => {
+                    const anchor = e.target instanceof Element ? e.target.closest("a") : null;
+                    if (anchor) {
+                      const href = anchor.getAttribute("href");
+                      e.preventDefault();
+                      if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+                        void openUrl(href);
+                      }
+                      return;
+                    }
+                    setNotesModalOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setNotesModalOpen(true);
+                    }
+                  }}
+                  innerHTML={
+                    notesInput().trim()
+                      ? renderMarkdown(notesInput())
+                      : '<p class="notes-preview-empty">Add personal notes…</p>'
+                  }
+                />
+              }
+            >
+              <textarea
+                id="insp-notes"
+                class="field-input field-textarea"
+                placeholder="Add personal notes…"
+                rows={3}
+                value={notesInput()}
+                onInput={(e) => {
+                  setNotesInput(e.currentTarget.value);
+                  setState("draft", "notes", e.currentTarget.value);
+                }}
+              />
+            </Show>
+          </div>
+
+          <div class="field-group">
             <label class="field-label" for="insp-tag-input">
               TAGS
             </label>
@@ -872,49 +1020,94 @@ export function Inspector() {
             {timestamps()}
           </div>
           <div id="insp-edit-actions" class="insp-actions" classList={{ hidden: isCreate() }}>
-            <button
-              id="btn-delete"
-              class="btn-link btn-danger"
-              classList={{ confirming: isConfirmingDelete() }}
-              type="button"
-              onClick={async () => {
-                const bm = selectedBookmark();
-                if (!bm) return;
-                if (state.confirmingDeleteId !== bm.id) {
-                  armDeleteConfirm(bm.id);
-                  return;
-                }
-                resetDeleteConfirm();
-                await tauri.deleteBookmark(bm.id);
-                setStatus("Deleted bookmark");
-                await reloadAll();
-              }}
+            <Show
+              when={selectedBookmark()?.deletedAt == null}
+              fallback={
+                <>
+                  <button
+                    id="btn-delete-forever"
+                    class="btn-link btn-danger"
+                    classList={{ confirming: isConfirmingDelete() }}
+                    type="button"
+                    onClick={async () => {
+                      const bm = selectedBookmark();
+                      if (!bm) return;
+                      if (state.confirmingDeleteId !== bm.id) {
+                        armDeleteConfirm(bm.id);
+                        return;
+                      }
+                      resetDeleteConfirm();
+                      await tauri.permanentlyDeleteBookmark(bm.id);
+                      setStatus("Permanently deleted bookmark");
+                      await reloadAll();
+                    }}
+                  >
+                    {isConfirmingDelete() ? "Confirm delete" : "Delete forever"}
+                  </button>
+                  <div class="insp-actions-right">
+                    <button
+                      id="btn-restore"
+                      class="btn btn-primary"
+                      type="button"
+                      onClick={async () => {
+                        const bm = selectedBookmark();
+                        if (!bm) return;
+                        await tauri.restoreBookmark(bm.id);
+                        setStatus("Restored bookmark");
+                        await reloadAll();
+                      }}
+                    >
+                      <Icon id="ic-restore" class="ico ico-sm" />
+                      <span>Restore</span>
+                    </button>
+                  </div>
+                </>
+              }
             >
-              {isConfirmingDelete() ? "Confirm delete" : "Delete"}
-            </button>
-            <div class="insp-actions-right">
               <button
-                id="btn-copy"
-                class="btn btn-ghost"
+                id="btn-delete"
+                class="btn-link btn-danger"
+                classList={{ confirming: isConfirmingDelete() }}
                 type="button"
-                onClick={() => void copySelectedUrl()}
-              >
-                <Icon id="ic-copy" class="ico ico-sm" />
-                <span>Copy</span>
-              </button>
-              <button
-                id="btn-open"
-                class="btn btn-primary"
-                type="button"
-                onClick={() => {
+                onClick={async () => {
                   const bm = selectedBookmark();
-                  if (bm) void openUrl(bm.url);
+                  if (!bm) return;
+                  if (state.confirmingDeleteId !== bm.id) {
+                    armDeleteConfirm(bm.id);
+                    return;
+                  }
+                  resetDeleteConfirm();
+                  await tauri.deleteBookmark(bm.id);
+                  setStatus("Moved to Trash");
+                  await reloadAll();
                 }}
               >
-                <Icon id="ic-external" class="ico ico-sm" />
-                <span>Open</span>
+                {isConfirmingDelete() ? "Confirm delete" : "Delete"}
               </button>
-            </div>
+              <div class="insp-actions-right">
+                <button
+                  id="btn-copy"
+                  class="btn btn-ghost"
+                  type="button"
+                  onClick={() => void copySelectedUrl()}
+                >
+                  <Icon id="ic-copy" class="ico ico-sm" />
+                  <span>Copy</span>
+                </button>
+                <button
+                  id="btn-open"
+                  class="btn btn-primary"
+                  type="button"
+                  onClick={() => {
+                    const bm = selectedBookmark();
+                    if (bm) void openUrl(bm.url);
+                  }}
+                >
+                  <Icon id="ic-external" class="ico ico-sm" />
+                  <span>Open</span>
+                </button>
+              </div>
+            </Show>
           </div>
           <div id="insp-create-actions" class="insp-actions" classList={{ hidden: !isCreate() }}>
             <button

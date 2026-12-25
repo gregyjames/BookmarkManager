@@ -252,6 +252,8 @@ struct BridgeUpdateInput {
     title: String,
     url: String,
     folder_id: Option<i64>,
+    #[serde(default)]
+    notes: Option<String>,
     icon_uri: Option<String>,
     thumbnail_uri: Option<String>,
     tags: Option<Vec<String>>,
@@ -561,6 +563,7 @@ fn handle_client(
                         title: item.title.clone(),
                         url: trimmed_url.to_string(),
                         folder_id: resolved_folder_id,
+                        notes: None,
                         icon_uri: item.icon_uri.clone(),
                         thumbnail_uri: None,
                         tags: shared_tags.clone(),
@@ -627,7 +630,11 @@ fn handle_client(
                             continue;
                         };
                         let fill_title = generated_title.is_some() && meta.title.is_some();
-                        if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
+                        if meta.icon_uri.is_none()
+                            && meta.cover_uri.is_none()
+                            && meta.description.is_none()
+                            && !fill_title
+                        {
                             continue;
                         }
                         if let Ok(mut guard) = session_bg.lock() {
@@ -641,6 +648,7 @@ fn handle_client(
                                     &saved_url,
                                     generated_title.as_deref(),
                                     generated_title.as_ref().and(meta.title.as_deref()),
+                                    meta.description.as_deref(),
                                     meta.icon_uri.as_deref(),
                                     meta.cover_uri.as_deref(),
                                 )
@@ -673,6 +681,12 @@ fn handle_client(
             let saved_url = input.url.clone();
             let saved_title = input.title.clone();
             let needs_cover = input.thumbnail_uri.is_none();
+            let needs_notes = input
+                .notes
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty();
 
             let (new_id, stored_url, generated_title, needs_icon, expected_epoch) = {
                 let Ok(mut guard) = session.lock() else {
@@ -727,7 +741,7 @@ fn handle_client(
                 origin,
             );
 
-            if needs_cover || needs_icon || generated_title.is_some() {
+            if needs_cover || needs_icon || needs_notes || generated_title.is_some() {
                 let app_bg = app.clone();
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
@@ -735,7 +749,11 @@ fn handle_client(
                         return;
                     };
                     let fill_title = generated_title.is_some() && meta.title.is_some();
-                    if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
+                    if meta.icon_uri.is_none()
+                        && meta.cover_uri.is_none()
+                        && meta.description.is_none()
+                        && !fill_title
+                    {
                         return;
                     }
                     let mut updated = false;
@@ -750,6 +768,7 @@ fn handle_client(
                                 &stored_url,
                                 generated_title.as_deref(),
                                 generated_title.as_ref().and(meta.title.as_deref()),
+                                meta.description.as_deref(),
                                 meta.icon_uri.as_deref(),
                                 meta.cover_uri.as_deref(),
                             )
@@ -819,6 +838,7 @@ fn handle_client(
                 title: input.title,
                 url: input.url,
                 folder_id: input.folder_id,
+                notes: input.notes,
                 icon_uri: input.icon_uri.map(Some),
                 thumbnail_uri: input.thumbnail_uri.map(Some),
             };

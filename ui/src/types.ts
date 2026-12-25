@@ -3,6 +3,7 @@ export type CollectionFilter =
   | { type: "unfiled" }
   | { type: "untagged" }
   | { type: "recent" }
+  | { type: "trash" }
   | { type: "folder"; value: number };
 
 export interface BookmarkFilter {
@@ -33,11 +34,13 @@ export interface BookmarkRow {
   title: string;
   url: string;
   domain: string;
+  notes: string;
   iconId: number | null;
   iconUri: string | null;
   hasThumbnail: boolean;
   dateAdded: number | null;
   lastModified: number | null;
+  deletedAt: number | null;
   tags: string[];
 }
 
@@ -45,6 +48,7 @@ export interface OverviewData {
   totalCount: number;
   unfiledCount: number;
   untaggedCount: number;
+  trashCount: number;
   folders: FolderRow[];
   tags: TagCount[];
 }
@@ -66,6 +70,7 @@ export interface UpdateBookmarkInput {
   title: string;
   url: string;
   folderId: number | null;
+  notes?: string;
   iconUri?: string | null;
   thumbnailUri?: string | null;
 }
@@ -74,6 +79,7 @@ export interface CreateBookmarkInput {
   title: string;
   url: string;
   folderId: number | null;
+  notes?: string;
   iconUri: string | null;
   thumbnailUri: string | null;
   tags: string[];
@@ -116,6 +122,7 @@ export interface DraftBookmark {
   title: string;
   url: string;
   folderId: number | null;
+  notes: string;
   iconUri: string | null;
   thumbnailUri: string | null;
   tags: string[];

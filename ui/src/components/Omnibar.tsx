@@ -1,20 +1,25 @@
-import { createMemo, For } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import {
   clearFilters,
   importViaDialog,
   openCreateMode,
   refreshBookmarks,
+  reloadAll,
   resetDeleteConfirm,
   scheduleSearchRefresh,
   setCollectionFilter,
   setState,
+  setStatus,
   state,
   toggleTagFilter,
 } from "../store";
+import { tauri } from "../tauri";
 import { MOD_KEY } from "../utils";
 import { Icon } from "./Icon";
 
 export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
+  const [confirmingEmpty, setConfirmingEmpty] = createSignal(false);
+
   const stageMeta = createMemo(() => {
     let title = "All Bookmarks";
     let breadcrumb = "";
@@ -25,6 +30,8 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
       title = "Untagged";
     } else if (col.type === "recent") {
       title = "Recent";
+    } else if (col.type === "trash") {
+      title = "Trash";
     } else if (col.type === "folder") {
       const folder = state.folders.find((f) => f.id === col.value);
       if (folder) {
@@ -92,7 +99,7 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
             ref={props.searchRef}
             id="search-input"
             type="search"
-            placeholder="Filter title, #tag, or site:domain…"
+            placeholder="Filter title, notes, #tag, or site:domain…"
             autocomplete="off"
             spellcheck={false}
             aria-label="Filter bookmarks"
@@ -160,6 +167,26 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
             <span class="stage-count-pill" id="stage-count-pill">
               {countText()}
             </span>
+            <Show when={state.filter.collection.type === "trash" && state.trashCount > 0}>
+              <button
+                id="btn-empty-trash"
+                class="btn btn-ghost"
+                type="button"
+                onClick={async () => {
+                  if (!confirmingEmpty()) {
+                    setConfirmingEmpty(true);
+                    setTimeout(() => setConfirmingEmpty(false), 3000);
+                    return;
+                  }
+                  setConfirmingEmpty(false);
+                  await tauri.emptyTrash();
+                  setStatus("Emptied Trash");
+                  await reloadAll();
+                }}
+              >
+                {confirmingEmpty() ? "Confirm empty" : "Empty Trash"}
+              </button>
+            </Show>
           </div>
         </div>
       </div>

@@ -248,6 +248,7 @@ struct OverviewData {
     total_count: usize,
     unfiled_count: usize,
     untagged_count: usize,
+    trash_count: usize,
     folders: Vec<FolderRow>,
     tags: Vec<TagCount>,
 }
@@ -345,7 +346,7 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
     };
 
     let passphrase = Zeroizing::new(passphrase);
-    let (conn, derived_key) =
+    let (conn, derived_key, dirty) =
         crypto::open_encrypted_connection_with_key(Path::new(&path_str), passphrase.as_str())
             .map_err(|e| e.to_string())?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
@@ -360,6 +361,9 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
         passphrase,
         derived_key,
     };
+    if dirty {
+        session.schedule_flush_if_encrypted();
+    }
     Ok(session.info())
 }
 
@@ -532,12 +536,14 @@ fn get_overview(state: State<'_, AppState>) -> Result<OverviewData, String> {
     let conn = session.conn_mut()?;
     let (total_count, untagged_count) = db::count_bookmarks(conn).map_err(|e| e.to_string())?;
     let unfiled_count = db::count_unfiled_bookmarks(conn).map_err(|e| e.to_string())?;
+    let trash_count = db::count_trashed_bookmarks(conn).map_err(|e| e.to_string())?;
     let folders = db::list_folders(conn).map_err(|e| e.to_string())?;
     let tags = db::list_tags(conn).map_err(|e| e.to_string())?;
     Ok(OverviewData {
         total_count,
         unfiled_count,
         untagged_count,
+        trash_count,
         folders,
         tags,
     })
@@ -746,6 +752,14 @@ async fn fetch_metadata_for_url(url: String) -> Result<crate::favicon::PageMetad
 }
 
 #[tauri::command]
+async fn fetch_description_for_url(url: String) -> Result<Option<String>, String> {
+    crate::favicon::fetch_page_metadata(&url, false, false)
+        .await
+        .map(|meta| meta.description)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn add_tag(state: State<'_, AppState>, bookmark_id: i64, tag: String) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::add_tag_to_bookmark(session.conn_mut()?, bookmark_id, &tag).map_err(|e| e.to_string())?;
@@ -792,6 +806,33 @@ fn delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), S
     db::delete_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
     session.schedule_flush_if_encrypted();
     Ok(())
+}
+
+#[tauri::command]
+fn restore_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::restore_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
+    session.schedule_flush_if_encrypted();
+    Ok(())
+}
+
+#[tauri::command]
+fn permanently_delete_bookmark(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+) -> Result<(), String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::permanently_delete_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
+    session.schedule_flush_if_encrypted();
+    Ok(())
+}
+
+#[tauri::command]
+fn empty_trash(state: State<'_, AppState>) -> Result<usize, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    let count = db::empty_trash(session.conn_mut()?).map_err(|e| e.to_string())?;
+    session.schedule_flush_if_encrypted();
+    Ok(count)
 }
 
 #[tauri::command]
@@ -1043,11 +1084,15 @@ pub fn launch_gui(db_path: Option<String>) {
             fetch_icon_for_url,
             fetch_cover_for_url,
             fetch_metadata_for_url,
+            fetch_description_for_url,
             add_tag,
             remove_tag,
             update_bookmark,
             create_bookmark,
             delete_bookmark,
+            restore_bookmark,
+            permanently_delete_bookmark,
+            empty_trash,
             create_folder,
             rename_folder,
             delete_folder,
