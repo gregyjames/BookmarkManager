@@ -246,7 +246,7 @@ async function connectAndLoad() {
     statusResp = await apiFetch("/status");
   } catch {
     els.stateMessage.textContent =
-      "Cannot reach Bookmarks Manager. Make sure the desktop app is running.";
+      "Cannot reach Evermark. Make sure the desktop app is running.";
     showOnly("state");
     return;
   }
@@ -260,7 +260,7 @@ async function connectAndLoad() {
 
   const status = await statusResp.json();
   if (status.locked) {
-    els.stateMessage.textContent = `Database "${status.name}" is locked. Unlock it in Bookmarks Manager first.`;
+    els.stateMessage.textContent = `Database "${status.name}" is locked. Unlock it in Evermark first.`;
     showOnly("state");
     return;
   }
@@ -327,7 +327,7 @@ els.btnRemove.addEventListener("click", async () => {
       setFormStatus(data.error || "Could not remove bookmark.");
     }
   } catch {
-    setFormStatus("Connection lost. Is Bookmarks Manager running?");
+    setFormStatus("Connection lost. Is Evermark running?");
   } finally {
     els.btnRemove.disabled = false;
   }
@@ -380,7 +380,7 @@ els.saveForm.addEventListener("submit", async (e) => {
         notifyBadgeRefresh(url);
         setTimeout(() => window.close(), 700);
       } else if (resp.status === 409) {
-        setFormStatus("Already saved in Bookmarks.");
+        setFormStatus("Already saved in Evermark.");
         await lookupCurrentTab();
       } else {
         const data = await resp.json().catch(() => ({}));
@@ -388,7 +388,7 @@ els.saveForm.addEventListener("submit", async (e) => {
       }
     }
   } catch {
-    setFormStatus("Connection lost. Is Bookmarks Manager running?");
+    setFormStatus("Connection lost. Is Evermark running?");
   } finally {
     els.btnSave.disabled = false;
   }
@@ -447,7 +447,7 @@ els.btnWindowSave.addEventListener("click", async () => {
       setWindowStatus(data.error || "Could not save window tabs.");
     }
   } catch {
-    setWindowStatus("Connection lost. Is Bookmarks Manager running?");
+    setWindowStatus("Connection lost. Is Evermark running?");
   } finally {
     els.btnWindowSave.disabled = false;
   }

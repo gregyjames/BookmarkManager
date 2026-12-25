@@ -112,7 +112,7 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 if (ext.omnibox) {
   ext.omnibox.setDefaultSuggestion({
-    description: "Search Bookmarks Manager…",
+    description: "Search Evermark…",
   });
 
   ext.omnibox.onInputChanged.addListener(async (text, suggest) => {
