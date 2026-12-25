@@ -38,7 +38,7 @@ jobs:
 
       - name: Setup Task
         if: matrix.os == 'macos-latest'
-        uses: arduino/setup-task@v2
+        uses: arduino/setup-task@v3
 
       - name: Package browser extensions
         if: matrix.os == 'macos-latest'
