@@ -43,11 +43,13 @@ jobs:
         with:
           shared-key: "evermark"
 
-      - name: Package Firefox extension
+      - name: Setup Task
         if: matrix.os == 'macos-latest'
-        run: |
-          cd extension
-          zip -r ../evermark-firefox-extension.zip .
+        uses: arduino/setup-task@v2
+
+      - name: Package browser extensions
+        if: matrix.os == 'macos-latest'
+        run: task ext:package
 
       - name: Build app and upload release assets
         uses: tauri-apps/tauri-action@v1
@@ -57,12 +59,12 @@ jobs:
           projectPath: "."
           tagName: "${{ github.ref_name }}"
           releaseName: "Evermark ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download the macOS and Windows apps and the browser extension."
+          releaseBody: "See the assets below to download the macOS and Windows apps and the Firefox and Chrome extensions."
           releaseDraft: false
           prerelease: false
 
-      - name: Upload Firefox extension asset
+      - name: Upload browser extension assets
         if: matrix.os == 'macos-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" evermark-firefox-extension.zip --clobber
+        run: gh release upload "${{ github.ref_name }}" evermark-firefox-extension.zip evermark-chrome-extension.zip --clobber
