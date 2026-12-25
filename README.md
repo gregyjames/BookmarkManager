@@ -15,6 +15,13 @@ Do you use multiple browsers and want a central store for all your bookmarks tha
 - Import from Firefox JSON or Netscape HTML; export to Netscape HTML
 - Companion Manifest V3 browser extension for Firefox and Chromium browsers
 
+## Installation
+
+Download the latest macOS or Windows installer from [GitHub Releases](https://github.com/gregyjames/Evermark/releases). Builds are currently unsigned, so your OS may show a warning on first launch:
+
+- **macOS:** Run `xattr -cr /Applications/Evermark.app` in Terminal, or go to **System Settings → Privacy & Security → Open Anyway**.
+- **Windows:** Click **More info → Run anyway** on the SmartScreen prompt.
+
 ## Usage
 
 ```bash
