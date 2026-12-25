@@ -5,6 +5,9 @@ import { allFolderPaths, domainFromUrl, formatDate, monogramChar, svgIcon } from
 
 export interface InspectorCallbacks {
   reloadAll: () => Promise<void>;
+  refreshOverview: () => Promise<void>;
+  refreshBookmarks: () => Promise<void>;
+  updateRow: (bookmarkId: number) => void;
   syncSelection: () => void;
   openUrl: (url: string) => Promise<void>;
   copySelectedUrl: () => Promise<void>;
@@ -172,7 +175,13 @@ export function renderInspector(cb: InspectorCallbacks): void {
     chip.append(label, svgIcon("ic-x", "ico tag-x"));
     chip.addEventListener("click", async () => {
       await tauri.removeTag(bm.id, tag);
-      await cb.reloadAll();
+      if (state.filter.collection.type === "untagged" || state.filter.tags.length > 0) {
+        await cb.reloadAll();
+        return;
+      }
+      bm.tags = bm.tags.filter((t) => t !== tag);
+      cb.updateRow(bm.id);
+      await cb.refreshOverview();
     });
     els.inspTags.appendChild(chip);
   }
@@ -215,7 +224,30 @@ export async function saveEditPatch(
     setStatus(
       propagated > 0 ? `${statusPrefix} (also updated ${propagated} on ${host})` : statusPrefix,
     );
-    await cb.reloadAll();
+    const folderChanged = input.folderId !== bm.folderId;
+    const onlyCoverChanged =
+      !folderChanged &&
+      input.title === bm.title &&
+      input.url === bm.url &&
+      input.iconUri === bm.iconUri;
+    const filterMayExclude = Boolean(state.filter.query.trim() || state.filter.domain);
+    if (!folderChanged && propagated === 0 && !filterMayExclude) {
+      bm.title = input.title;
+      bm.url = input.url;
+      bm.domain = domainFromUrl(input.url);
+      bm.iconUri = input.iconUri;
+      bm.thumbnailUri = input.thumbnailUri;
+      bm.lastModified = Date.now() * 1000;
+      if (onlyCoverChanged) {
+        renderInspector(cb);
+      } else {
+        cb.updateRow(bm.id);
+      }
+    } else if (!folderChanged) {
+      await cb.refreshBookmarks();
+    } else {
+      await cb.reloadAll();
+    }
   } catch (err) {
     els.inspUrlError.textContent = String(err);
     els.inspUrlError.classList.remove("hidden");
@@ -240,7 +272,15 @@ export async function addTagFromInspector(rawTag: string, cb: InspectorCallbacks
   await tauri.addTag(bm.id, tag);
   els.inspTagInput.value = "";
   setStatus(`Added tag "${tag}"`);
-  await cb.reloadAll();
+  if (state.filter.collection.type === "untagged" || state.filter.tags.length > 0) {
+    await cb.reloadAll();
+    return;
+  }
+  if (!bm.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+    bm.tags.push(tag);
+  }
+  cb.updateRow(bm.id);
+  await cb.refreshOverview();
 }
 
 export function openCreateMode(cb: InspectorCallbacks): void {
@@ -298,7 +338,13 @@ export async function saveCreate(cb: InspectorCallbacks): Promise<void> {
             iconUri: savedIconUri,
             thumbnailUri: coverUri,
           });
-          await cb.reloadAll();
+          const target = state.bookmarks.find((b) => b.id === newId);
+          if (target) {
+            target.thumbnailUri = coverUri;
+            if (selectedBookmark()?.id === newId) {
+              renderInspector(cb);
+            }
+          }
         })
         .catch(() => {});
     }

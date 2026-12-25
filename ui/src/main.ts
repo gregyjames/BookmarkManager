@@ -4,7 +4,7 @@ import {
   openCreateMode,
   renderInspector,
 } from "./inspector";
-import { type ListCallbacks, renderMain, syncSelection } from "./list";
+import { type ListCallbacks, renderMain, syncSelection, updateRowInList } from "./list";
 import { initSidebarListeners, renderSidebar, type SidebarCallbacks } from "./sidebar";
 import {
   clampSelection,
@@ -112,6 +112,11 @@ async function refreshBookmarks(): Promise<void> {
   renderMain(listCb);
 }
 
+async function refreshOverview(): Promise<void> {
+  await loadOverview();
+  renderSidebar(sidebarCb);
+}
+
 async function reloadAll(): Promise<void> {
   await loadOverview();
   await refreshBookmarks();
@@ -120,6 +125,9 @@ async function reloadAll(): Promise<void> {
 
 const inspectorCb: InspectorCallbacks = {
   reloadAll,
+  refreshOverview,
+  refreshBookmarks,
+  updateRow: (bookmarkId) => updateRowInList(bookmarkId, listCb),
   syncSelection: () => syncSelection(listCb),
   openUrl,
   copySelectedUrl,
