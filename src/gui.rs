@@ -110,6 +110,22 @@ fn write_flush_snapshot(
     write_flush_snapshot_locked(&mut guard, snap, &encrypted)
 }
 
+fn flush_locked_session_if_dirty(
+    io_guard: &mut FlushWriteState,
+    session: &mut DbSession,
+) -> Result<(), String> {
+    let Some(snap) = session.take_flush_snapshot(false)? else {
+        return Ok(());
+    };
+    let path = snap.path.clone();
+    let generation = snap.generation;
+    let encrypted = crypto::encrypt_bytes_with_key(snap.plaintext.as_slice(), &snap.derived_key)
+        .map_err(|e| e.to_string())?;
+    write_flush_snapshot_locked(io_guard, snap, &encrypted)?;
+    session.mark_flushed(&path, generation);
+    Ok(())
+}
+
 fn flush_session_now(
     session: &Arc<Mutex<DbSession>>,
     io_state: &Arc<Mutex<FlushWriteState>>,
@@ -320,13 +336,15 @@ fn open_path_into_mode(path: &Path) -> Result<DbMode, String> {
 }
 
 fn open_and_swap(state: &State<'_, AppState>, path: &Path) -> Result<DbInfo, String> {
-    flush_session_now(&state.session, &state.io_state, false)?;
     let mode = open_path_into_mode(path)?;
     let path_str = path.to_string_lossy().into_owned();
+    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    flush_locked_session_if_dirty(&mut io_guard, &mut session)?;
     session.path = path_str;
     session.mode = mode;
-    session.advance_epoch();
+    let new_epoch = session.advance_epoch();
+    io_guard.min_epoch = new_epoch;
     Ok(session.info())
 }
 
@@ -395,11 +413,13 @@ async fn pick_and_create_database(
         .map_err(|e| format!("invalid file path: {e}"))?;
     let conn = Connection::open(&path).map_err(|e| format!("failed to create database: {e}"))?;
     db::init_db(&conn).map_err(|e| format!("failed to initialize database: {e}"))?;
-    flush_session_now(&state.session, &state.io_state, false)?;
+    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    flush_locked_session_if_dirty(&mut io_guard, &mut session)?;
     session.path = path.to_string_lossy().into_owned();
     session.mode = DbMode::Plain { conn };
-    session.advance_epoch();
+    let new_epoch = session.advance_epoch();
+    io_guard.min_epoch = new_epoch;
     Ok(Some(session.info()))
 }
 
@@ -428,11 +448,13 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
 
 #[tauri::command]
 fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
-    flush_session_now(&state.session, &state.io_state, false)?;
+    let mut io_guard = state.io_state.lock().map_err(|_| "flush lock poisoned")?;
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
+        flush_locked_session_if_dirty(&mut io_guard, &mut session)?;
         session.mode = DbMode::EncryptedLocked;
-        session.advance_epoch();
+        let new_epoch = session.advance_epoch();
+        io_guard.min_epoch = new_epoch;
     }
     Ok(session.info())
 }
