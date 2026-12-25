@@ -89,6 +89,13 @@ export interface ImportStats {
   skippedOther: number;
 }
 
+export interface PageMetadata {
+  title: string | null;
+  description: string | null;
+  iconUri: string | null;
+  coverUri: string | null;
+}
+
 export interface ExportStats {
   foldersExported: number;
   bookmarksExported: number;

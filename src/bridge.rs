@@ -617,15 +617,18 @@ fn handle_client(
                     for (id, saved_url, saved_title, saved_folder, saved_icon, needs_icon) in
                         saved_items.into_iter().take(MAX_BATCH_METADATA_FETCH)
                     {
-                        let fetched_icon = if needs_icon {
-                            favicon::fetch_favicon_data_uri(&saved_url).await.ok()
-                        } else {
-                            None
+                        let Ok(meta) = favicon::fetch_page_metadata(&saved_url, needs_icon, true).await else {
+                            continue;
                         };
-                        let fetched_cover = favicon::fetch_cover_uri(&saved_url).await.ok();
-                        if fetched_icon.is_none() && fetched_cover.is_none() {
+                        let fill_title = saved_title.trim().is_empty() && meta.title.is_some();
+                        if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
                             continue;
                         }
+                        let next_title = if saved_title.trim().is_empty() {
+                            meta.title.unwrap_or(saved_title)
+                        } else {
+                            saved_title
+                        };
                         if let Ok(mut guard) = session_bg.lock()
                             && let Ok(conn) = guard.conn_mut()
                         {
@@ -633,11 +636,11 @@ fn handle_client(
                                 conn,
                                 id,
                                 &UpdateBookmarkInput {
-                                    title: saved_title,
+                                    title: next_title,
                                     url: saved_url,
                                     folder_id: saved_folder,
-                                    icon_uri: Some(fetched_icon.or(saved_icon)),
-                                    thumbnail_uri: fetched_cover.map(Some),
+                                    icon_uri: Some(meta.icon_uri.or(saved_icon)),
+                                    thumbnail_uri: meta.cover_uri.map(Some),
                                 },
                             );
                             updated_any = true;
@@ -722,23 +725,22 @@ fn handle_client(
                 origin,
             );
 
-            if needs_cover || needs_icon {
+            if needs_cover || needs_icon || saved_title.trim().is_empty() {
                 let app_bg = app.clone();
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
-                    let fetched_icon = if needs_icon {
-                        favicon::fetch_favicon_data_uri(&saved_url).await.ok()
-                    } else {
-                        None
+                    let Ok(meta) = favicon::fetch_page_metadata(&saved_url, needs_icon, needs_cover).await else {
+                        return;
                     };
-                    let fetched_cover = if needs_cover {
-                        favicon::fetch_cover_uri(&saved_url).await.ok()
-                    } else {
-                        None
-                    };
-                    if fetched_icon.is_none() && fetched_cover.is_none() {
+                    let fill_title = saved_title.trim().is_empty() && meta.title.is_some();
+                    if meta.icon_uri.is_none() && meta.cover_uri.is_none() && !fill_title {
                         return;
                     }
+                    let next_title = if saved_title.trim().is_empty() {
+                        meta.title.unwrap_or(saved_title)
+                    } else {
+                        saved_title
+                    };
                     if let Ok(mut guard) = session_bg.lock()
                         && let Ok(conn) = guard.conn_mut()
                     {
@@ -746,11 +748,11 @@ fn handle_client(
                             conn,
                             new_id,
                             &UpdateBookmarkInput {
-                                title: saved_title,
+                                title: next_title,
                                 url: saved_url,
                                 folder_id: saved_folder,
-                                icon_uri: Some(fetched_icon.or(saved_icon)),
-                                thumbnail_uri: Some(fetched_cover.or(saved_cover)),
+                                icon_uri: Some(meta.icon_uri.or(saved_icon)),
+                                thumbnail_uri: Some(meta.cover_uri.or(saved_cover)),
                             },
                         );
                         let _ = guard.flush_if_encrypted();

@@ -43,6 +43,9 @@ export function Inspector() {
   const [iconFailed, setIconFailed] = createSignal(false);
   const [fetchingIcon, setFetchingIcon] = createSignal(false);
   const [fetchingCover, setFetchingCover] = createSignal(false);
+  const [fetchingMeta, setFetchingMeta] = createSignal(false);
+  let metaFetchSeq = 0;
+  let lastAutofilledUrl = "";
 
   const isOpen = () =>
     state.inspectorMode !== "closed" &&
@@ -98,6 +101,11 @@ export function Inspector() {
   createEffect(() => {
     setUrlError("");
     if (isCreate()) {
+      if (!state.draft.url.trim()) {
+        metaFetchSeq += 1;
+        lastAutofilledUrl = "";
+        setFetchingMeta(false);
+      }
       setTitleInput(state.draft.title);
       setUrlInput(state.draft.url);
       setIconUrlInput(state.draft.iconUri ?? "");
@@ -108,6 +116,10 @@ export function Inspector() {
       }
       return;
     }
+
+    metaFetchSeq += 1;
+    lastAutofilledUrl = "";
+    setFetchingMeta(false);
 
     const bm = selectedBookmark();
     if (!bm) return;
@@ -202,6 +214,47 @@ export function Inspector() {
     }
   };
 
+  const autofillCreateMetadata = async (rawUrl: string) => {
+    if (!isCreate()) return;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed === lastAutofilledUrl) return;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+    } catch {
+      return;
+    }
+    if (titleInput().trim() && state.draft.iconUri && state.draft.thumbnailUri) return;
+
+    lastAutofilledUrl = trimmed;
+    const seq = ++metaFetchSeq;
+    setFetchingMeta(true);
+    try {
+      const meta = await tauri.fetchMetadataForUrl(trimmed);
+      if (seq !== metaFetchSeq || !isCreate()) return;
+      if (!titleInput().trim() && meta.title) {
+        setTitleInput(meta.title);
+        setState("draft", "title", meta.title);
+      }
+      if (!state.draft.iconUri && meta.iconUri) {
+        setState("draft", "iconUri", meta.iconUri);
+        setIconUrlInput(meta.iconUri);
+      }
+      if (!state.draft.thumbnailUri && meta.coverUri) {
+        setState("draft", "thumbnailUri", meta.coverUri);
+        setCoverUri(meta.coverUri);
+        setCoverFailed(false);
+        if (document.activeElement !== coverUrlRef) {
+          setCoverUrlInput(meta.coverUri);
+        }
+      }
+    } catch {
+      // Best-effort auto-fill; user can still save or retry manually.
+    } finally {
+      if (seq === metaFetchSeq) setFetchingMeta(false);
+    }
+  };
+
   const saveCreate = async () => {
     const url = urlInput().trim();
     const title = titleInput().trim();
@@ -223,26 +276,39 @@ export function Inspector() {
       const idx = state.bookmarks.findIndex((b) => b.id === newId);
       if (idx >= 0) setState("selectedIndex", idx);
 
-      if (!hadThumbnail) {
+      if (!hadThumbnail || !savedIconUri || !title) {
         tauri
-          .fetchCoverForUrl(url)
-          .then(async (fetched) => {
-            if (!fetched) return;
+          .fetchMetadataForUrl(url)
+          .then(async (meta) => {
+            const nextTitle = title || meta.title || "";
+            const nextIcon = savedIconUri ?? meta.iconUri;
+            const nextCover = hadThumbnail ? state.draft.thumbnailUri : meta.coverUri;
+            if (!nextCover && !meta.iconUri && nextTitle === title) return;
             await tauri.updateBookmark(newId, {
-              title,
+              title: nextTitle,
               url,
               folderId,
-              iconUri: savedIconUri,
-              thumbnailUri: fetched,
+              iconUri: nextIcon,
+              thumbnailUri: nextCover,
             });
-            thumbnailCache.set(newId, fetched);
+            if (nextCover) {
+              thumbnailCache.set(newId, nextCover);
+            }
             const targetIdx = state.bookmarks.findIndex((b) => b.id === newId);
             if (targetIdx >= 0) {
-              setState("bookmarks", targetIdx, "hasThumbnail", true);
+              setState("bookmarks", targetIdx, (prev) => ({
+                ...prev,
+                title: nextTitle,
+                iconUri: nextIcon ?? prev.iconUri,
+                hasThumbnail: Boolean(nextCover) || prev.hasThumbnail,
+              }));
             }
             if (selectedBookmark()?.id === newId) {
-              setCoverUri(fetched);
-              setCoverFailed(false);
+              if (!title && meta.title) setTitleInput(meta.title);
+              if (nextCover) {
+                setCoverUri(nextCover);
+                setCoverFailed(false);
+              }
             }
           })
           .catch(() => {});
@@ -517,7 +583,11 @@ export function Inspector() {
               }}
             />
             <div id="insp-domain" class="insp-domain">
-              {isCreate() ? activeDomain() || "Paste a URL below" : activeDomain() || "—"}
+              {isCreate()
+                ? fetchingMeta()
+                  ? "Fetching page details…"
+                  : activeDomain() || "Paste a URL below"
+                : activeDomain() || "—"}
             </div>
           </div>
         </div>
@@ -643,6 +713,11 @@ export function Inspector() {
                 setUrlInput(e.currentTarget.value);
                 if (isCreate()) setState("draft", "url", e.currentTarget.value);
               }}
+              onPaste={() => {
+                if (isCreate()) {
+                  setTimeout(() => void autofillCreateMetadata(urlInput()), 0);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -654,6 +729,10 @@ export function Inspector() {
                 }
               }}
               onBlur={() => {
+                if (isCreate()) {
+                  void autofillCreateMetadata(urlInput());
+                  return;
+                }
                 if (state.inspectorMode !== "edit") return;
                 const bm = selectedBookmark();
                 if (bm && urlInput().trim() !== bm.url) {
