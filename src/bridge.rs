@@ -643,13 +643,11 @@ fn handle_client(
                                     thumbnail_uri: meta.cover_uri.map(Some),
                                 },
                             );
+                            guard.schedule_flush_if_encrypted();
                             updated_any = true;
                         }
                     }
                     if updated_any {
-                        if let Ok(mut guard) = session_bg.lock() {
-                            guard.schedule_flush_if_encrypted();
-                        }
                         let _ = app_bg.emit("bookmarks-changed", ());
                     }
                 });
