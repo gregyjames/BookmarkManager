@@ -11,6 +11,7 @@ import {
   state,
 } from "../store";
 import { tauri } from "../tauri";
+import { MOD_KEY } from "../utils";
 import { Icon } from "./Icon";
 
 type NotesViewMode = "write" | "split" | "preview";
@@ -159,6 +160,12 @@ export function NotesModal() {
     }
   };
 
+  const wordCount = () => {
+    const trimmed = value().trim();
+    if (!trimmed) return 0;
+    return trimmed.split(/\s+/).length;
+  };
+
   return (
     <Show when={isOpen()}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: backdrop dismiss */}
@@ -169,146 +176,166 @@ export function NotesModal() {
           if (e.target === e.currentTarget) void saveAndClose();
         }}
       >
-        <div class="notes-modal" role="dialog" aria-modal="true" aria-label="Markdown notes editor">
-          <header class="notes-modal-header">
-            <div class="notes-modal-meta">
-              <div class="notes-modal-title">{headerTitle()}</div>
-              <Show when={headerDomain()}>
-                <div class="notes-modal-domain">{headerDomain()}</div>
+        <div class="notes-modal-shell">
+          <div
+            class="notes-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Markdown notes editor"
+          >
+            <header class="notes-modal-header">
+              <div class="notes-modal-meta">
+                <div class="notes-modal-title">{headerTitle()}</div>
+                <Show when={headerDomain()}>
+                  <div class="notes-modal-domain">{headerDomain()}</div>
+                </Show>
+              </div>
+
+              <div class="notes-mode-tabs" role="tablist" aria-label="Editor view mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode() === "write"}
+                  class="notes-mode-btn"
+                  classList={{ active: mode() === "write" }}
+                  onClick={() => setMode("write")}
+                >
+                  Write
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode() === "split"}
+                  class="notes-mode-btn"
+                  classList={{ active: mode() === "split" }}
+                  onClick={() => setMode("split")}
+                >
+                  Split
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode() === "preview"}
+                  class="notes-mode-btn"
+                  classList={{ active: mode() === "preview" }}
+                  onClick={() => setMode("preview")}
+                >
+                  Preview
+                </button>
+              </div>
+
+              <button
+                id="btn-notes-done"
+                class="btn btn-primary tip-host"
+                type="button"
+                disabled={saving()}
+                onClick={() => void saveAndClose()}
+              >
+                {saving() ? "Saving…" : "Done"}
+                <span class="ui-tip ui-tip-right" aria-hidden="true">
+                  <span>Save &amp; close</span>
+                  <span class="kbd-hint">{`${MOD_KEY}Enter`}</span>
+                </span>
+              </button>
+            </header>
+
+            <Show when={mode() !== "preview"}>
+              <div class="notes-toolbar" role="toolbar" aria-label="Markdown formatting toolbar">
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title={`Bold (${MOD_KEY}B)`}
+                  onClick={() => applyFormat("**", "**", "bold text")}
+                >
+                  <strong>B</strong>
+                </button>
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title={`Italic (${MOD_KEY}I)`}
+                  onClick={() => applyFormat("*", "*", "italic text")}
+                >
+                  <em>I</em>
+                </button>
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title="Heading"
+                  onClick={() => applyFormat("## ", "", "Heading")}
+                >
+                  H
+                </button>
+                <span class="notes-tool-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title="Bullet list"
+                  onClick={() => applyFormat("- ", "", "list item")}
+                >
+                  • List
+                </button>
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title="Checklist item"
+                  onClick={() => applyFormat("- [ ] ", "", "task")}
+                >
+                  ☐ Task
+                </button>
+                <span class="notes-tool-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title="Inline code"
+                  onClick={() => applyFormat("`", "`", "code")}
+                >
+                  {"</>"}
+                </button>
+                <button
+                  type="button"
+                  class="notes-tool-btn"
+                  title={`Link (${MOD_KEY}K)`}
+                  onClick={() => applyFormat("[", "](https://)", "link text")}
+                >
+                  <Icon id="ic-external" class="ico ico-sm" />
+                  <span>Link</span>
+                </button>
+              </div>
+            </Show>
+
+            <div class="notes-body" classList={{ split: mode() === "split" }}>
+              <Show when={mode() !== "preview"}>
+                <textarea
+                  ref={editorRef}
+                  id="notes-modal-editor"
+                  class="notes-editor"
+                  placeholder="Write Markdown notes…"
+                  value={value()}
+                  onInput={(e) => setValue(e.currentTarget.value)}
+                  onKeyDown={handleEditorKeyDown}
+                />
+              </Show>
+              <Show when={mode() !== "write"}>
+                {/* biome-ignore lint/a11y/useKeyWithClickEvents: delegate link clicks to external browser */}
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: preview container delegates anchor clicks */}
+                <div
+                  class="notes-preview"
+                  onClick={handlePreviewClick}
+                  innerHTML={
+                    value().trim()
+                      ? renderMarkdown(value())
+                      : '<p class="notes-preview-empty">Nothing to preview yet.</p>'
+                  }
+                />
               </Show>
             </div>
 
-            <div class="notes-mode-tabs" role="tablist" aria-label="Editor view mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode() === "write"}
-                class="notes-mode-btn"
-                classList={{ active: mode() === "write" }}
-                onClick={() => setMode("write")}
-              >
-                Write
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode() === "split"}
-                class="notes-mode-btn"
-                classList={{ active: mode() === "split" }}
-                onClick={() => setMode("split")}
-              >
-                Split
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode() === "preview"}
-                class="notes-mode-btn"
-                classList={{ active: mode() === "preview" }}
-                onClick={() => setMode("preview")}
-              >
-                Preview
-              </button>
-            </div>
-
-            <button
-              id="btn-notes-done"
-              class="btn btn-primary"
-              type="button"
-              disabled={saving()}
-              onClick={() => void saveAndClose()}
-            >
-              {saving() ? "Saving…" : "Done"}
-            </button>
-          </header>
-
-          <Show when={mode() !== "preview"}>
-            <div class="notes-toolbar" role="toolbar" aria-label="Markdown formatting toolbar">
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Bold (Cmd/Ctrl+B)"
-                onClick={() => applyFormat("**", "**", "bold text")}
-              >
-                <strong>B</strong>
-              </button>
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Italic (Cmd/Ctrl+I)"
-                onClick={() => applyFormat("*", "*", "italic text")}
-              >
-                <em>I</em>
-              </button>
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Heading"
-                onClick={() => applyFormat("## ", "", "Heading")}
-              >
-                H
-              </button>
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Bullet list"
-                onClick={() => applyFormat("- ", "", "list item")}
-              >
-                • List
-              </button>
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Checklist item"
-                onClick={() => applyFormat("- [ ] ", "", "task")}
-              >
-                ☐ Task
-              </button>
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Inline code"
-                onClick={() => applyFormat("`", "`", "code")}
-              >
-                {"</>"}
-              </button>
-              <button
-                type="button"
-                class="notes-tool-btn"
-                title="Link (Cmd/Ctrl+K)"
-                onClick={() => applyFormat("[", "](https://)", "link text")}
-              >
-                <Icon id="ic-external" class="ico ico-sm" />
-                <span>Link</span>
-              </button>
-            </div>
-          </Show>
-
-          <div class="notes-body" classList={{ split: mode() === "split" }}>
-            <Show when={mode() !== "preview"}>
-              <textarea
-                ref={editorRef}
-                id="notes-modal-editor"
-                class="notes-editor"
-                placeholder="Write Markdown notes…"
-                value={value()}
-                onInput={(e) => setValue(e.currentTarget.value)}
-                onKeyDown={handleEditorKeyDown}
-              />
-            </Show>
-            <Show when={mode() !== "write"}>
-              {/* biome-ignore lint/a11y/useKeyWithClickEvents: delegate link clicks to external browser */}
-              {/* biome-ignore lint/a11y/noStaticElementInteractions: preview container delegates anchor clicks */}
-              <div
-                class="notes-preview"
-                onClick={handlePreviewClick}
-                innerHTML={
-                  value().trim()
-                    ? renderMarkdown(value())
-                    : '<p class="notes-preview-empty">Nothing to preview yet.</p>'
-                }
-              />
-            </Show>
+            <footer class="notes-modal-footer">
+              <span>
+                {wordCount()} {wordCount() === 1 ? "word" : "words"}
+              </span>
+              <span>{`${MOD_KEY}Enter to save · Esc to close`}</span>
+            </footer>
           </div>
         </div>
       </div>
