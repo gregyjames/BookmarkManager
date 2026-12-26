@@ -5,6 +5,7 @@ import { Inspector } from "./components/Inspector";
 import { NeighborhoodGraphModal } from "./components/NeighborhoodGraphModal";
 import { NotesModal } from "./components/NotesModal";
 import { Omnibar } from "./components/Omnibar";
+import { SettingsModal } from "./components/SettingsModal";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Sidebar } from "./components/Sidebar";
 import { SvgSprite } from "./components/SvgSprite";
@@ -15,7 +16,6 @@ import {
   applyLockedVault,
   applyThemeMode,
   authMode,
-  autoLockMinutes,
   clearFilters,
   clearNavHistory,
   closeGraphModal,
@@ -26,6 +26,7 @@ import {
   importViaDialog,
   initVaultOnLoad,
   isNotesModalVisible,
+  loadSettings,
   lockVault,
   markUserActivity,
   navigateBack,
@@ -38,9 +39,11 @@ import {
   scrollSelectedSeq,
   selectedBookmark,
   setDropOverlayOpen,
+  setSettingsModalOpen,
   setShortcutsModalOpen,
   setState,
   setStatus,
+  settingsModalOpen,
   shortcutsModalOpen,
   showImportSummary,
   state,
@@ -106,6 +109,18 @@ export function App() {
         if (e.key === "Escape") {
           e.preventDefault();
           closeGraphModal();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsModalOpen(!settingsModalOpen());
+        return;
+      }
+      if (settingsModalOpen()) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setSettingsModalOpen(false);
         }
         return;
       }
@@ -225,7 +240,7 @@ export function App() {
       window.addEventListener(evt, handleActivity, { passive: true });
     }
 
-    void tauri.setAutoLockMinutes(autoLockMinutes()).catch(() => {});
+    void loadSettings();
 
     const handleDragEnter = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
@@ -352,6 +367,7 @@ export function App() {
       </Show>
       <NotesModal />
       <NeighborhoodGraphModal />
+      <SettingsModal />
       <ShortcutsModal />
     </>
   );

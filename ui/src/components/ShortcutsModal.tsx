@@ -41,6 +41,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { label: "Import bookmarks", keys: [`${MOD_KEY}I`] },
       { label: "Lock encrypted vault", keys: [`${MOD_KEY}L`] },
       { label: "Save & close notes editor", keys: [`${MOD_KEY}Enter`] },
+      { label: "Open settings", keys: [`${MOD_KEY},`] },
       { label: "Show keyboard shortcuts", keys: ["?"] },
     ],
   },

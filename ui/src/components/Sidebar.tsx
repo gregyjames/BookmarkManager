@@ -15,6 +15,7 @@ import {
   reloadAll,
   setCollectionFilter,
   setDbMenuOpen,
+  setSettingsModalOpen,
   setShortcutsModalOpen,
   setState,
   setStatus,
@@ -125,16 +126,6 @@ export function Sidebar() {
       }
     } catch (err) {
       setStatus(`Export failed: ${err}`);
-    }
-  };
-
-  const handleCopyToken = async () => {
-    try {
-      const info = await tauri.getBridgeInfo();
-      await navigator.clipboard.writeText(info.token);
-      setStatus(`Copied extension token (127.0.0.1:${info.port})`);
-    } catch (err) {
-      setStatus(`Could not copy token: ${err}`);
     }
   };
 
@@ -531,14 +522,18 @@ export function Sidebar() {
 
         <div class="footer-utility-row">
           <button
-            id="btn-ext-token"
-            class="footer-btn"
+            id="btn-settings"
+            class="footer-btn tip-host"
             type="button"
-            title="Copy token for browser extension"
-            onClick={handleCopyToken}
+            aria-label="Open settings"
+            onClick={() => setSettingsModalOpen(true)}
           >
-            <Icon id="ic-key" class="ico ico-sm" />
-            <span>Token</span>
+            <Icon id="ic-filter" class="ico ico-sm" />
+            <span>Settings</span>
+            <span class="ui-tip ui-tip-top ui-tip-left" aria-hidden="true">
+              <span>Settings</span>
+              <span class="kbd-hint">{`${MOD_KEY},`}</span>
+            </span>
           </button>
           <button
             id="btn-theme"
