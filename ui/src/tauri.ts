@@ -1,5 +1,6 @@
 import type {
   BookmarkFilter,
+  BookmarkLinkState,
   BookmarkRow,
   BridgeInfo,
   CreateBookmarkInput,
@@ -51,6 +52,8 @@ export const tauri = {
     invoke<LinkedBookmarkRow[]>("search_linkable_bookmarks", { bookmarkId, query, limit }),
   searchNoteLinkBookmarks: (bookmarkId: number | null, query: string, limit?: number) =>
     invoke<LinkedBookmarkRow[]>("search_note_link_bookmarks", { bookmarkId, query, limit }),
+  getBookmarkLinkStatuses: (ids: number[]) =>
+    invoke<Record<string, BookmarkLinkState>>("get_bookmark_link_statuses", { ids }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   fetchIconForUrl: (url: string) => invoke<string>("fetch_icon_for_url", { url }),
   pickIconFile: () => invoke<string | null>("pick_icon_file"),
