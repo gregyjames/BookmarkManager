@@ -1205,31 +1205,87 @@ fn normalize_link_pair(a: i64, b: i64) -> Result<(i64, i64), AppError> {
 
 const BOOKMARK_LINK_PREFIX: &str = "evermark://bookmark/";
 
+fn parse_fence_line(line: &str) -> Option<(u8, usize, bool, bool)> {
+    let trimmed = line.trim_start();
+    let bytes = trimmed.as_bytes();
+    let first = *bytes.first()?;
+    if first != b'`' && first != b'~' {
+        return None;
+    }
+    let count = bytes.iter().take_while(|&&b| b == first).count();
+    if count < 3 {
+        return None;
+    }
+    let suffix = &trimmed[count..];
+    let is_closing_only = suffix.trim().is_empty();
+    let has_backtick_info = first == b'`' && suffix.contains('`');
+    Some((first, count, is_closing_only, has_backtick_info))
+}
+
+fn strip_inline_code_spans(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let run_len = i - run_start;
+            // Search ahead for an exact-length closing backtick run.
+            let mut j = i;
+            let mut close_end = None;
+            while j < bytes.len() {
+                if bytes[j] == b'`' {
+                    let close_start = j;
+                    while j < bytes.len() && bytes[j] == b'`' {
+                        j += 1;
+                    }
+                    if j - close_start == run_len {
+                        close_end = Some(j);
+                        break;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            if let Some(end) = close_end {
+                i = end;
+            } else {
+                out.push_str(&line[run_start..i]);
+            }
+        } else {
+            let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&line[i..i + ch_len]);
+            i += ch_len;
+        }
+    }
+    out
+}
+
 pub fn extract_note_bookmark_ids(notes: &str) -> Vec<i64> {
     let mut ids = Vec::new();
     let mut seen = HashSet::new();
-    let mut in_fence = false;
+    let mut fence: Option<(u8, usize)> = None;
 
     for line in notes.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+        if let Some((open_ch, open_len)) = fence {
+            if let Some((ch, len, is_closing_only, _)) = parse_fence_line(line) {
+                if ch == open_ch && len >= open_len && is_closing_only {
+                    fence = None;
+                }
+            }
             continue;
         }
-        if in_fence {
-            continue;
-        }
-
-        // Strip inline code spans (`...`) on this line before scanning.
-        let mut plain = String::with_capacity(line.len());
-        let mut in_code = false;
-        for ch in line.chars() {
-            if ch == '`' {
-                in_code = !in_code;
-            } else if !in_code {
-                plain.push(ch);
+        if let Some((ch, len, _, has_backtick_info)) = parse_fence_line(line) {
+            if !(ch == b'`' && has_backtick_info) {
+                fence = Some((ch, len));
+                continue;
             }
         }
+
+        let plain = strip_inline_code_spans(line);
 
         let mut rest = plain.as_str();
         while let Some(pos) = rest.find(BOOKMARK_LINK_PREFIX) {
@@ -3746,16 +3802,22 @@ mod tests {
         let md = "\
 See [Rust](evermark://bookmark/42) and [Again](evermark://bookmark/42)
 Also [SQLite](evermark://bookmark/7#section) and `evermark://bookmark/99`
+Code: ``[Double](evermark://bookmark/88)`` and [Visible](evermark://bookmark/19)
 ```md
 [Fenced](evermark://bookmark/123)
 ```
+````md
+```
+[StillFenced](evermark://bookmark/321)
+```
+````
 ~~~
 [Tilde](evermark://bookmark/456)
 ~~~
 Bad: evermark://bookmark/abc evermark://bookmark/0 evermark://bookmark/
 Good: [End](evermark://bookmark/15)
 ";
-        assert_eq!(extract_note_bookmark_ids(md), vec![42, 7, 15]);
+        assert_eq!(extract_note_bookmark_ids(md), vec![42, 7, 19, 15]);
     }
 
     #[test]
