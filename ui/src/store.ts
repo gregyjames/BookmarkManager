@@ -16,6 +16,7 @@ import type {
   TagCount,
   ThemeMode,
 } from "./types";
+import { MOD_KEY } from "./utils";
 
 const SEARCH_DEBOUNCE_MS = 100;
 const AUTO_LOCK_KEY = "bookmarks.autoLockMinutes";
@@ -110,6 +111,7 @@ export const [authMode, setAuthMode] = createSignal<AuthMode | null>(null);
 export const [authDescOverride, setAuthDescOverride] = createSignal<string | null>(null);
 export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
 export const [notesModalOpen, setNotesModalOpen] = createSignal(false);
+export const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
 export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   (() => {
@@ -455,6 +457,9 @@ export async function jumpToBookmark(
     resetDeleteConfirm();
     setScrollSelectedSeq((s) => s + 1);
   });
+  if (options?.recordHistory !== false && fromId != null) {
+    setStatus(`Opened linked bookmark · ${MOD_KEY}[ to go back`);
+  }
   return "ok";
 }
 
@@ -505,6 +510,7 @@ export function clearUiForLock(): void {
   clearThumbnailCache();
   clearNavHistory();
   setNotesModalOpen(false);
+  setShortcutsModalOpen(false);
   setState("dbSession", (s) => s + 1);
   setState({
     totalCount: 0,
