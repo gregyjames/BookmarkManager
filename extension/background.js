@@ -1,3 +1,5 @@
+import { escapeXml, isHttpUrl } from "./helpers.js";
+
 const ext = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_PORT = 47821;
 
@@ -49,21 +51,12 @@ async function setBadge(tabId, saved) {
 }
 
 async function updateBadgeForTab(tabId, url) {
-  if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+  if (!isHttpUrl(url)) {
     await setBadge(tabId, false);
     return;
   }
   const data = await bridgeFetch(`/bookmarks/lookup?url=${encodeURIComponent(url)}`);
   await setBadge(tabId, Boolean(data?.bookmark));
-}
-
-function escapeXml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }
 
 ext.tabs.onActivated.addListener(async ({ tabId }) => {
@@ -132,7 +125,7 @@ if (ext.omnibox) {
   ext.omnibox.onInputEntered.addListener(async (text, disposition) => {
     const trimmed = (text || "").trim();
     let targetUrl = "";
-    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    if (isHttpUrl(trimmed)) {
       targetUrl = trimmed;
     } else if (trimmed) {
       const data = await bridgeFetch(`/bookmarks?q=${encodeURIComponent(trimmed)}&limit=1`);

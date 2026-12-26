@@ -1,3 +1,5 @@
+import { appendQuoteToNotes, isHttpUrl, parseTags, sanitizeIconUri } from "./helpers.js";
+
 const ext = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_PORT = 47821;
 
@@ -20,6 +22,7 @@ const els = {
   inputFolder: document.getElementById("input-folder"),
   inputTags: document.getElementById("input-tags"),
   inputNotes: document.getElementById("input-notes"),
+  btnInsertQuote: document.getElementById("btn-insert-quote"),
   tagSuggestions: document.getElementById("tag-suggestions"),
   formStatus: document.getElementById("form-status"),
   btnRemove: document.getElementById("btn-remove"),
@@ -37,6 +40,7 @@ let currentConfig = { token: "", port: DEFAULT_PORT };
 let activeIconUri = null;
 let activeTabId = null;
 let activeTabUrl = "";
+let activeSelection = "";
 let editingBookmark = null;
 let removeConfirmTimer = null;
 let confirmingRemove = false;
@@ -92,13 +96,6 @@ function defaultWindowFolderName() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   return `Window — ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
-function parseTags(raw) {
-  return raw
-    .split(",")
-    .map((s) => s.trim().replace(/^#/, ""))
-    .filter(Boolean);
 }
 
 function buildFolderOptions(folders) {
@@ -177,13 +174,7 @@ async function loadTabInfo() {
   activeTabUrl = tab.url || "";
   els.inputTitle.value = tab.title || "";
   els.inputUrl.value = activeTabUrl;
-  const rawIcon = tab.favIconUrl || "";
-  activeIconUri =
-    rawIcon.startsWith("http://") ||
-    rawIcon.startsWith("https://") ||
-    rawIcon.startsWith("data:image/")
-      ? rawIcon
-      : null;
+  activeIconUri = sanitizeIconUri(tab.favIconUrl || "");
 
   let ch = "•";
   try {
@@ -207,8 +198,32 @@ async function loadTabInfo() {
   }
 }
 
+async function loadTabSelection() {
+  activeSelection = "";
+  els.btnInsertQuote.classList.add("hidden");
+  els.btnInsertQuote.title = "";
+  if (typeof activeTabId !== "number" || !isHttpUrl(activeTabUrl)) return;
+  if (!ext.scripting?.executeScript) return;
+  try {
+    const results = await ext.scripting.executeScript({
+      target: { tabId: activeTabId },
+      func: () => globalThis.getSelection?.()?.toString() ?? "",
+    });
+    const text = (results?.[0]?.result ?? "").trim();
+    if (text) {
+      activeSelection = text;
+      const preview = text.replace(/\s+/g, " ").slice(0, 80);
+      els.btnInsertQuote.textContent = "+ Quote selection";
+      els.btnInsertQuote.title = text.length > 80 ? `${preview}…` : preview;
+      els.btnInsertQuote.classList.remove("hidden");
+    }
+  } catch {
+    // Restricted browser pages do not allow script injection.
+  }
+}
+
 async function lookupCurrentTab() {
-  if (!activeTabUrl || (!activeTabUrl.startsWith("http://") && !activeTabUrl.startsWith("https://"))) {
+  if (!isHttpUrl(activeTabUrl)) {
     setEditMode(null);
     return;
   }
@@ -227,13 +242,9 @@ async function lookupCurrentTab() {
 
 async function refreshWindowTabCount() {
   const tabs = await ext.tabs.query({ currentWindow: true });
-  const saveable = tabs.filter(
-    (t) => t.url && (t.url.startsWith("http://") || t.url.startsWith("https://"))
-  );
+  const saveable = tabs.filter((t) => isHttpUrl(t.url));
   els.btnWindowToggle.textContent =
-    saveable.length === 1
-      ? "Save 1 tab in window…"
-      : `Save all ${saveable.length} tabs in window…`;
+    saveable.length === 1 ? "Save 1 tab in window…" : `Save all ${saveable.length} tabs in window…`;
 }
 
 async function connectAndLoad() {
@@ -248,8 +259,7 @@ async function connectAndLoad() {
   try {
     statusResp = await apiFetch("/status");
   } catch {
-    els.stateMessage.textContent =
-      "Cannot reach Evermark. Make sure the desktop app is running.";
+    els.stateMessage.textContent = "Cannot reach Evermark. Make sure the desktop app is running.";
     showOnly("state");
     return;
   }
@@ -273,6 +283,7 @@ async function connectAndLoad() {
   buildFolderOptions(meta.folders || []);
   renderTagSuggestions(meta.tags || []);
   await loadTabInfo();
+  await loadTabSelection();
   await lookupCurrentTab();
   await refreshWindowTabCount();
   els.formStatus.classList.add("hidden");
@@ -400,6 +411,17 @@ els.saveForm.addEventListener("submit", async (e) => {
   }
 });
 
+els.btnInsertQuote.addEventListener("click", () => {
+  if (!activeSelection) return;
+  els.inputNotes.value = appendQuoteToNotes(els.inputNotes.value, activeSelection);
+  activeSelection = "";
+  els.btnInsertQuote.classList.add("hidden");
+  els.btnInsertQuote.title = "";
+  els.inputNotes.focus();
+  const end = els.inputNotes.value.length;
+  els.inputNotes.setSelectionRange(end, end);
+});
+
 els.btnWindowToggle.addEventListener("click", () => {
   const willOpen = els.windowPanel.classList.contains("hidden");
   els.windowPanel.classList.toggle("hidden", !willOpen);
@@ -419,17 +441,12 @@ els.btnWindowSave.addEventListener("click", async () => {
   const tags = parseTags(els.inputWindowTags.value);
   const tabs = await ext.tabs.query({ currentWindow: true });
   const items = tabs
-    .filter((t) => t.url && (t.url.startsWith("http://") || t.url.startsWith("https://")))
-    .map((t) => {
-      const rawIcon = t.favIconUrl || "";
-      const iconUri =
-        rawIcon.startsWith("http://") ||
-        rawIcon.startsWith("https://") ||
-        rawIcon.startsWith("data:image/")
-          ? rawIcon
-          : null;
-      return { title: t.title || "", url: t.url, iconUri };
-    });
+    .filter((t) => isHttpUrl(t.url))
+    .map((t) => ({
+      title: t.title || "",
+      url: t.url,
+      iconUri: sanitizeIconUri(t.favIconUrl || ""),
+    }));
 
   if (items.length === 0) {
     setWindowStatus("No http(s) tabs in this window.");

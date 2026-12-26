@@ -4,13 +4,14 @@
   "version": "0.4.0",
   "description": "Companion clipper for the local Evermark desktop app. Save, edit, search (bm), and capture windows privately.",
   "homepage_url": "https://github.com/gregyjames/Evermark",
-  "permissions": ["tabs", "storage"],
+  "permissions": ["tabs", "storage", "activeTab", "scripting"],
   "host_permissions": ["http://127.0.0.1/*"],
   "omnibox": {
     "keyword": "bm"
   },
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["background.js"],
+    "type": "module"
   },
   "icons": {
     "16": "icons/icon-16.png",

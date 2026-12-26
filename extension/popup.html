@@ -62,10 +62,15 @@
         </label>
         <div id="tag-suggestions" class="tag-suggestions"></div>
 
-        <label class="field">
-          <span class="label">NOTES</span>
+        <div class="field">
+          <div class="field-header">
+            <label class="label" for="input-notes">NOTES</label>
+            <button id="btn-insert-quote" class="quote-btn hidden" type="button">
+              + Quote selection
+            </button>
+          </div>
           <textarea id="input-notes" rows="3" placeholder="Add notes (Markdown supported)…"></textarea>
-        </label>
+        </div>
 
         <div id="form-status" class="form-status hidden"></div>
 
@@ -97,6 +102,6 @@
         </div>
       </form>
     </div>
-    <script src="popup.js"></script>
+    <script type="module" src="popup.js"></script>
   </body>
 </html>
