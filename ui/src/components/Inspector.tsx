@@ -33,6 +33,25 @@ import {
 } from "../utils";
 import { Icon } from "./Icon";
 
+function LinkBookmarkIcon(props: { item: LinkedBookmarkRow }) {
+  const [failed, setFailed] = createSignal(false);
+  const iconSrc = () => resolveBookmarkIconSrc(props.item, state.dbGeneration);
+  createEffect(() => {
+    iconSrc();
+    setFailed(false);
+  });
+  return (
+    <span class="linked-bookmark-icon">
+      <Show
+        when={!failed() && iconSrc()}
+        fallback={<span>{monogramChar(props.item.domain, props.item.title)}</span>}
+      >
+        {(src) => <img src={src()} alt="" onError={() => setFailed(true)} />}
+      </Show>
+    </span>
+  );
+}
+
 export function Inspector() {
   let titleRef: HTMLInputElement | undefined;
   let urlRef: HTMLInputElement | undefined;
@@ -1196,7 +1215,15 @@ export function Inspector() {
               <label class="field-label" for="insp-link-input">
                 RELATED
               </label>
-              <div class="link-input-wrap">
+              <div
+                class="link-input-wrap"
+                onFocusIn={() => setLinkFocused(true)}
+                onFocusOut={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setLinkFocused(false);
+                  }
+                }}
+              >
                 <input
                   id="insp-link-input"
                   class="field-input"
@@ -1207,8 +1234,6 @@ export function Inspector() {
                   aria-label="Link a bookmark"
                   value={linkQuery()}
                   onInput={(e) => setLinkQuery(e.currentTarget.value)}
-                  onFocus={() => setLinkFocused(true)}
-                  onBlur={() => setTimeout(() => setLinkFocused(false), 120)}
                   onKeyDown={(e) => {
                     const cands = linkCandidates();
                     if (e.key === "ArrowDown" && cands.length > 0) {
@@ -1232,31 +1257,21 @@ export function Inspector() {
                 <Show when={linkFocused() && linkCandidates().length > 0}>
                   <div id="link-suggestions" class="link-suggestions" role="listbox">
                     <For each={linkCandidates()}>
-                      {(cand, idx) => {
-                        const iconSrc = () => resolveBookmarkIconSrc(cand, state.dbGeneration);
-                        return (
-                          <button
-                            type="button"
-                            class="link-suggestion"
-                            classList={{ active: idx() === linkActiveIndex() }}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => void addLinkTo(cand)}
-                          >
-                            <span class="linked-bookmark-icon">
-                              <Show
-                                when={iconSrc()}
-                                fallback={<span>{monogramChar(cand.domain, cand.title)}</span>}
-                              >
-                                {(src) => <img src={src()} alt="" />}
-                              </Show>
-                            </span>
-                            <span class="linked-bookmark-text">
-                              <span class="linked-bookmark-title">{cand.title || cand.url}</span>
-                              <span class="linked-bookmark-domain">{cand.domain}</span>
-                            </span>
-                          </button>
-                        );
-                      }}
+                      {(cand, idx) => (
+                        <button
+                          type="button"
+                          class="link-suggestion"
+                          classList={{ active: idx() === linkActiveIndex() }}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => void addLinkTo(cand)}
+                        >
+                          <LinkBookmarkIcon item={cand} />
+                          <span class="linked-bookmark-text">
+                            <span class="linked-bookmark-title">{cand.title || cand.url}</span>
+                            <span class="linked-bookmark-domain">{cand.domain}</span>
+                          </span>
+                        </button>
+                      )}
                     </For>
                   </div>
                 </Show>
@@ -1264,40 +1279,30 @@ export function Inspector() {
               <Show when={linkedBookmarks().length > 0}>
                 <div id="insp-links" class="linked-bookmarks">
                   <For each={linkedBookmarks()}>
-                    {(link) => {
-                      const iconSrc = () => resolveBookmarkIconSrc(link, state.dbGeneration);
-                      return (
-                        <div class="linked-bookmark-item">
-                          <button
-                            type="button"
-                            class="linked-bookmark-main"
-                            onClick={() => void jumpToBookmark(link.id)}
-                          >
-                            <span class="linked-bookmark-icon">
-                              <Show
-                                when={iconSrc()}
-                                fallback={<span>{monogramChar(link.domain, link.title)}</span>}
-                              >
-                                {(src) => <img src={src()} alt="" />}
-                              </Show>
-                            </span>
-                            <span class="linked-bookmark-text">
-                              <span class="linked-bookmark-title">{link.title || link.url}</span>
-                              <span class="linked-bookmark-domain">{link.domain}</span>
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            class="linked-bookmark-remove"
-                            aria-label="Remove link"
-                            title="Remove link"
-                            onClick={() => void removeLinkFrom(link.id)}
-                          >
-                            <Icon id="ic-x" class="ico ico-sm" />
-                          </button>
-                        </div>
-                      );
-                    }}
+                    {(link) => (
+                      <div class="linked-bookmark-item">
+                        <button
+                          type="button"
+                          class="linked-bookmark-main"
+                          onClick={() => void jumpToBookmark(link.id)}
+                        >
+                          <LinkBookmarkIcon item={link} />
+                          <span class="linked-bookmark-text">
+                            <span class="linked-bookmark-title">{link.title || link.url}</span>
+                            <span class="linked-bookmark-domain">{link.domain}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          class="linked-bookmark-remove"
+                          aria-label="Remove link"
+                          title="Remove link"
+                          onClick={() => void removeLinkFrom(link.id)}
+                        >
+                          <Icon id="ic-x" class="ico ico-sm" />
+                        </button>
+                      </div>
+                    )}
                   </For>
                 </div>
               </Show>

@@ -388,7 +388,7 @@ export async function copySelectedUrl(): Promise<void> {
 export async function jumpToBookmark(
   targetId: number,
   options?: { recordHistory?: boolean },
-): Promise<boolean> {
+): Promise<"ok" | "not_found" | "aborted"> {
   const seq = ++navJumpSeq;
   const fromId = selectedBookmark()?.id ?? null;
   const reqSession = state.dbSession;
@@ -400,7 +400,7 @@ export async function jumpToBookmark(
       coverPopoverOpen: false,
     });
     setScrollSelectedSeq((s) => s + 1);
-    return true;
+    return "ok";
   }
 
   let idx = state.bookmarks.findIndex((b) => b.id === targetId);
@@ -415,15 +415,15 @@ export async function jumpToBookmark(
       if (seq === navJumpSeq && state.dbSession === reqSession) {
         setStatus(`Navigation failed: ${err}`);
       }
-      return false;
+      return "aborted";
     }
-    if (seq !== navJumpSeq || state.dbSession !== reqSession) return false;
+    if (seq !== navJumpSeq || state.dbSession !== reqSession) return "aborted";
     idx = state.bookmarks.findIndex((b) => b.id === targetId);
   }
 
   if (idx < 0) {
     setStatus("Linked bookmark not found");
-    return false;
+    return "not_found";
   }
 
   if (options?.recordHistory !== false && fromId != null) {
@@ -441,7 +441,7 @@ export async function jumpToBookmark(
     resetDeleteConfirm();
     setScrollSelectedSeq((s) => s + 1);
   });
-  return true;
+  return "ok";
 }
 
 export async function navigateBack(): Promise<void> {
@@ -450,12 +450,12 @@ export async function navigateBack(): Promise<void> {
   const targetId = back[back.length - 1];
   const currentId = selectedBookmark()?.id ?? null;
   const reqSession = state.dbSession;
-  const ok = await jumpToBookmark(targetId, { recordHistory: false });
-  if (!ok || state.dbSession !== reqSession) return;
+  const result = await jumpToBookmark(targetId, { recordHistory: false });
+  if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavBackStack((prev) =>
     prev.length > 0 && prev[prev.length - 1] === targetId ? prev.slice(0, -1) : prev,
   );
-  if (currentId != null && currentId !== targetId) {
+  if (result === "ok" && currentId != null && currentId !== targetId) {
     setNavForwardStack((prev) => [...prev, currentId].slice(-50));
   }
 }
@@ -466,12 +466,12 @@ export async function navigateForward(): Promise<void> {
   const targetId = fwd[fwd.length - 1];
   const currentId = selectedBookmark()?.id ?? null;
   const reqSession = state.dbSession;
-  const ok = await jumpToBookmark(targetId, { recordHistory: false });
-  if (!ok || state.dbSession !== reqSession) return;
+  const result = await jumpToBookmark(targetId, { recordHistory: false });
+  if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavForwardStack((prev) =>
     prev.length > 0 && prev[prev.length - 1] === targetId ? prev.slice(0, -1) : prev,
   );
-  if (currentId != null && currentId !== targetId) {
+  if (result === "ok" && currentId != null && currentId !== targetId) {
     setNavBackStack((prev) => [...prev, currentId].slice(-50));
   }
 }
