@@ -38,7 +38,7 @@ async function setBadge(tabId, saved) {
   try {
     if (saved) {
       await ext.action.setBadgeText({ tabId, text: "✓" });
-      await ext.action.setBadgeBackgroundColor({ tabId, color: "#1b7f4b" });
+      await ext.action.setBadgeBackgroundColor({ tabId, color: "#2e5a38" });
       if (ext.action.setBadgeTextColor) {
         await ext.action.setBadgeTextColor({ tabId, color: "#ffffff" });
       }
