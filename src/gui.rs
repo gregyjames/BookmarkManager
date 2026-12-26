@@ -254,14 +254,14 @@ fn evaluate_auto_lock(
     last_tick_ms: u64,
     snapshot: AutoLockSnapshot,
 ) -> Option<&'static str> {
-    if snapshot.minutes == 0 {
-        return None;
-    }
     if snapshot.lock_on_sleep
         && now_ms.saturating_sub(last_tick_ms) > 30_000
         && snapshot.last_unlock_ms <= last_tick_ms
     {
         return Some("Locked after system sleep.");
+    }
+    if snapshot.minutes == 0 {
+        return None;
     }
     if now_ms.saturating_sub(snapshot.last_activity_ms) >= snapshot.minutes.saturating_mul(60_000) {
         return Some("Locked due to inactivity.");
@@ -366,6 +366,7 @@ struct AppState {
     auto_lock: Arc<AutoLockState>,
     settings: Arc<Mutex<AppSettings>>,
     settings_path: Arc<Mutex<Option<PathBuf>>>,
+    settings_persisted: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Serialize)]
@@ -569,12 +570,17 @@ fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> AppSettings {
-    state
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+fn get_settings(state: State<'_, AppState>) -> Option<AppSettings> {
+    if !state.settings_persisted.load(Ordering::SeqCst) {
+        return None;
+    }
+    Some(
+        state
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone(),
+    )
 }
 
 #[tauri::command]
@@ -591,6 +597,7 @@ fn update_settings(
         .clone();
     if let Some(path) = cfg_path.as_deref() {
         settings::save_to_path(path, &normalized)?;
+        state.settings_persisted.store(true, Ordering::SeqCst);
     }
     *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = normalized.clone();
     state
@@ -617,8 +624,10 @@ fn set_auto_lock_minutes(state: State<'_, AppState>, minutes: u64) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    if let Some(path) = cfg_path.as_deref() {
-        let _ = settings::save_to_path(path, &updated);
+    if let Some(path) = cfg_path.as_deref()
+        && settings::save_to_path(path, &updated).is_ok()
+    {
+        state.settings_persisted.store(true, Ordering::SeqCst);
     }
 }
 
@@ -1435,6 +1444,7 @@ pub fn launch_gui(db_path: Option<String>) {
     let flusher = FlushCoordinator::new();
     let app_settings = Arc::new(Mutex::new(AppSettings::default()));
     let settings_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let settings_persisted = Arc::new(AtomicBool::new(false));
     let auto_lock = Arc::new(AutoLockState::new(15, true));
     let session = Arc::new(Mutex::new(DbSession {
         path,
@@ -1460,6 +1470,7 @@ pub fn launch_gui(db_path: Option<String>) {
     let settings_for_tray = Arc::clone(&app_settings);
     let settings_for_run = Arc::clone(&app_settings);
     let settings_path_for_setup = Arc::clone(&settings_path);
+    let settings_persisted_for_setup = Arc::clone(&settings_persisted);
     let allow_exit_without_flush = Arc::new(AtomicBool::new(false));
     let exit_dialog_open = Arc::new(AtomicBool::new(false));
     let token_for_bridge = bridge_token.clone();
@@ -1518,6 +1529,7 @@ pub fn launch_gui(db_path: Option<String>) {
             auto_lock,
             settings: app_settings,
             settings_path,
+            settings_persisted,
         })
         .setup(move |app| {
             let cfg_path = app
@@ -1525,10 +1537,15 @@ pub fn launch_gui(db_path: Option<String>) {
                 .app_config_dir()
                 .ok()
                 .map(|d| d.join("settings.json"));
-            let loaded = cfg_path
+            let existing = cfg_path
                 .as_deref()
-                .map(settings::load_from_path)
-                .unwrap_or_default();
+                .and_then(settings::load_existing_from_path);
+            let loaded = if let Some(s) = existing {
+                settings_persisted_for_setup.store(true, Ordering::SeqCst);
+                s
+            } else {
+                AppSettings::default()
+            };
             *settings_path_for_setup
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = cfg_path;
@@ -1672,12 +1689,28 @@ mod tests {
     fn evaluate_auto_lock_handles_disabled_active_inactivity_and_sleep() {
         let disabled = AutoLockSnapshot {
             minutes: 0,
-            lock_on_sleep: true,
+            lock_on_sleep: false,
             last_activity_ms: 0,
             last_unlock_ms: 0,
             unlock_gen: 0,
         };
         assert_eq!(evaluate_auto_lock(1_000_000, 995_000, disabled), None);
+
+        let sleep_with_inactivity_off = AutoLockSnapshot {
+            minutes: 0,
+            lock_on_sleep: true,
+            last_activity_ms: 100_000,
+            last_unlock_ms: 950_000,
+            unlock_gen: 1,
+        };
+        assert_eq!(
+            evaluate_auto_lock(1_000_000, 960_000, sleep_with_inactivity_off),
+            Some("Locked after system sleep.")
+        );
+        assert_eq!(
+            evaluate_auto_lock(1_000_000, 995_000, sleep_with_inactivity_off),
+            None
+        );
 
         let active = AutoLockSnapshot {
             minutes: 15,
