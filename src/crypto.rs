@@ -205,27 +205,40 @@ pub fn decrypt_bytes(data: &[u8], passphrase: &str) -> Result<Vec<u8>, AppError>
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
+    const MAX_ATTEMPTS: usize = 32;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("bookmarks.db");
-    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), seq));
 
-    let write_res = {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+    let (tmp_path, mut file) = {
+        let mut attempt = 0;
+        loop {
+            let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), seq));
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            match opts.open(&candidate) {
+                Ok(file) => break (candidate, file),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    if attempt >= MAX_ATTEMPTS {
+                        return Err(err.into());
+                    }
+                }
+                Err(err) => return Err(err.into()),
+            }
         }
-        opts.open(&tmp_path).and_then(|mut file| {
-            file.write_all(data)?;
-            file.sync_all()
-        })
     };
+
+    let write_res = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(err) = write_res {
         let _ = fs::remove_file(&tmp_path);
         return Err(err.into());
