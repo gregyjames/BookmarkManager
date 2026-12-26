@@ -4,6 +4,7 @@ A cross-browser Manifest V3 extension (Firefox, Chrome, Chromium, Brave, Edge) t
 
 ## Features
 - **Already-bookmarked detection & edit-in-place:** The toolbar icon shows a green `✓` badge on saved pages. Opening the popup lets you edit the title, URL, folder, tags, or notes (Markdown supported)—or move the bookmark to Trash.
+- **Quote selected text:** Highlight text on any page and right-click → **Add quote to Evermark** to save or append it immediately, or open the popup and click **+ Quote selection** to append it to Notes as a Markdown blockquote.
 - **Omnibox search:** Type `bm <query>` in your browser address bar to search your local vault and jump directly to a saved bookmark.
 - **Save all tabs in window:** Capture all open `http(s)` tabs in the current window into a new dated folder with optional shared tags.
 

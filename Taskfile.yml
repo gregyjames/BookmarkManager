@@ -52,7 +52,7 @@ tasks:
     dir: extension
     cmds:
       - rm -f "{{.ROOT_DIR}}/{{.OUT_DIR}}/evermark-firefox-extension.zip"
-      - zip -r "{{.ROOT_DIR}}/{{.OUT_DIR}}/evermark-firefox-extension.zip" manifest.json background.js popup.html popup.css popup.js icons -x "*.DS_Store"
+      - zip -r "{{.ROOT_DIR}}/{{.OUT_DIR}}/evermark-firefox-extension.zip" manifest.json background.js helpers.js popup.html popup.css popup.js icons -x "*.DS_Store"
 
   ext:chrome:
     desc: Package Chrome MV3 extension zip (service_worker manifest)
@@ -64,9 +64,9 @@ tasks:
         TMP_DIR="$(mktemp -d)"
         trap 'rm -rf "$TMP_DIR"' EXIT
         cp -R extension/icons "$TMP_DIR/icons"
-        cp extension/background.js extension/popup.html extension/popup.css extension/popup.js "$TMP_DIR/"
-        jq '.background = {"service_worker": "background.js"} | del(.browser_specific_settings)' extension/manifest.json > "$TMP_DIR/manifest.json"
-        (cd "$TMP_DIR" && zip -r "$OUT_ZIP" manifest.json background.js popup.html popup.css popup.js icons -x "*.DS_Store")
+        cp extension/background.js extension/helpers.js extension/popup.html extension/popup.css extension/popup.js "$TMP_DIR/"
+        jq '.background = {"service_worker": "background.js", "type": "module"} | del(.browser_specific_settings)' extension/manifest.json > "$TMP_DIR/manifest.json"
+        (cd "$TMP_DIR" && zip -r "$OUT_ZIP" manifest.json background.js helpers.js popup.html popup.css popup.js icons -x "*.DS_Store")
 
   ext:package:
     desc: Package both Firefox and Chrome extension zips

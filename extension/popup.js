@@ -1,3 +1,5 @@
+import { appendQuoteToNotes, isHttpUrl, parseTags, sanitizeIconUri } from "./helpers.js";
+
 const ext = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_PORT = 47821;
 
@@ -5,6 +7,7 @@ const els = {
   popupHeading: document.getElementById("popup-heading"),
   savedBadge: document.getElementById("saved-badge"),
   btnSettings: document.getElementById("btn-settings"),
+  loadingPanel: document.getElementById("loading-panel"),
   settingsPanel: document.getElementById("settings-panel"),
   inputToken: document.getElementById("input-token"),
   inputPort: document.getElementById("input-port"),
@@ -12,6 +15,7 @@ const els = {
   statePanel: document.getElementById("state-panel"),
   stateMessage: document.getElementById("state-message"),
   btnRetry: document.getElementById("btn-retry"),
+  btnStateSettings: document.getElementById("btn-state-settings"),
   saveForm: document.getElementById("save-form"),
   tabIcon: document.getElementById("tab-icon"),
   tabMono: document.getElementById("tab-mono"),
@@ -20,11 +24,15 @@ const els = {
   inputFolder: document.getElementById("input-folder"),
   inputTags: document.getElementById("input-tags"),
   inputNotes: document.getElementById("input-notes"),
+  btnInsertQuote: document.getElementById("btn-insert-quote"),
   tagSuggestions: document.getElementById("tag-suggestions"),
   formStatus: document.getElementById("form-status"),
   btnRemove: document.getElementById("btn-remove"),
   btnSave: document.getElementById("btn-save"),
+  btnSaveLabel: document.getElementById("btn-save-label"),
+  saveKbd: document.getElementById("save-kbd"),
   btnWindowToggle: document.getElementById("btn-window-toggle"),
+  windowCount: document.getElementById("window-count"),
   windowPanel: document.getElementById("window-panel"),
   inputWindowFolder: document.getElementById("input-window-folder"),
   inputWindowTags: document.getElementById("input-window-tags"),
@@ -37,11 +45,13 @@ let currentConfig = { token: "", port: DEFAULT_PORT };
 let activeIconUri = null;
 let activeTabId = null;
 let activeTabUrl = "";
+let activeSelection = "";
 let editingBookmark = null;
 let removeConfirmTimer = null;
 let confirmingRemove = false;
 
 function showOnly(panel) {
+  els.loadingPanel.classList.toggle("hidden", panel !== "loading");
   els.settingsPanel.classList.toggle("hidden", panel !== "settings");
   els.statePanel.classList.toggle("hidden", panel !== "state");
   els.saveForm.classList.toggle("hidden", panel !== "form");
@@ -73,7 +83,7 @@ function setEditMode(bookmark) {
     els.popupHeading.textContent = "EDIT BOOKMARK";
     els.savedBadge.classList.remove("hidden");
     els.btnRemove.classList.remove("hidden");
-    els.btnSave.textContent = "Update bookmark";
+    els.btnSaveLabel.textContent = "Update bookmark";
     els.inputTitle.value = bookmark.title || "";
     els.inputUrl.value = bookmark.url || activeTabUrl;
     els.inputFolder.value = bookmark.folderId != null ? String(bookmark.folderId) : "";
@@ -83,22 +93,16 @@ function setEditMode(bookmark) {
     els.popupHeading.textContent = "SAVE BOOKMARK";
     els.savedBadge.classList.add("hidden");
     els.btnRemove.classList.add("hidden");
-    els.btnSave.textContent = "Save bookmark";
+    els.btnSaveLabel.textContent = "Save bookmark";
     els.inputNotes.value = "";
   }
+  syncActiveTagChips();
 }
 
 function defaultWindowFolderName() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   return `Window — ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
-function parseTags(raw) {
-  return raw
-    .split(",")
-    .map((s) => s.trim().replace(/^#/, ""))
-    .filter(Boolean);
 }
 
 function buildFolderOptions(folders) {
@@ -129,23 +133,37 @@ function buildFolderOptions(folders) {
   walk(null, []);
 }
 
+function syncActiveTagChips() {
+  const active = new Set(parseTags(els.inputTags.value).map((x) => x.toLowerCase()));
+  for (const btn of els.tagSuggestions.querySelectorAll(".tag-chip")) {
+    const name = btn.dataset.tag || "";
+    btn.classList.toggle("active", active.has(name.toLowerCase()));
+  }
+}
+
 function renderTagSuggestions(tags) {
   els.tagSuggestions.innerHTML = "";
   for (const t of tags.slice(0, 12)) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "tag-chip";
+    btn.dataset.tag = t.name;
     btn.textContent = `#${t.name}`;
     btn.addEventListener("click", () => {
       const existing = parseTags(els.inputTags.value);
-      if (!existing.some((x) => x.toLowerCase() === t.name.toLowerCase())) {
+      const idx = existing.findIndex((x) => x.toLowerCase() === t.name.toLowerCase());
+      if (idx >= 0) {
+        existing.splice(idx, 1);
+      } else {
         existing.push(t.name);
-        els.inputTags.value = existing.join(", ");
       }
+      els.inputTags.value = existing.join(", ");
+      syncActiveTagChips();
       els.inputTags.focus();
     });
     els.tagSuggestions.appendChild(btn);
   }
+  syncActiveTagChips();
 }
 
 async function apiFetch(path, options = {}) {
@@ -177,13 +195,7 @@ async function loadTabInfo() {
   activeTabUrl = tab.url || "";
   els.inputTitle.value = tab.title || "";
   els.inputUrl.value = activeTabUrl;
-  const rawIcon = tab.favIconUrl || "";
-  activeIconUri =
-    rawIcon.startsWith("http://") ||
-    rawIcon.startsWith("https://") ||
-    rawIcon.startsWith("data:image/")
-      ? rawIcon
-      : null;
+  activeIconUri = sanitizeIconUri(tab.favIconUrl || "");
 
   let ch = "•";
   try {
@@ -207,8 +219,32 @@ async function loadTabInfo() {
   }
 }
 
+async function loadTabSelection() {
+  activeSelection = "";
+  els.btnInsertQuote.classList.add("hidden");
+  els.btnInsertQuote.title = "";
+  if (typeof activeTabId !== "number" || !isHttpUrl(activeTabUrl)) return;
+  if (!ext.scripting?.executeScript) return;
+  try {
+    const results = await ext.scripting.executeScript({
+      target: { tabId: activeTabId },
+      func: () => globalThis.getSelection?.()?.toString() ?? "",
+    });
+    const text = (results?.[0]?.result ?? "").trim();
+    if (text) {
+      activeSelection = text;
+      const preview = text.replace(/\s+/g, " ").slice(0, 80);
+      els.btnInsertQuote.textContent = "+ Quote selection";
+      els.btnInsertQuote.title = text.length > 80 ? `${preview}…` : preview;
+      els.btnInsertQuote.classList.remove("hidden");
+    }
+  } catch {
+    // Restricted browser pages do not allow script injection.
+  }
+}
+
 async function lookupCurrentTab() {
-  if (!activeTabUrl || (!activeTabUrl.startsWith("http://") && !activeTabUrl.startsWith("https://"))) {
+  if (!isHttpUrl(activeTabUrl)) {
     setEditMode(null);
     return;
   }
@@ -227,13 +263,8 @@ async function lookupCurrentTab() {
 
 async function refreshWindowTabCount() {
   const tabs = await ext.tabs.query({ currentWindow: true });
-  const saveable = tabs.filter(
-    (t) => t.url && (t.url.startsWith("http://") || t.url.startsWith("https://"))
-  );
-  els.btnWindowToggle.textContent =
-    saveable.length === 1
-      ? "Save 1 tab in window…"
-      : `Save all ${saveable.length} tabs in window…`;
+  const saveable = tabs.filter((t) => isHttpUrl(t.url));
+  els.windowCount.textContent = String(saveable.length);
 }
 
 async function connectAndLoad() {
@@ -248,19 +279,20 @@ async function connectAndLoad() {
   try {
     statusResp = await apiFetch("/status");
   } catch {
-    els.stateMessage.textContent =
-      "Cannot reach Evermark. Make sure the desktop app is running.";
+    els.stateMessage.textContent = "Cannot reach Evermark. Make sure the desktop app is running.";
     showOnly("state");
     return;
   }
 
   if (statusResp.status === 401) {
     els.stateMessage.textContent =
-      "Invalid extension token. Click 'Token' in the desktop app and paste it in Settings (⚙).";
+      "Invalid extension token. Copy a fresh token from Evermark and paste it in Settings.";
+    els.btnStateSettings.classList.remove("hidden");
     showOnly("state");
     return;
   }
 
+  els.btnStateSettings.classList.add("hidden");
   const status = await statusResp.json();
   if (status.locked) {
     els.stateMessage.textContent = `Database "${status.name}" is locked. Unlock it in Evermark first.`;
@@ -273,10 +305,12 @@ async function connectAndLoad() {
   buildFolderOptions(meta.folders || []);
   renderTagSuggestions(meta.tags || []);
   await loadTabInfo();
+  await loadTabSelection();
   await lookupCurrentTab();
   await refreshWindowTabCount();
   els.formStatus.classList.add("hidden");
   els.windowPanel.classList.add("hidden");
+  els.btnWindowToggle.setAttribute("aria-expanded", "false");
   els.windowStatus.classList.add("hidden");
   showOnly("form");
   els.inputTitle.focus();
@@ -303,6 +337,27 @@ els.btnSaveSettings.addEventListener("click", async () => {
 });
 
 els.btnRetry.addEventListener("click", connectAndLoad);
+
+els.btnStateSettings.addEventListener("click", () => {
+  els.inputToken.value = currentConfig.token;
+  els.inputPort.value = String(currentConfig.port);
+  showOnly("settings");
+});
+
+els.inputTags.addEventListener("input", syncActiveTagChips);
+
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    if (!els.saveForm.classList.contains("hidden") && !els.btnSave.disabled) {
+      e.preventDefault();
+      els.saveForm.requestSubmit();
+    }
+  } else if (e.key === "Escape" && !els.windowPanel.classList.contains("hidden")) {
+    e.preventDefault();
+    els.windowPanel.classList.add("hidden");
+    els.btnWindowToggle.setAttribute("aria-expanded", "false");
+  }
+});
 
 els.btnRemove.addEventListener("click", async () => {
   if (!editingBookmark) return;
@@ -400,9 +455,21 @@ els.saveForm.addEventListener("submit", async (e) => {
   }
 });
 
+els.btnInsertQuote.addEventListener("click", () => {
+  if (!activeSelection) return;
+  els.inputNotes.value = appendQuoteToNotes(els.inputNotes.value, activeSelection);
+  activeSelection = "";
+  els.btnInsertQuote.classList.add("hidden");
+  els.btnInsertQuote.title = "";
+  els.inputNotes.focus();
+  const end = els.inputNotes.value.length;
+  els.inputNotes.setSelectionRange(end, end);
+});
+
 els.btnWindowToggle.addEventListener("click", () => {
   const willOpen = els.windowPanel.classList.contains("hidden");
   els.windowPanel.classList.toggle("hidden", !willOpen);
+  els.btnWindowToggle.setAttribute("aria-expanded", String(willOpen));
   if (willOpen) {
     els.inputWindowFolder.value = defaultWindowFolderName();
     els.windowStatus.classList.add("hidden");
@@ -412,6 +479,7 @@ els.btnWindowToggle.addEventListener("click", () => {
 
 els.btnWindowCancel.addEventListener("click", () => {
   els.windowPanel.classList.add("hidden");
+  els.btnWindowToggle.setAttribute("aria-expanded", "false");
 });
 
 els.btnWindowSave.addEventListener("click", async () => {
@@ -419,17 +487,12 @@ els.btnWindowSave.addEventListener("click", async () => {
   const tags = parseTags(els.inputWindowTags.value);
   const tabs = await ext.tabs.query({ currentWindow: true });
   const items = tabs
-    .filter((t) => t.url && (t.url.startsWith("http://") || t.url.startsWith("https://")))
-    .map((t) => {
-      const rawIcon = t.favIconUrl || "";
-      const iconUri =
-        rawIcon.startsWith("http://") ||
-        rawIcon.startsWith("https://") ||
-        rawIcon.startsWith("data:image/")
-          ? rawIcon
-          : null;
-      return { title: t.title || "", url: t.url, iconUri };
-    });
+    .filter((t) => isHttpUrl(t.url))
+    .map((t) => ({
+      title: t.title || "",
+      url: t.url,
+      iconUri: sanitizeIconUri(t.favIconUrl || ""),
+    }));
 
   if (items.length === 0) {
     setWindowStatus("No http(s) tabs in this window.");
@@ -460,6 +523,8 @@ els.btnWindowSave.addEventListener("click", async () => {
 });
 
 (async () => {
+  const isMac = /mac/i.test(navigator.platform || navigator.userAgent || "");
+  els.saveKbd.textContent = isMac ? "⌘↵" : "Ctrl↵";
   const stored = await ext.storage.local.get({ token: "", port: DEFAULT_PORT });
   currentConfig = { token: stored.token || "", port: stored.port || DEFAULT_PORT };
   await connectAndLoad();
