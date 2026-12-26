@@ -12,6 +12,7 @@ import {
 import {
   clearFilters,
   clearNavHistory,
+  filterRelatedTo,
   importViaDialog,
   openUrl,
   refreshBookmarks,
@@ -249,6 +250,26 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                   </div>
 
                   <div class="bm-meta">
+                    <Show when={bm.deletedAt == null && bm.linkCount > 0}>
+                      <button
+                        type="button"
+                        class="bm-link-count"
+                        title={`${bm.linkCount} linked ${bm.linkCount === 1 ? "bookmark" : "bookmarks"} · Click to filter`}
+                        aria-label={`${bm.linkCount} linked ${bm.linkCount === 1 ? "bookmark" : "bookmarks"}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void filterRelatedTo(bm);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                          }
+                        }}
+                      >
+                        <Icon id="ic-link" class="ico bm-link-ico" />
+                        <span>{bm.linkCount}</span>
+                      </button>
+                    </Show>
                     <For each={bm.tags.slice(0, 3)}>
                       {(tag) => (
                         <button

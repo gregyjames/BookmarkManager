@@ -429,6 +429,7 @@ fn handle_client(
                 query: q,
                 tags: Vec::new(),
                 domain: None,
+                related_to: None,
             };
             match db::query_bookmarks(conn, &filter) {
                 Ok(mut bookmarks) => {

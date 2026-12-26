@@ -1,6 +1,7 @@
 import type {
   BookmarkFilter,
   BookmarkLinkState,
+  BookmarkNeighborhoodGraph,
   BookmarkRow,
   BridgeInfo,
   CreateBookmarkInput,
@@ -10,6 +11,7 @@ import type {
   LinkedBookmarkRow,
   OverviewData,
   PageMetadata,
+  SuggestedLinkRow,
   UpdateBookmarkInput,
 } from "./types";
 
@@ -44,6 +46,14 @@ export const tauri = {
   removeTag: (bookmarkId: number, tag: string) => invoke<void>("remove_tag", { bookmarkId, tag }),
   getBookmarkLinks: (bookmarkId: number) =>
     invoke<LinkedBookmarkRow[]>("get_bookmark_links", { bookmarkId }),
+  suggestBookmarkLinks: (bookmarkId: number, limit?: number) =>
+    invoke<SuggestedLinkRow[]>("suggest_bookmark_links", { bookmarkId, limit }),
+  getBookmarkNeighborhood: (bookmarkId: number, depth?: number, maxNodes?: number) =>
+    invoke<BookmarkNeighborhoodGraph>("get_bookmark_neighborhood", {
+      bookmarkId,
+      depth,
+      maxNodes,
+    }),
   addBookmarkLink: (bookmarkId: number, targetBookmarkId: number) =>
     invoke<void>("add_bookmark_link", { bookmarkId, targetBookmarkId }),
   removeBookmarkLink: (bookmarkId: number, targetBookmarkId: number) =>

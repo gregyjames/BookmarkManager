@@ -786,6 +786,34 @@ fn get_bookmark_links(
 }
 
 #[tauri::command]
+fn suggest_bookmark_links(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+    limit: Option<usize>,
+) -> Result<Vec<db::SuggestedLinkRow>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::suggest_bookmark_links(session.conn_mut()?, bookmark_id, limit.unwrap_or(4))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_bookmark_neighborhood(
+    state: State<'_, AppState>,
+    bookmark_id: i64,
+    depth: Option<u8>,
+    max_nodes: Option<usize>,
+) -> Result<db::BookmarkNeighborhoodGraph, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::get_bookmark_neighborhood(
+        session.conn_mut()?,
+        bookmark_id,
+        depth.unwrap_or(2),
+        max_nodes.unwrap_or(36),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn add_bookmark_link(
     state: State<'_, AppState>,
     bookmark_id: i64,
@@ -1156,6 +1184,8 @@ pub fn launch_gui(db_path: Option<String>) {
             add_tag,
             remove_tag,
             get_bookmark_links,
+            suggest_bookmark_links,
+            get_bookmark_neighborhood,
             add_bookmark_link,
             remove_bookmark_link,
             search_linkable_bookmarks,

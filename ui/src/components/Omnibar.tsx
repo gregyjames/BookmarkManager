@@ -1,9 +1,11 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import {
   clearFilters,
+  clearRelatedToFilter,
   importViaDialog,
   openCreateMode,
   refreshBookmarks,
+  relatedToTitle,
   reloadAll,
   resetDeleteConfirm,
   scheduleSearchRefresh,
@@ -67,6 +69,13 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
         });
       }
     }
+    if (state.filter.relatedTo != null) {
+      const label = relatedToTitle() ?? `#${state.filter.relatedTo}`;
+      chips.push({
+        label: `related: ${label} ×`,
+        onClick: () => clearRelatedToFilter(),
+      });
+    }
     if (state.filter.domain) {
       chips.push({
         label: `site:${state.filter.domain} ×`,
@@ -75,6 +84,23 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
           void refreshBookmarks();
         },
       });
+    }
+    const queryTokens = state.filter.query.split(/\s+/).filter(Boolean);
+    const linkFilterTokens = ["is:linked", "is:unlinked", "has:broken-links"] as const;
+    for (const token of linkFilterTokens) {
+      if (queryTokens.some((t) => t.toLowerCase() === token)) {
+        chips.push({
+          label: `${token} ×`,
+          onClick: () => {
+            const nextQuery = state.filter.query
+              .split(/\s+/)
+              .filter((t) => t && t.toLowerCase() !== token)
+              .join(" ");
+            setState("filter", "query", nextQuery);
+            void refreshBookmarks();
+          },
+        });
+      }
     }
     for (const tag of state.filter.tags) {
       chips.push({
@@ -99,7 +125,7 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
             ref={props.searchRef}
             id="search-input"
             type="search"
-            placeholder="Filter title, notes, #tag, or site:domain…"
+            placeholder="Filter title, notes, #tag, site:domain, is:linked…"
             autocomplete="off"
             spellcheck={false}
             aria-label="Filter bookmarks"

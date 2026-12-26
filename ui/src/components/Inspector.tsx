@@ -11,11 +11,13 @@ import {
   canGoBack,
   canGoForward,
   copySelectedUrl,
+  filterRelatedTo,
   jumpToBookmark,
   linksRevision,
   loadOverview,
   navigateBack,
   navigateForward,
+  openGraphForBookmark,
   openUrl,
   refreshBookmarks,
   registerInspectorSaveHook,
@@ -29,7 +31,12 @@ import {
   thumbnailCache,
 } from "../store";
 import { tauri } from "../tauri";
-import type { BookmarkLinkState, LinkedBookmarkRow, UpdateBookmarkInput } from "../types";
+import type {
+  BookmarkLinkState,
+  LinkedBookmarkRow,
+  SuggestedLinkRow,
+  UpdateBookmarkInput,
+} from "../types";
 import {
   allFolderPaths,
   domainFromUrl,
@@ -41,7 +48,9 @@ import {
 } from "../utils";
 import { Icon } from "./Icon";
 
-function LinkBookmarkIcon(props: { item: LinkedBookmarkRow }) {
+function LinkBookmarkIcon(props: {
+  item: Pick<LinkedBookmarkRow, "domain" | "title" | "iconId" | "iconUri">;
+}) {
   const [failed, setFailed] = createSignal(false);
   const iconSrc = () => resolveBookmarkIconSrc(props.item, state.dbGeneration);
   createEffect(() => {
@@ -90,8 +99,10 @@ export function Inspector() {
   const [fetchingMeta, setFetchingMeta] = createSignal(false);
   const [fetchingDesc, setFetchingDesc] = createSignal(false);
   const [linkedBookmarks, setLinkedBookmarks] = createSignal<LinkedBookmarkRow[]>([]);
+  const [suggestedLinks, setSuggestedLinks] = createSignal<SuggestedLinkRow[]>([]);
   const [noteLinkStates, setNoteLinkStates] = createSignal<Record<string, BookmarkLinkState>>({});
   let noteLinkStatusSeq = 0;
+  let suggestedLoadSeq = 0;
   const [linkQuery, setLinkQuery] = createSignal("");
   const [linkFocused, setLinkFocused] = createSignal(false);
   const [linkCandidates, setLinkCandidates] = createSignal<LinkedBookmarkRow[]>([]);
@@ -279,6 +290,7 @@ export function Inspector() {
         linkSearchTimer = null;
       }
       setLinkedBookmarks([]);
+      setSuggestedLinks([]);
       setLinkQuery("");
       setLinkCandidates([]);
       setLinkActiveIndex(0);
@@ -292,6 +304,37 @@ export function Inspector() {
     setLinkCandidates([]);
     setLinkActiveIndex(0);
     void loadLinksFor(bm.id);
+  });
+
+  createEffect(() => {
+    const _gen = state.dbGeneration;
+    const _rev = linksRevision();
+    const create = isCreate();
+    const bm = selectedBookmark();
+    if (create || !bm || bm.deletedAt != null) {
+      suggestedLoadSeq += 1;
+      setSuggestedLinks([]);
+      return;
+    }
+    const targetId = bm.id;
+    const reqSession = state.dbSession;
+    const seq = ++suggestedLoadSeq;
+    setSuggestedLinks([]);
+    tauri
+      .suggestBookmarkLinks(targetId, 4)
+      .then((rows) => {
+        if (
+          seq === suggestedLoadSeq &&
+          state.dbSession === reqSession &&
+          state.inspectorMode === "edit" &&
+          selectedBookmark()?.id === targetId
+        ) {
+          setSuggestedLinks(rows);
+        }
+      })
+      .catch(() => {
+        if (seq === suggestedLoadSeq) setSuggestedLinks([]);
+      });
   });
 
   createEffect(() => {
@@ -360,7 +403,7 @@ export function Inspector() {
     }, 120);
   });
 
-  const addLinkTo = async (candidate: LinkedBookmarkRow) => {
+  const addLinkTo = async (candidate: { id: number }) => {
     const bm = selectedBookmark();
     if (!bm || isCreate()) return;
     const bmId = bm.id;
@@ -378,7 +421,8 @@ export function Inspector() {
       setLinkCandidates([]);
       setLinkActiveIndex(0);
       setStatus("Linked bookmark");
-      await loadLinksFor(bmId);
+      bumpLinksRevision();
+      await Promise.all([loadLinksFor(bmId), refreshBookmarks()]);
     } catch (err) {
       setStatus(`Link failed: ${err}`);
     }
@@ -400,6 +444,8 @@ export function Inspector() {
       }
       setLinkedBookmarks((prev) => prev.filter((item) => item.id !== targetId));
       setStatus("Removed link");
+      bumpLinksRevision();
+      await refreshBookmarks();
     } catch (err) {
       setStatus(`Unlink failed: ${err}`);
     }
@@ -1505,19 +1551,47 @@ export function Inspector() {
                   <span class="insp-section-count">{linkedBookmarks().length}</span>
                 </Show>
               </span>
-              <button
-                ref={linkToggleBtnRef}
-                type="button"
-                class="insp-section-action"
-                onClick={() => {
-                  const next = !linkPickerOpen();
-                  setLinkPickerOpen(next);
-                  if (next) setTimeout(() => linkInputRef?.focus(), 0);
-                }}
-              >
-                <Icon id="ic-plus" class="ico ico-sm" />
-                <span>Link</span>
-              </button>
+              <div class="insp-section-actions">
+                <Show when={linkedBookmarks().length > 0}>
+                  <button
+                    type="button"
+                    class="insp-section-icon-btn"
+                    aria-label="Filter list to related bookmarks"
+                    title="Filter list to related"
+                    onClick={() => {
+                      const bm = selectedBookmark();
+                      if (bm) void filterRelatedTo(bm);
+                    }}
+                  >
+                    <Icon id="ic-filter" class="ico ico-sm" />
+                  </button>
+                  <button
+                    type="button"
+                    class="insp-section-icon-btn"
+                    aria-label="View neighborhood graph"
+                    title="Neighborhood graph (G)"
+                    onClick={() => {
+                      const bm = selectedBookmark();
+                      if (bm) openGraphForBookmark(bm.id);
+                    }}
+                  >
+                    <Icon id="ic-graph" class="ico ico-sm" />
+                  </button>
+                </Show>
+                <button
+                  ref={linkToggleBtnRef}
+                  type="button"
+                  class="insp-section-action"
+                  onClick={() => {
+                    const next = !linkPickerOpen();
+                    setLinkPickerOpen(next);
+                    if (next) setTimeout(() => linkInputRef?.focus(), 0);
+                  }}
+                >
+                  <Icon id="ic-plus" class="ico ico-sm" />
+                  <span>Link</span>
+                </button>
+              </div>
             </div>
             <Show when={linkPickerOpen()}>
               <div
@@ -1634,6 +1708,41 @@ export function Inspector() {
                     </div>
                   )}
                 </For>
+              </div>
+            </Show>
+            <Show when={suggestedLinks().length > 0}>
+              <div class="suggested-links">
+                <div class="suggested-links-label">Suggested</div>
+                <div class="linked-bookmarks">
+                  <For each={suggestedLinks()}>
+                    {(sugg) => (
+                      <div class="linked-bookmark-item suggested-link-item">
+                        <button
+                          type="button"
+                          class="linked-bookmark-main"
+                          onClick={() => void jumpToBookmark(sugg.id)}
+                        >
+                          <LinkBookmarkIcon item={sugg} />
+                          <span class="linked-bookmark-text">
+                            <span class="linked-bookmark-title">{sugg.title || sugg.url}</span>
+                            <span class="linked-bookmark-meta">
+                              <span class="suggested-link-reason">{sugg.reason}</span>
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          class="suggested-link-add"
+                          aria-label={`Link ${sugg.title || sugg.url}`}
+                          title="Add link"
+                          onClick={() => void addLinkTo(sugg)}
+                        >
+                          <Icon id="ic-plus" class="ico ico-sm" />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </div>
             </Show>
           </section>
