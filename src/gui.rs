@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::{Emitter, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use zeroize::Zeroizing;
@@ -1068,6 +1070,80 @@ fn prompt_discard_on_flush_error(
         });
 }
 
+fn decode_tray_template_icon() -> Result<(Vec<u8>, u32, u32), String> {
+    let bytes = include_bytes!("../icons/tray-template.png");
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes.as_slice()));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| format!("failed to read tray icon PNG header: {e}"))?;
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader
+        .next_frame(&mut buf)
+        .map_err(|e| format!("failed to decode tray icon PNG frame: {e}"))?;
+    buf.truncate(info.buffer_size());
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return Err(format!(
+            "unexpected tray icon format: {:?} {:?}",
+            info.color_type, info.bit_depth
+        ));
+    }
+    Ok((buf, info.width, info.height))
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn hide_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Show Evermark", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Evermark", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .tooltip("Evermark")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        });
+
+    #[cfg(target_os = "macos")]
+    {
+        let (rgba, width, height) = decode_tray_template_icon()
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let icon = tauri::image::Image::new_owned(rgba, width, height);
+        builder = builder.icon_templated(icon);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(icon) = app.default_window_icon().cloned() {
+            builder = builder.icon(icon);
+        }
+    }
+
+    builder.build(app)?;
+    Ok(())
+}
+
 pub fn launch_gui(db_path: Option<String>) {
     let (path, mode) = match db_path {
         Some(p) => {
@@ -1150,6 +1226,7 @@ pub fn launch_gui(db_path: Option<String>) {
             bridge_token,
         })
         .setup(move |app| {
+            setup_tray(app)?;
             let app_for_flush = app.handle().clone();
             flusher_for_setup.spawn_worker(session_for_setup, move |err| {
                 let _ = app_for_flush.emit("vault-flush-status", err);
@@ -1209,24 +1286,21 @@ pub fn launch_gui(db_path: Option<String>) {
         .expect("error while building Bookmarks application")
         .run(move |app, event| match event {
             tauri::RunEvent::WindowEvent {
+                label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } => {
-                if !allow_exit_without_flush.load(Ordering::SeqCst)
-                    && let Err(err) = flusher_for_exit.flush_now(&session_for_exit, false)
-                {
-                    eprintln!("encrypted vault flush failed on close: {err}");
-                    let seq = flusher_for_exit.record_flush_error();
+                if label == "main" {
                     api.prevent_close();
-                    prompt_discard_on_flush_error(
-                        app,
-                        seq,
-                        &err,
-                        &exit_dialog_open,
-                        &allow_exit_without_flush,
-                        &session_for_exit,
-                    );
+                    hide_main_window(app);
                 }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                show_main_window(app);
             }
             tauri::RunEvent::ExitRequested { api, .. } => {
                 if !allow_exit_without_flush.load(Ordering::SeqCst)
@@ -1235,6 +1309,8 @@ pub fn launch_gui(db_path: Option<String>) {
                     eprintln!("encrypted vault flush failed on exit request: {err}");
                     let seq = flusher_for_exit.record_flush_error();
                     api.prevent_exit();
+                    #[cfg(target_os = "macos")]
+                    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
                     prompt_discard_on_flush_error(
                         app,
                         seq,
@@ -1264,6 +1340,18 @@ pub fn launch_gui(db_path: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_template_icon_decodes_as_44x44_rgba_with_transparency() {
+        let (rgba, width, height) = decode_tray_template_icon().unwrap();
+        assert_eq!(width, 44);
+        assert_eq!(height, 44);
+        assert_eq!(rgba.len(), 44 * 44 * 4);
+        let has_transparent = rgba.chunks_exact(4).any(|px| px[3] == 0);
+        let has_opaque = rgba.chunks_exact(4).any(|px| px[3] > 0);
+        assert!(has_transparent, "tray icon should have transparent pixels");
+        assert!(has_opaque, "tray icon should have opaque pixels");
+    }
 
     #[test]
     fn exit_request_drain_blocks_mutations_and_flushes() {
