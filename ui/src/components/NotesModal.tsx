@@ -172,8 +172,16 @@ export function NotesModal() {
     if (state.filter.query.trim()) {
       try {
         await refreshBookmarks();
+        if (state.dbSession !== reqSession) {
+          setSaving(false);
+          return false;
+        }
         setStatus("Saved notes");
       } catch (err) {
+        if (state.dbSession !== reqSession) {
+          setSaving(false);
+          return false;
+        }
         setStatus(`Saved notes, but refresh failed: ${err}`);
       }
     } else {
@@ -186,15 +194,26 @@ export function NotesModal() {
         }));
       }
       await refreshBookmarks().catch(() => {});
+      if (state.dbSession !== reqSession) {
+        setSaving(false);
+        return false;
+      }
       setStatus("Saved notes");
     }
     bumpLinksRevision();
     setSaving(false);
+    if (value().trim() !== trimmed) {
+      return false;
+    }
     setNotesModalOpen(false);
     return true;
   };
 
   const handlePreviewClick = (e: MouseEvent) => {
+    if (saving()) {
+      e.preventDefault();
+      return;
+    }
     const target = e.target;
     if (target instanceof HTMLInputElement && target.type === "checkbox" && previewRef) {
       const boxes = Array.from(previewRef.querySelectorAll('input[type="checkbox"]'));

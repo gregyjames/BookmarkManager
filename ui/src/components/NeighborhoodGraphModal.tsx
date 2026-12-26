@@ -294,6 +294,7 @@ export function NeighborhoodGraphModal() {
                   type="button"
                   class="btn-link"
                   onClick={() => {
+                    clearSingleClickTimer();
                     const orig = initialCenterId();
                     if (orig != null) setGraphCenterId(orig);
                   }}
