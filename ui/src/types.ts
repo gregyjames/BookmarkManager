@@ -44,6 +44,8 @@ export interface BookmarkRow {
   tags: string[];
 }
 
+export type BookmarkLinkState = "active" | "trashed" | "missing";
+
 export interface LinkedBookmarkRow {
   id: number;
   title: string;
@@ -52,6 +54,9 @@ export interface LinkedBookmarkRow {
   iconId: number | null;
   iconUri: string | null;
   deletedAt: number | null;
+  isManual: boolean;
+  inNote: boolean;
+  mentionedBy: boolean;
 }
 
 export interface OverviewData {

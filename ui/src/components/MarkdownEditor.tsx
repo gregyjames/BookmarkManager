@@ -1,3 +1,10 @@
+import {
+  autocompletion,
+  type CompletionContext,
+  type CompletionResult,
+  closeCompletion,
+  startCompletion,
+} from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -11,12 +18,15 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { createEffect, onCleanup, onMount } from "solid-js";
+import { formatBookmarkMarkdownLink } from "../markdown";
+import type { LinkedBookmarkRow } from "../types";
 
 export interface MarkdownEditorHandle {
   focus: () => void;
   wrap: (before: string, after: string, placeholderText: string) => void;
   prefixLine: (prefix: string, placeholderText: string) => void;
   insertBlock: (snippet: string) => void;
+  insertBookmarkLinkTrigger: () => void;
   setScrollRatio: (ratio: number) => void;
 }
 
@@ -57,6 +67,47 @@ const evermarkEditorTheme = EditorView.theme({
   },
   ".cm-placeholder": {
     color: "var(--muted)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    backgroundColor: "var(--surface-elevated)",
+    border: "1px solid var(--border)",
+    borderRadius: "var(--r-md)",
+    boxShadow: "var(--shadow-md)",
+    padding: "4px",
+    fontFamily: "var(--font-ui)",
+    fontSize: "12.5px",
+    overflow: "hidden",
+  },
+  ".cm-tooltip-autocomplete > ul": {
+    maxHeight: "220px",
+    fontFamily: "var(--font-ui)",
+  },
+  ".cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "10px",
+    padding: "6px 8px",
+    borderRadius: "var(--r-sm)",
+    color: "var(--ink)",
+  },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--accent-wash)",
+    color: "var(--ink)",
+  },
+  ".cm-completionLabel": {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    fontWeight: "500",
+  },
+  ".cm-completionDetail": {
+    marginLeft: "auto",
+    color: "var(--muted)",
+    fontSize: "11px",
+    fontStyle: "normal",
+    whiteSpace: "nowrap",
+    flexShrink: "0",
   },
 });
 
@@ -100,6 +151,7 @@ export function MarkdownEditor(props: {
   onChange: (next: string) => void;
   onSaveAndClose: () => void;
   onScrollRatio?: (ratio: number) => void;
+  searchBookmarks?: (query: string) => Promise<LinkedBookmarkRow[]>;
   handleRef?: (handle: MarkdownEditorHandle) => void;
 }) {
   let hostRef: HTMLDivElement | undefined;
@@ -162,6 +214,17 @@ export function MarkdownEditor(props: {
     view.focus();
   };
 
+  const insertBookmarkLinkTrigger = () => {
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    view.dispatch({
+      changes: { from, to, insert: "[[" },
+      selection: { anchor: from + 2 },
+    });
+    view.focus();
+    startCompletion(view);
+  };
+
   const setScrollRatio = (ratio: number) => {
     if (!view) return;
     const scroller = view.scrollDOM;
@@ -185,6 +248,32 @@ export function MarkdownEditor(props: {
       });
     };
 
+    const bookmarkCompletionSource = async (
+      context: CompletionContext,
+    ): Promise<CompletionResult | null> => {
+      if (!props.searchBookmarks) return null;
+      const match = context.matchBefore(/\[\[[^\]\n]*$/);
+      if (!match) return null;
+      const query = match.text.slice(2).trim();
+      const results = await props.searchBookmarks(query);
+      if (results.length === 0) return null;
+      return {
+        from: match.from,
+        filter: false,
+        options: results.map((bm) => ({
+          label: bm.title || bm.url,
+          detail: bm.domain,
+          apply: (cmView, _completion, from, to) => {
+            const text = formatBookmarkMarkdownLink(bm.title, bm.url, bm.id);
+            cmView.dispatch({
+              changes: { from, to, insert: text },
+              selection: { anchor: from + text.length },
+            });
+          },
+        })),
+      };
+    };
+
     const state = EditorState.create({
       doc: props.value,
       extensions: [
@@ -196,11 +285,18 @@ export function MarkdownEditor(props: {
         EditorView.lineWrapping,
         placeholder("Write Markdown notes…"),
         markdown({ base: markdownLanguage }),
+        autocompletion({
+          override: [bookmarkCompletionSource],
+          activateOnTyping: true,
+          closeOnBlur: true,
+          icons: false,
+        }),
         Prec.highest(
           keymap.of([
             {
               key: "Escape",
-              run: () => {
+              run: (v) => {
+                if (closeCompletion(v)) return true;
                 props.onSaveAndClose();
                 return true;
               },
@@ -252,6 +348,7 @@ export function MarkdownEditor(props: {
       wrap,
       prefixLine,
       insertBlock,
+      insertBookmarkLinkTrigger,
       setScrollRatio,
     });
 

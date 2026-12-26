@@ -1,6 +1,14 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
-import { renderMarkdown, toggleTaskAtIndex } from "../markdown";
 import {
+  extractBookmarkLinkIds,
+  parseBookmarkLinkHref,
+  renderMarkdown,
+  toggleTaskAtIndex,
+  unlinkBookmarkInMarkdown,
+} from "../markdown";
+import {
+  bumpLinksRevision,
+  jumpToBookmark,
   notesModalOpen,
   openUrl,
   refreshBookmarks,
@@ -11,6 +19,7 @@ import {
   state,
 } from "../store";
 import { tauri } from "../tauri";
+import type { BookmarkLinkState } from "../types";
 import { MOD_KEY } from "../utils";
 import { Icon } from "./Icon";
 import { MarkdownEditor, type MarkdownEditorHandle } from "./MarkdownEditor";
@@ -22,10 +31,12 @@ export function NotesModal() {
   let previewRef: HTMLDivElement | undefined;
   let scrollSource: "editor" | "preview" | null = null;
   let scrollUnlockTimer: ReturnType<typeof setTimeout> | null = null;
+  let linkStatusSeq = 0;
 
   const [mode, setMode] = createSignal<NotesViewMode>("split");
   const [value, setValue] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [linkStates, setLinkStates] = createSignal<Record<string, BookmarkLinkState>>({});
 
   const isCreate = () => state.inspectorMode === "create";
   const isOpen = () => notesModalOpen() && (isCreate() || selectedBookmark() != null);
@@ -48,6 +59,7 @@ export function NotesModal() {
   createEffect(() => {
     if (!isOpen()) return;
     const handleModalKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) {
         e.preventDefault();
         e.stopPropagation();
@@ -67,6 +79,30 @@ export function NotesModal() {
     setTimeout(() => {
       if (untrack(mode) !== "preview") editorHandle?.focus();
     }, 0);
+  });
+
+  createEffect(() => {
+    const _gen = state.dbGeneration;
+    const _trash = state.trashCount;
+    const open = isOpen();
+    const ids = extractBookmarkLinkIds(value());
+    if (!open || ids.length === 0) {
+      linkStatusSeq += 1;
+      setLinkStates({});
+      return;
+    }
+    const seq = ++linkStatusSeq;
+    const reqSession = state.dbSession;
+    tauri
+      .getBookmarkLinkStatuses(ids)
+      .then((statuses) => {
+        if (seq === linkStatusSeq && state.dbSession === reqSession) {
+          setLinkStates(statuses);
+        }
+      })
+      .catch(() => {
+        if (seq === linkStatusSeq) setLinkStates({});
+      });
   });
 
   const lockScrollSource = (source: "editor" | "preview") => {
@@ -94,22 +130,22 @@ export function NotesModal() {
     editorHandle?.setScrollRatio(previewRef.scrollTop / max);
   };
 
-  const saveAndClose = async () => {
-    if (saving()) return;
+  const saveAndClose = async (): Promise<boolean> => {
+    if (saving()) return false;
     const trimmed = value().trim();
     if (isCreate()) {
       setState("draft", "notes", trimmed);
       setNotesModalOpen(false);
-      return;
+      return true;
     }
     const bm = selectedBookmark();
     if (!bm) {
       setNotesModalOpen(false);
-      return;
+      return false;
     }
     if (trimmed === bm.notes) {
       setNotesModalOpen(false);
-      return;
+      return true;
     }
     const reqSession = state.dbSession;
     const targetId = bm.id;
@@ -124,13 +160,13 @@ export function NotesModal() {
     } catch (err) {
       setStatus(`Failed to save notes: ${err}`);
       setSaving(false);
-      return;
+      return false;
     }
 
     if (state.dbSession !== reqSession) {
       setSaving(false);
       setNotesModalOpen(false);
-      return;
+      return false;
     }
 
     if (state.filter.query.trim()) {
@@ -151,8 +187,10 @@ export function NotesModal() {
       }
       setStatus("Saved notes");
     }
+    bumpLinksRevision();
     setSaving(false);
     setNotesModalOpen(false);
+    return true;
   };
 
   const handlePreviewClick = (e: MouseEvent) => {
@@ -169,6 +207,32 @@ export function NotesModal() {
     if (!anchor) return;
     const href = anchor.getAttribute("href");
     e.preventDefault();
+    const bmId = parseBookmarkLinkHref(href);
+    if (bmId != null) {
+      const linkState = linkStates()[String(bmId)];
+      if (linkState === "trashed") {
+        setStatus("Linked bookmark is in Trash — restore it to open");
+        return;
+      }
+      if (linkState === "missing") {
+        const next = unlinkBookmarkInMarkdown(value(), bmId);
+        if (next !== value()) {
+          setValue(next);
+          setStatus("Removed dead link from note");
+        } else {
+          setStatus("Linked bookmark was permanently deleted");
+        }
+        return;
+      }
+      const reqSession = state.dbSession;
+      void (async () => {
+        const saved = await saveAndClose();
+        if (saved && state.dbSession === reqSession) {
+          await jumpToBookmark(bmId);
+        }
+      })();
+      return;
+    }
     if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
       void openUrl(href);
     }
@@ -341,6 +405,15 @@ export function NotesModal() {
                 <button
                   type="button"
                   class="notes-tool-btn"
+                  aria-label="Link bookmark"
+                  title="Link bookmark ([[)"
+                  onClick={() => editorHandle?.insertBookmarkLinkTrigger()}
+                >
+                  <Icon id="ic-bookmark" class="ico ico-sm" />
+                </button>
+                <button
+                  type="button"
+                  class="notes-tool-btn"
                   aria-label="Horizontal rule"
                   title="Horizontal rule"
                   onClick={() => editorHandle?.insertBlock("\n---\n")}
@@ -357,6 +430,13 @@ export function NotesModal() {
                   onChange={setValue}
                   onSaveAndClose={() => void saveAndClose()}
                   onScrollRatio={handleEditorScrollRatio}
+                  searchBookmarks={(q) =>
+                    tauri.searchNoteLinkBookmarks(
+                      isCreate() ? null : (selectedBookmark()?.id ?? null),
+                      q,
+                      8,
+                    )
+                  }
                   handleRef={(handle) => {
                     editorHandle = handle;
                   }}
@@ -372,7 +452,10 @@ export function NotesModal() {
                   onClick={handlePreviewClick}
                   innerHTML={
                     value().trim()
-                      ? renderMarkdown(value(), { interactiveTasks: true })
+                      ? renderMarkdown(value(), {
+                          interactiveTasks: true,
+                          linkStates: linkStates(),
+                        })
                       : '<p class="notes-preview-empty">Nothing to preview yet.</p>'
                   }
                 />

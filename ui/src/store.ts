@@ -111,6 +111,11 @@ export const [authMode, setAuthMode] = createSignal<AuthMode | null>(null);
 export const [authDescOverride, setAuthDescOverride] = createSignal<string | null>(null);
 export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
 export const [notesModalOpen, setNotesModalOpen] = createSignal(false);
+export const [linksRevision, setLinksRevision] = createSignal(0);
+
+export function bumpLinksRevision(): void {
+  setLinksRevision((n) => n + 1);
+}
 export const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
 export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
