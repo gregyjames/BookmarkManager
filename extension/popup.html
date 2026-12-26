@@ -10,45 +10,111 @@
     <div class="popup">
       <header class="header">
         <div class="header-left">
+          <svg
+            class="brand-ico"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 2.5h8a1 1 0 0 1 1 1V13.5l-5-3-5 3V3.5a1 1 0 0 1 1-1Z" />
+          </svg>
           <span id="popup-heading" class="heading">SAVE BOOKMARK</span>
           <span id="saved-badge" class="saved-badge hidden">SAVED</span>
         </div>
-        <button id="btn-settings" class="icon-btn" type="button" title="Bridge settings" aria-label="Bridge settings">
-          ⚙
+        <button
+          id="btn-settings"
+          class="icon-btn"
+          type="button"
+          title="Bridge settings"
+          aria-label="Bridge settings"
+        >
+          <svg
+            class="ico"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="8" cy="8" r="2.2" />
+            <path
+              d="M13.2 9.9a1.1 1.1 0 0 0 .22 1.21l.04.04a1.33 1.33 0 1 1-1.88 1.88l-.04-.04a1.1 1.1 0 0 0-1.21-.22 1.1 1.1 0 0 0-.67 1.01v.11a1.33 1.33 0 1 1-2.66 0v-.06a1.1 1.1 0 0 0-.72-1.01 1.1 1.1 0 0 0-1.21.22l-.04.04a1.33 1.33 0 1 1-1.88-1.88l.04-.04a1.1 1.1 0 0 0 .22-1.21 1.1 1.1 0 0 0-1.01-.67h-.11a1.33 1.33 0 1 1 0-2.66h.06a1.1 1.1 0 0 0 1.01-.72 1.1 1.1 0 0 0-.22-1.21l-.04-.04a1.33 1.33 0 1 1 1.88-1.88l.04.04a1.1 1.1 0 0 0 1.21.22h.05a1.1 1.1 0 0 0 .67-1.01v-.11a1.33 1.33 0 1 1 2.66 0v.06a1.1 1.1 0 0 0 .67 1.01 1.1 1.1 0 0 0 1.21-.22l.04-.04a1.33 1.33 0 1 1 1.88 1.88l-.04.04a1.1 1.1 0 0 0-.22 1.21v.05a1.1 1.1 0 0 0 1.01.67h.11a1.33 1.33 0 1 1 0 2.66h-.06a1.1 1.1 0 0 0-1.01.67Z"
+            />
+          </svg>
         </button>
       </header>
+
+      <section id="loading-panel" class="panel skeleton-panel" aria-busy="true">
+        <div class="skel-row">
+          <div class="skel skel-icon"></div>
+          <div class="skel skel-input"></div>
+        </div>
+        <div class="skel skel-label"></div>
+        <div class="skel skel-input"></div>
+        <div class="skel skel-label"></div>
+        <div class="skel skel-input"></div>
+        <div class="skel skel-label"></div>
+        <div class="skel skel-textarea"></div>
+      </section>
 
       <section id="settings-panel" class="panel hidden">
         <label class="field">
           <span class="label">EXTENSION TOKEN</span>
-          <input id="input-token" type="password" placeholder="Paste token from app" autocomplete="off" />
+          <input
+            id="input-token"
+            type="password"
+            placeholder="Paste token from app"
+            autocomplete="off"
+          />
         </label>
         <label class="field">
           <span class="label">PORT</span>
           <input id="input-port" type="number" value="47821" min="1" max="65535" />
         </label>
         <div class="row-end">
-          <button id="btn-save-settings" class="btn btn-primary" type="button">Save &amp; connect</button>
+          <button id="btn-save-settings" class="btn btn-primary" type="button">
+            Save &amp; connect
+          </button>
         </div>
       </section>
 
       <section id="state-panel" class="panel hidden">
-        <p id="state-message" class="state-message"></p>
+        <div class="state-header">
+          <span class="state-dot" aria-hidden="true"></span>
+          <p id="state-message" class="state-message"></p>
+        </div>
         <div class="row-end">
           <button id="btn-retry" class="btn btn-ghost" type="button">Retry</button>
+          <button id="btn-state-settings" class="btn btn-primary hidden" type="button">
+            Open Settings
+          </button>
         </div>
       </section>
 
       <form id="save-form" class="panel hidden">
         <div class="identity">
-          <img id="tab-icon" class="favicon hidden" alt="" />
-          <span id="tab-mono" class="monogram">•</span>
-          <input id="input-title" class="title-input" type="text" placeholder="Title" aria-label="Title" />
+          <div class="icon-well">
+            <img id="tab-icon" class="favicon hidden" alt="" />
+            <span id="tab-mono" class="monogram">•</span>
+          </div>
+          <input
+            id="input-title"
+            class="title-input"
+            type="text"
+            placeholder="Title"
+            aria-label="Title"
+          />
         </div>
 
         <label class="field">
           <span class="label">URL</span>
-          <input id="input-url" class="mono" type="url" required />
+          <input id="input-url" class="mono input-quiet" type="url" required />
         </label>
 
         <label class="field">
@@ -58,7 +124,13 @@
 
         <label class="field">
           <span class="label">TAGS</span>
-          <input id="input-tags" class="mono" type="text" placeholder="rust, docs, video" autocomplete="off" />
+          <input
+            id="input-tags"
+            class="mono"
+            type="text"
+            placeholder="rust, docs, video"
+            autocomplete="off"
+          />
         </label>
         <div id="tag-suggestions" class="tag-suggestions"></div>
 
@@ -69,30 +141,68 @@
               + Quote selection
             </button>
           </div>
-          <textarea id="input-notes" rows="3" placeholder="Add notes (Markdown supported)…"></textarea>
+          <textarea
+            id="input-notes"
+            rows="3"
+            placeholder="Add notes (Markdown supported)…"
+          ></textarea>
         </div>
 
         <div id="form-status" class="form-status hidden"></div>
 
         <div class="row-between">
           <button id="btn-remove" class="btn btn-danger hidden" type="button">Remove</button>
-          <button id="btn-save" class="btn btn-primary" type="submit">Save bookmark</button>
+          <button id="btn-save" class="btn btn-primary" type="submit">
+            <span id="btn-save-label">Save bookmark</span>
+            <kbd id="save-kbd" class="kbd">⌘↵</kbd>
+          </button>
         </div>
 
         <div class="divider"></div>
 
-        <button id="btn-window-toggle" class="btn btn-ghost btn-full" type="button">
-          Save all tabs in window…
+        <button
+          id="btn-window-toggle"
+          class="window-trigger"
+          type="button"
+          aria-expanded="false"
+        >
+          <span class="window-trigger-left">
+            <span>Save window tabs</span>
+            <span id="window-count" class="count-pill">0</span>
+          </span>
+          <svg
+            class="chevron"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 6l4 4 4-4" />
+          </svg>
         </button>
 
         <div id="window-panel" class="window-panel hidden">
           <label class="field">
             <span class="label">FOLDER NAME</span>
-            <input id="input-window-folder" type="text" placeholder="Window — YYYY-MM-DD HH:MM" autocomplete="off" />
+            <input
+              id="input-window-folder"
+              type="text"
+              placeholder="Window — YYYY-MM-DD HH:MM"
+              autocomplete="off"
+            />
           </label>
           <label class="field">
             <span class="label">TAGS (OPTIONAL)</span>
-            <input id="input-window-tags" class="mono" type="text" placeholder="session, research" autocomplete="off" />
+            <input
+              id="input-window-tags"
+              class="mono"
+              type="text"
+              placeholder="session, research"
+              autocomplete="off"
+            />
           </label>
           <div id="window-status" class="form-status hidden"></div>
           <div class="row-end">
