@@ -11,6 +11,7 @@ import {
 } from "solid-js";
 import {
   clearFilters,
+  clearNavHistory,
   importViaDialog,
   openUrl,
   refreshBookmarks,
@@ -229,7 +230,10 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                     if (state.selectedIndex === idx && state.inspectorMode === "edit") {
                       setState("inspectorMode", "closed");
                     } else {
-                      if (state.selectedIndex !== idx) resetDeleteConfirm();
+                      if (state.selectedIndex !== idx) {
+                        resetDeleteConfirm();
+                        clearNavHistory();
+                      }
                       setState({ selectedIndex: idx, inspectorMode: "edit" });
                     }
                     setState({ iconPopoverOpen: false, coverPopoverOpen: false });

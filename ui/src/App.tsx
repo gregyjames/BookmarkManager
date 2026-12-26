@@ -4,6 +4,7 @@ import { BookmarkList } from "./components/BookmarkList";
 import { Inspector } from "./components/Inspector";
 import { NotesModal } from "./components/NotesModal";
 import { Omnibar } from "./components/Omnibar";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Sidebar } from "./components/Sidebar";
 import { SvgSprite } from "./components/SvgSprite";
 import { WelcomeOverlay } from "./components/WelcomeOverlay";
@@ -14,6 +15,7 @@ import {
   authMode,
   autoLockMinutes,
   clearFilters,
+  clearNavHistory,
   copySelectedUrl,
   dbInfo,
   dropOverlayOpen,
@@ -32,8 +34,10 @@ import {
   scrollSelectedSeq,
   selectedBookmark,
   setDropOverlayOpen,
+  setShortcutsModalOpen,
   setState,
   setStatus,
+  shortcutsModalOpen,
   showImportSummary,
   state,
   themeMode,
@@ -95,6 +99,13 @@ export function App() {
         }
       }
       if (isNotesModalVisible()) return;
+      if (shortcutsModalOpen()) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setShortcutsModalOpen(false);
+        }
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchInputRef?.focus();
@@ -123,16 +134,23 @@ export function App() {
         }
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        if (e.key === "[" || e.code === "BracketLeft") {
+          e.preventDefault();
+          void navigateBack();
+          return;
+        }
+        if (e.key === "]" || e.code === "BracketRight") {
+          e.preventDefault();
+          void navigateForward();
+          return;
+        }
+      }
       if (inInput) return;
 
-      if ((e.metaKey || e.ctrlKey) && e.key === "[") {
+      if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !authMode() && !welcomeOpen()) {
         e.preventDefault();
-        void navigateBack();
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "]") {
-        e.preventDefault();
-        void navigateForward();
+        setShortcutsModalOpen(true);
         return;
       }
 
@@ -151,6 +169,7 @@ export function App() {
         if (state.bookmarks.length > 0) {
           resetDeleteConfirm();
           const next = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
+          if (next !== state.selectedIndex) clearNavHistory();
           setState("selectedIndex", next);
           scrollRowIntoView(next);
         }
@@ -159,6 +178,7 @@ export function App() {
         if (state.bookmarks.length > 0) {
           resetDeleteConfirm();
           const next = Math.max(state.selectedIndex - 1, 0);
+          if (next !== state.selectedIndex) clearNavHistory();
           setState("selectedIndex", next);
           scrollRowIntoView(next);
         }
@@ -324,6 +344,7 @@ export function App() {
         <AuthOverlay />
       </Show>
       <NotesModal />
+      <ShortcutsModal />
     </>
   );
 }

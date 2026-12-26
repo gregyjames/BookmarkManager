@@ -97,6 +97,27 @@ export function SvgSprite() {
         <path d="M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.12-2.12a2.5 2.5 0 0 0-3.54-3.54L7.75 4.7" />
         <path d="M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.59 8.87a2.5 2.5 0 0 0 3.54 3.54l1.12-1.11" />
       </symbol>
+      <symbol id="ic-more" viewBox="0 0 16 16">
+        <circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none" />
+        <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+        <circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="ic-refresh" viewBox="0 0 16 16">
+        <path d="M12.5 8a4.5 4.5 0 1 1-1.32-3.18L13 6.5M13 3.5v3h-3" />
+      </symbol>
+      <symbol id="ic-image" viewBox="0 0 16 16">
+        <rect x="2.25" y="3" width="11.5" height="10" rx="1.5" />
+        <circle cx="5.75" cy="6.25" r="1" />
+        <path d="M13.5 10.5 10.25 7.5 4.5 13" />
+      </symbol>
+      <symbol id="ic-expand" viewBox="0 0 16 16">
+        <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+      </symbol>
+      <symbol id="ic-help" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" />
+        <path d="M6.4 6.2a1.7 1.7 0 0 1 3.25.65c0 1.05-1.45 1.3-1.45 2.15" />
+        <circle cx="8" cy="11.25" r="0.5" fill="currentColor" stroke="none" />
+      </symbol>
     </svg>
   );
 }

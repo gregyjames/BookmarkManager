@@ -16,6 +16,7 @@ import type {
   TagCount,
   ThemeMode,
 } from "./types";
+import { MOD_KEY } from "./utils";
 
 const SEARCH_DEBOUNCE_MS = 100;
 const AUTO_LOCK_KEY = "bookmarks.autoLockMinutes";
@@ -110,6 +111,7 @@ export const [authMode, setAuthMode] = createSignal<AuthMode | null>(null);
 export const [authDescOverride, setAuthDescOverride] = createSignal<string | null>(null);
 export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
 export const [notesModalOpen, setNotesModalOpen] = createSignal(false);
+export const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
 export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   (() => {
@@ -148,6 +150,16 @@ let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshSeq = 0;
 let overviewSeq = 0;
 let navJumpSeq = 0;
+let pendingInspectorSaveHook: (() => Promise<boolean>) | null = null;
+
+export function registerInspectorSaveHook(hook: (() => Promise<boolean>) | null): void {
+  pendingInspectorSaveHook = hook;
+}
+
+export async function flushPendingInspectorEdits(): Promise<boolean> {
+  if (!pendingInspectorSaveHook) return true;
+  return pendingInspectorSaveHook();
+}
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivityAt = Date.now();
 let isLocking = false;
@@ -310,6 +322,7 @@ export async function reloadAll(): Promise<void> {
 }
 
 export function toggleTagFilter(tag: string): void {
+  clearNavHistory();
   const idx = state.filter.tags.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
   if (idx >= 0) {
     setState("filter", "tags", (tags) => tags.filter((_, i) => i !== idx));
@@ -320,15 +333,18 @@ export function toggleTagFilter(tag: string): void {
 }
 
 export function setCollectionFilter(col: CollectionFilter): void {
+  clearNavHistory();
   setState("filter", "collection", reconcile(col));
 }
 
 export function clearFilters(): void {
+  clearNavHistory();
   setState("filter", reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }));
   void refreshBookmarks();
 }
 
 export function openCreateMode(): void {
+  clearNavHistory();
   const defaultFolderId =
     state.filter.collection.type === "folder" ? state.filter.collection.value : null;
   setState({
@@ -441,15 +457,22 @@ export async function jumpToBookmark(
     resetDeleteConfirm();
     setScrollSelectedSeq((s) => s + 1);
   });
+  if (options?.recordHistory !== false && fromId != null) {
+    setStatus(`Opened linked bookmark · ${MOD_KEY}[ to go back`);
+  }
   return "ok";
 }
 
 export async function navigateBack(): Promise<void> {
+  if (navBackStack().length === 0) return;
+  const reqSession = state.dbSession;
+  const currentId = selectedBookmark()?.id ?? null;
+  const navSeq = ++navJumpSeq;
+  if (!(await flushPendingInspectorEdits())) return;
+  if (navJumpSeq !== navSeq || state.dbSession !== reqSession) return;
   const back = navBackStack();
   if (back.length === 0) return;
   const targetId = back[back.length - 1];
-  const currentId = selectedBookmark()?.id ?? null;
-  const reqSession = state.dbSession;
   const result = await jumpToBookmark(targetId, { recordHistory: false });
   if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavBackStack((prev) =>
@@ -461,11 +484,15 @@ export async function navigateBack(): Promise<void> {
 }
 
 export async function navigateForward(): Promise<void> {
+  if (navForwardStack().length === 0) return;
+  const reqSession = state.dbSession;
+  const currentId = selectedBookmark()?.id ?? null;
+  const navSeq = ++navJumpSeq;
+  if (!(await flushPendingInspectorEdits())) return;
+  if (navJumpSeq !== navSeq || state.dbSession !== reqSession) return;
   const fwd = navForwardStack();
   if (fwd.length === 0) return;
   const targetId = fwd[fwd.length - 1];
-  const currentId = selectedBookmark()?.id ?? null;
-  const reqSession = state.dbSession;
   const result = await jumpToBookmark(targetId, { recordHistory: false });
   if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavForwardStack((prev) =>
@@ -483,6 +510,7 @@ export function clearUiForLock(): void {
   clearThumbnailCache();
   clearNavHistory();
   setNotesModalOpen(false);
+  setShortcutsModalOpen(false);
   setState("dbSession", (s) => s + 1);
   setState({
     totalCount: 0,
