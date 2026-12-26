@@ -1,9 +1,7 @@
-import { createEffect, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { AuthOverlay } from "./components/AuthOverlay";
 import { BookmarkList } from "./components/BookmarkList";
 import { Inspector } from "./components/Inspector";
-import { NeighborhoodGraphModal } from "./components/NeighborhoodGraphModal";
-import { NotesModal } from "./components/NotesModal";
 import { Omnibar } from "./components/Omnibar";
 import { SettingsModal } from "./components/SettingsModal";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -53,6 +51,15 @@ import {
 import { syncSylvaBackdrop } from "./sylva";
 import { listenBookmarksChanged, listenVaultFlushStatus, listenVaultLocked, tauri } from "./tauri";
 import { computeScrollTopForIndex, IS_MAC, isFileDrag } from "./utils";
+
+const NotesModal = lazy(() =>
+  import("./components/NotesModal").then((m) => ({ default: m.NotesModal })),
+);
+const NeighborhoodGraphModal = lazy(() =>
+  import("./components/NeighborhoodGraphModal").then((m) => ({
+    default: m.NeighborhoodGraphModal,
+  })),
+);
 
 function applyPlatformAdjustments(): void {
   document.documentElement.dataset.platform = IS_MAC ? "macos" : "other";
@@ -369,8 +376,16 @@ export function App() {
       <Show when={authMode()}>
         <AuthOverlay />
       </Show>
-      <NotesModal />
-      <NeighborhoodGraphModal />
+      <Show when={isNotesModalVisible()}>
+        <Suspense>
+          <NotesModal />
+        </Suspense>
+      </Show>
+      <Show when={graphModalOpen()}>
+        <Suspense>
+          <NeighborhoodGraphModal />
+        </Suspense>
+      </Show>
       <SettingsModal />
       <ShortcutsModal />
     </>
