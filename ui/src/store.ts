@@ -310,6 +310,7 @@ export async function reloadAll(): Promise<void> {
 }
 
 export function toggleTagFilter(tag: string): void {
+  clearNavHistory();
   const idx = state.filter.tags.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
   if (idx >= 0) {
     setState("filter", "tags", (tags) => tags.filter((_, i) => i !== idx));
@@ -320,15 +321,18 @@ export function toggleTagFilter(tag: string): void {
 }
 
 export function setCollectionFilter(col: CollectionFilter): void {
+  clearNavHistory();
   setState("filter", "collection", reconcile(col));
 }
 
 export function clearFilters(): void {
+  clearNavHistory();
   setState("filter", reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }));
   void refreshBookmarks();
 }
 
 export function openCreateMode(): void {
+  clearNavHistory();
   const defaultFolderId =
     state.filter.collection.type === "folder" ? state.filter.collection.value : null;
   setState({

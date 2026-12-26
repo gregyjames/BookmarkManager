@@ -14,6 +14,7 @@ import {
   authMode,
   autoLockMinutes,
   clearFilters,
+  clearNavHistory,
   copySelectedUrl,
   dbInfo,
   dropOverlayOpen,
@@ -123,18 +124,19 @@ export function App() {
         }
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        if (e.key === "[" || e.code === "BracketLeft") {
+          e.preventDefault();
+          void navigateBack();
+          return;
+        }
+        if (e.key === "]" || e.code === "BracketRight") {
+          e.preventDefault();
+          void navigateForward();
+          return;
+        }
+      }
       if (inInput) return;
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "[") {
-        e.preventDefault();
-        void navigateBack();
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "]") {
-        e.preventDefault();
-        void navigateForward();
-        return;
-      }
 
       const scrollRowIntoView = (index: number) => {
         if (!listContainerRef) return;
@@ -151,6 +153,7 @@ export function App() {
         if (state.bookmarks.length > 0) {
           resetDeleteConfirm();
           const next = Math.min(state.selectedIndex + 1, state.bookmarks.length - 1);
+          if (next !== state.selectedIndex) clearNavHistory();
           setState("selectedIndex", next);
           scrollRowIntoView(next);
         }
@@ -159,6 +162,7 @@ export function App() {
         if (state.bookmarks.length > 0) {
           resetDeleteConfirm();
           const next = Math.max(state.selectedIndex - 1, 0);
+          if (next !== state.selectedIndex) clearNavHistory();
           setState("selectedIndex", next);
           scrollRowIntoView(next);
         }
