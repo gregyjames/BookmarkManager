@@ -1,7 +1,11 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const VALID_THEMES: &[&str] = &["system", "light", "dark"];
 const VALID_AUTO_LOCK_MINUTES: &[u64] = &[0, 5, 15, 30, 60];
@@ -51,6 +55,13 @@ pub(crate) fn load_from_path(path: &Path) -> AppSettings {
         .unwrap_or_default()
 }
 
+pub(crate) fn load_existing_from_path(path: &Path) -> Option<AppSettings> {
+    if !path.exists() {
+        return None;
+    }
+    Some(load_from_path(path))
+}
+
 pub(crate) fn save_to_path(path: &Path, settings: &AppSettings) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -59,19 +70,28 @@ pub(crate) fn save_to_path(path: &Path, settings: &AppSettings) -> Result<(), St
     }
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("failed to serialize settings: {e}"))?;
-    let tmp_path = path.with_extension("json.tmp");
-    fs::write(&tmp_path, json).map_err(|e| format!("failed to write temp settings: {e}"))?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("settings.json");
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), seq));
+    let write_res = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .and_then(|mut file| {
+            file.write_all(json.as_bytes())?;
+            file.sync_all()
+        });
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("failed to write temp settings: {err}"));
+    }
     if let Err(rename_err) = fs::rename(&tmp_path, path) {
-        if path.exists() {
-            let _ = fs::remove_file(path);
-            fs::rename(&tmp_path, path).map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                format!("failed to replace settings file: {e}")
-            })?;
-        } else {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("failed to save settings file: {rename_err}"));
-        }
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("failed to save settings file: {rename_err}"));
     }
     Ok(())
 }
@@ -147,5 +167,26 @@ mod tests {
         let normalized = invalid.normalize();
         assert_eq!(normalized.theme, "system");
         assert_eq!(normalized.auto_lock_minutes, 15);
+    }
+
+    #[test]
+    fn load_existing_from_path_distinguishes_missing_and_saved_file() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "evermark_settings_existing_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        let path = base_dir.join("settings.json");
+
+        assert!(load_existing_from_path(&path).is_none());
+        let custom = AppSettings {
+            theme: "dark".to_string(),
+            auto_lock_minutes: 5,
+            ..AppSettings::default()
+        };
+        save_to_path(&path, &custom).unwrap();
+        assert_eq!(load_existing_from_path(&path), Some(custom));
+
+        let _ = fs::remove_dir_all(&base_dir);
     }
 }
