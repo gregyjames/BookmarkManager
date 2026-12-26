@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -177,36 +177,57 @@ fn unix_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[derive(Clone, Copy)]
+struct AutoLockSnapshot {
+    minutes: u64,
+    last_activity_ms: u64,
+    last_unlock_ms: u64,
+    unlock_gen: u64,
+}
+
 struct AutoLockState {
-    minutes: AtomicU64,
-    last_activity_ms: AtomicU64,
+    config: Mutex<AutoLockSnapshot>,
     stop: AtomicBool,
 }
 
 impl AutoLockState {
     fn new(default_minutes: u64) -> Self {
         Self {
-            minutes: AtomicU64::new(default_minutes),
-            last_activity_ms: AtomicU64::new(unix_now_ms()),
+            config: Mutex::new(AutoLockSnapshot {
+                minutes: default_minutes,
+                last_activity_ms: unix_now_ms(),
+                last_unlock_ms: 0,
+                unlock_gen: 0,
+            }),
             stop: AtomicBool::new(false),
         }
     }
 
     fn set_minutes(&self, minutes: u64) {
-        self.minutes.store(minutes, Ordering::SeqCst);
-        self.record_activity();
-    }
-
-    fn minutes(&self) -> u64 {
-        self.minutes.load(Ordering::SeqCst)
+        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        guard.minutes = minutes;
+        guard.last_activity_ms = unix_now_ms();
     }
 
     fn record_activity(&self) {
-        self.last_activity_ms.store(unix_now_ms(), Ordering::SeqCst);
+        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        guard.last_activity_ms = unix_now_ms();
     }
 
-    fn last_activity_ms(&self) -> u64 {
-        self.last_activity_ms.load(Ordering::SeqCst)
+    fn record_unlock(&self) {
+        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        let now = unix_now_ms();
+        guard.last_activity_ms = now;
+        guard.last_unlock_ms = now;
+        guard.unlock_gen = guard.unlock_gen.wrapping_add(1);
+    }
+
+    fn snapshot(&self) -> AutoLockSnapshot {
+        *self.config.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn unlock_gen(&self) -> u64 {
+        self.snapshot().unlock_gen
     }
 
     fn stop(&self) {
@@ -221,16 +242,15 @@ impl AutoLockState {
 fn evaluate_auto_lock(
     now_ms: u64,
     last_tick_ms: u64,
-    last_activity_ms: u64,
-    auto_lock_minutes: u64,
+    snapshot: AutoLockSnapshot,
 ) -> Option<&'static str> {
-    if auto_lock_minutes == 0 {
+    if snapshot.minutes == 0 {
         return None;
     }
-    if now_ms.saturating_sub(last_tick_ms) > 30_000 {
+    if now_ms.saturating_sub(last_tick_ms) > 30_000 && snapshot.last_unlock_ms <= last_tick_ms {
         return Some("Locked after system sleep.");
     }
-    if now_ms.saturating_sub(last_activity_ms) >= auto_lock_minutes.saturating_mul(60_000) {
+    if now_ms.saturating_sub(snapshot.last_activity_ms) >= snapshot.minutes.saturating_mul(60_000) {
         return Some("Locked due to inactivity.");
     }
     None
@@ -239,8 +259,14 @@ fn evaluate_auto_lock(
 fn lock_session_if_unlocked(
     session: &Arc<Mutex<DbSession>>,
     flusher: &FlushCoordinator,
+    expected_unlock: Option<(&AutoLockState, u64)>,
 ) -> Result<(DbInfo, bool), String> {
     flusher.with_io_and_session(session, |io_guard, session| {
+        if let Some((auto_lock, expected_gen)) = expected_unlock
+            && auto_lock.unlock_gen() != expected_gen
+        {
+            return Ok((session.info(), false));
+        }
         let was_unlocked = matches!(session.mode, DbMode::EncryptedUnlocked { .. });
         if was_unlocked {
             FlushCoordinator::flush_locked(io_guard, session)?;
@@ -275,12 +301,8 @@ fn spawn_auto_lock_worker(
                     break;
                 }
                 let now_ms = unix_now_ms();
-                let reason = evaluate_auto_lock(
-                    now_ms,
-                    last_tick_ms,
-                    auto_lock.last_activity_ms(),
-                    auto_lock.minutes(),
-                );
+                let snapshot = auto_lock.snapshot();
+                let reason = evaluate_auto_lock(now_ms, last_tick_ms, snapshot);
                 last_tick_ms = now_ms;
                 let Some(reason) = reason else {
                     continue;
@@ -292,7 +314,11 @@ fn spawn_auto_lock_worker(
                 if !is_unlocked {
                     continue;
                 }
-                match lock_session_if_unlocked(&session, &flusher) {
+                match lock_session_if_unlocked(
+                    &session,
+                    &flusher,
+                    Some((auto_lock.as_ref(), snapshot.unlock_gen)),
+                ) {
                     Ok((info, true)) => {
                         let _ = app.emit(
                             "vault-locked",
@@ -518,13 +544,13 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
     if dirty {
         session.schedule_flush_if_encrypted();
     }
-    state.auto_lock.record_activity();
+    state.auto_lock.record_unlock();
     Ok(session.info())
 }
 
 #[tauri::command]
 fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
-    lock_session_if_unlocked(&state.session, &state.flusher).map(|(info, _)| info)
+    lock_session_if_unlocked(&state.session, &state.flusher, None).map(|(info, _)| info)
 }
 
 #[tauri::command]
@@ -583,7 +609,7 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
             };
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
-            state.auto_lock.record_activity();
+            state.auto_lock.record_unlock();
             Ok(session.info())
         })
 }
@@ -625,7 +651,7 @@ fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
             session.mode = DbMode::Plain { conn };
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
-            state.auto_lock.record_activity();
+            state.auto_lock.record_unlock();
             Ok(session.info())
         })
 }
@@ -683,7 +709,7 @@ fn change_passphrase(
             }
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
-            state.auto_lock.record_activity();
+            state.auto_lock.record_unlock();
             Ok(session.info())
         })
 }
@@ -1514,15 +1540,53 @@ mod tests {
 
     #[test]
     fn evaluate_auto_lock_handles_disabled_active_inactivity_and_sleep() {
-        assert_eq!(evaluate_auto_lock(1_000_000, 995_000, 0, 0), None);
-        assert_eq!(evaluate_auto_lock(100_000, 95_000, 50_000, 15), None);
+        let disabled = AutoLockSnapshot {
+            minutes: 0,
+            last_activity_ms: 0,
+            last_unlock_ms: 0,
+            unlock_gen: 0,
+        };
+        assert_eq!(evaluate_auto_lock(1_000_000, 995_000, disabled), None);
+
+        let active = AutoLockSnapshot {
+            minutes: 15,
+            last_activity_ms: 50_000,
+            last_unlock_ms: 0,
+            unlock_gen: 0,
+        };
+        assert_eq!(evaluate_auto_lock(100_000, 95_000, active), None);
+
+        let inactive = AutoLockSnapshot {
+            minutes: 15,
+            last_activity_ms: 100_000,
+            last_unlock_ms: 0,
+            unlock_gen: 0,
+        };
         assert_eq!(
-            evaluate_auto_lock(1_000_000, 995_000, 100_000, 15),
+            evaluate_auto_lock(1_000_000, 995_000, inactive),
             Some("Locked due to inactivity.")
         );
+
+        let slept = AutoLockSnapshot {
+            minutes: 15,
+            last_activity_ms: 999_000,
+            last_unlock_ms: 950_000,
+            unlock_gen: 1,
+        };
         assert_eq!(
-            evaluate_auto_lock(1_000_000, 960_000, 999_000, 15),
+            evaluate_auto_lock(1_000_000, 960_000, slept),
             Some("Locked after system sleep.")
+        );
+
+        let unlocked_after_sleep = AutoLockSnapshot {
+            minutes: 15,
+            last_activity_ms: 999_000,
+            last_unlock_ms: 999_000,
+            unlock_gen: 2,
+        };
+        assert_eq!(
+            evaluate_auto_lock(1_000_000, 960_000, unlocked_after_sleep),
+            None
         );
     }
 
@@ -1538,6 +1602,7 @@ mod tests {
         let path_str = db_path.to_string_lossy().into_owned();
 
         let flusher = FlushCoordinator::new();
+        let auto_lock = AutoLockState::new(15);
         let conn = Connection::open_in_memory().unwrap();
         db::init_db(&conn).unwrap();
         let derived_key = crypto::DerivedKey::derive_new("autolock-pass").unwrap();
@@ -1549,13 +1614,22 @@ mod tests {
             flusher.signal(),
         )));
 
+        let stale_gen = auto_lock.unlock_gen();
+        auto_lock.record_unlock();
+        let (stale_info, was_locked_with_stale_gen) =
+            lock_session_if_unlocked(&session, &flusher, Some((&auto_lock, stale_gen))).unwrap();
+        assert!(!was_locked_with_stale_gen);
+        assert!(!stale_info.locked);
+
         session.lock().unwrap().schedule_flush_if_encrypted();
-        let (info, was_unlocked) = lock_session_if_unlocked(&session, &flusher).unwrap();
+        let current_gen = auto_lock.unlock_gen();
+        let (info, was_unlocked) =
+            lock_session_if_unlocked(&session, &flusher, Some((&auto_lock, current_gen))).unwrap();
         assert!(was_unlocked);
         assert!(info.encrypted);
         assert!(info.locked);
 
-        let (_, was_unlocked_again) = lock_session_if_unlocked(&session, &flusher).unwrap();
+        let (_, was_unlocked_again) = lock_session_if_unlocked(&session, &flusher, None).unwrap();
         assert!(!was_unlocked_again);
 
         let raw = fs::read(&db_path).unwrap();
