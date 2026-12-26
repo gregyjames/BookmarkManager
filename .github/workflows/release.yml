@@ -19,6 +19,7 @@ jobs:
       ext_release_created: ${{ steps.release.outputs['extension--release_created'] }}
       ext_release_id: ${{ steps.release.outputs['extension--id'] }}
       ext_tag_name: ${{ steps.release.outputs['extension--tag_name'] }}
+      ext_version: ${{ steps.release.outputs['extension--version'] }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: release
@@ -69,7 +70,8 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/releases/${{ needs.release-please.outputs.app_release_id }}" \
             --method PATCH \
-            -F draft=false
+            -F draft=false \
+            -f name="Evermark ${{ needs.release-please.outputs.app_tag_name }}"
 
   release-extension:
     needs: release-please
@@ -97,4 +99,5 @@ jobs:
         run: |
           gh api "repos/${{ github.repository }}/releases/${{ needs.release-please.outputs.ext_release_id }}" \
             --method PATCH \
-            -F draft=false
+            -F draft=false \
+            -f name="Evermark Clipper v${{ needs.release-please.outputs.ext_version }}"
