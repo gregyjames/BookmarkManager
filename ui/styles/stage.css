@@ -12,11 +12,11 @@
   height: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: var(--stage-shadow);
+  border-radius: 18px;
+  box-shadow:
+    var(--stage-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
   overflow: hidden;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .omnibar {
@@ -41,12 +41,13 @@
   gap: 8px;
   background: var(--canvas);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 11px;
   padding: 7px 12px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
   transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease,
-    background-color 150ms ease;
+    border-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Editorial Stage Header */
@@ -55,7 +56,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 20px 14px;
+  padding: 20px 22px 15px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -82,10 +83,10 @@
 
 .stage-title {
   margin: 0;
-  font-size: 24px;
-  line-height: 1.15;
+  font-size: 25px;
+  line-height: 1.12;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -101,6 +102,7 @@
   border-radius: 999px;
   padding: 2px 9px;
   font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.04);
   flex-shrink: 0;
 }
 
@@ -142,7 +144,7 @@
 .btn {
   appearance: none;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 6px 11px;
   display: inline-flex;
   align-items: center;
@@ -153,20 +155,20 @@
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .btn:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .btn-primary {
   background: var(--btn-primary-bg);
   color: var(--btn-primary-ink);
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .btn-primary:hover {
@@ -177,6 +179,9 @@
   background: var(--surface-elevated);
   border-color: var(--border);
   color: var(--ink);
+  box-shadow:
+    var(--card-shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .btn-ghost:hover {
@@ -306,30 +311,31 @@
   gap: 12px;
   height: 54px;
   box-sizing: border-box;
-  padding: 8px 12px;
+  padding: 8px 14px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 11px;
   cursor: pointer;
   user-select: none;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease;
+    background-color 180ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 180ms cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .bm-row::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 2.5px;
-  border-radius: 0 2px 2px 0;
+  left: 3px;
+  top: 13px;
+  bottom: 13px;
+  width: 3px;
+  border-radius: 999px;
   background: var(--accent);
   opacity: 0;
-  transform: scaleY(0.5);
+  transform: scaleY(0.45);
   transition:
-    opacity 140ms ease,
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 180ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .bm-row:hover {
@@ -340,6 +346,7 @@
 .bm-row.selected {
   background: var(--accent-wash);
   border-color: var(--tag-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .bm-row.selected::before {
@@ -373,15 +380,16 @@
 }
 
 .bm-monogram {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 7px;
-  background: var(--canvas);
+  border-radius: 8px;
+  background: var(--surface-elevated);
   border: 1px solid var(--border);
+  box-shadow: var(--card-shadow);
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -389,14 +397,15 @@
 }
 
 .bm-favicon {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   object-fit: contain;
-  background: var(--canvas);
+  background: var(--surface-elevated);
   border: 1px solid var(--border);
-  padding: 3px;
+  box-shadow: var(--card-shadow);
+  padding: 4px;
 }
 
 .bm-title {
@@ -405,6 +414,7 @@
   text-overflow: ellipsis;
   font-size: 13.5px;
   font-weight: 500;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
@@ -416,15 +426,24 @@
 }
 
 .bm-quick-actions {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 2px;
   margin-left: 4px;
+  opacity: 0;
+  transform: translateX(4px);
+  pointer-events: none;
+  transition:
+    opacity 160ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .bm-row:hover .bm-quick-actions,
-.bm-row.selected .bm-quick-actions {
-  display: flex;
+.bm-row.selected .bm-quick-actions,
+.bm-row:focus-within .bm-quick-actions {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
 }
 
 .quick-act-btn {
@@ -434,15 +453,20 @@
   color: var(--muted);
   width: 24px;
   height: 24px;
-  border-radius: 5px;
+  border-radius: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    color 120ms ease,
-    border-color 120ms ease;
+    background-color 140ms cubic-bezier(0.32, 0.72, 0, 1),
+    color 140ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 140ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.quick-act-btn:active {
+  transform: scale(0.94);
 }
 
 .quick-act-btn:hover {
@@ -507,11 +531,14 @@
   border-radius: 14px;
   background: var(--accent-wash);
   border: 1px solid var(--tag-border);
+  box-shadow:
+    0 0 0 5px var(--accent-wash),
+    var(--card-shadow);
   color: var(--accent);
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .empty-title {
