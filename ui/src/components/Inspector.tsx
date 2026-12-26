@@ -11,6 +11,7 @@ import {
   navigateForward,
   openUrl,
   refreshBookmarks,
+  registerInspectorSaveHook,
   reloadAll,
   resetDeleteConfirm,
   selectedBookmark,
@@ -59,7 +60,9 @@ export function Inspector() {
   let coverUrlRef: HTMLInputElement | undefined;
   let tagInputRef: HTMLInputElement | undefined;
   let linkInputRef: HTMLInputElement | undefined;
+  let linkToggleBtnRef: HTMLButtonElement | undefined;
   let moreMenuWrapRef: HTMLDivElement | undefined;
+  let moreTriggerRef: HTMLButtonElement | undefined;
 
   const [urlError, setUrlError] = createSignal("");
   const [titleInput, setTitleInput] = createSignal("");
@@ -93,6 +96,19 @@ export function Inspector() {
 
   onCleanup(() => {
     if (linkSearchTimer != null) clearTimeout(linkSearchTimer);
+  });
+
+  const selectedBookmarkId = createMemo(() =>
+    isCreate() ? null : (selectedBookmark()?.id ?? null),
+  );
+
+  createEffect(() => {
+    const _mode = state.inspectorMode;
+    const _id = selectedBookmarkId();
+    const _session = state.dbSession;
+    setMoreMenuOpen(false);
+    setTagAdding(false);
+    setLinkPickerOpen(false);
   });
 
   createEffect(() => {
@@ -161,9 +177,6 @@ export function Inspector() {
   // Sync form fields when mode or selected bookmark changes
   createEffect(() => {
     setUrlError("");
-    setMoreMenuOpen(false);
-    setTagAdding(false);
-    setLinkPickerOpen(false);
     if (isCreate()) {
       if (!state.draft.url.trim()) {
         metaFetchSeq += 1;
@@ -360,10 +373,10 @@ export function Inspector() {
   const saveEditPatch = async (
     overrides: Partial<UpdateBookmarkInput> = {},
     statusPrefix = "Saved",
-  ) => {
-    if (state.inspectorMode !== "edit") return;
+  ): Promise<boolean> => {
+    if (state.inspectorMode !== "edit") return true;
     const bm = selectedBookmark();
-    if (!bm) return;
+    if (!bm) return true;
     const ix = state.selectedIndex;
 
     const input: UpdateBookmarkInput = {
@@ -409,10 +422,23 @@ export function Inspector() {
       } else {
         await reloadAll();
       }
+      return true;
     } catch (err) {
       setUrlError(String(err));
+      return false;
     }
   };
+
+  registerInspectorSaveHook(async () => {
+    if (state.inspectorMode !== "edit") return true;
+    const bm = selectedBookmark();
+    if (!bm) return true;
+    const nextTitle = titleInput().trim();
+    const nextUrl = urlInput().trim();
+    if (nextTitle === bm.title && nextUrl === bm.url) return true;
+    return saveEditPatch({ title: nextTitle, url: nextUrl });
+  });
+  onCleanup(() => registerInspectorSaveHook(null));
 
   const autofillCreateMetadata = async (rawUrl: string) => {
     if (!isCreate()) return;
@@ -739,8 +765,52 @@ export function Inspector() {
           </div>
           <div class="inspector-header-actions">
             <Show when={isCreate() || selectedBookmark()?.deletedAt == null}>
-              <div class="insp-more-wrap" ref={moreMenuWrapRef}>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates keyboard handling for menu trigger and popup */}
+              <div
+                class="insp-more-wrap"
+                ref={moreMenuWrapRef}
+                onKeyDown={(e) => {
+                  if (!moreMenuOpen()) return;
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMoreMenuOpen(false);
+                    moreTriggerRef?.focus();
+                    return;
+                  }
+                  if (
+                    e.key === "ArrowDown" ||
+                    e.key === "ArrowUp" ||
+                    e.key === "Home" ||
+                    e.key === "End"
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const items = Array.from(
+                      moreMenuWrapRef?.querySelectorAll<HTMLButtonElement>(
+                        '[role="menuitem"]:not(:disabled)',
+                      ) ?? [],
+                    );
+                    if (items.length === 0) return;
+                    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+                    if (e.key === "Home") {
+                      items[0]?.focus();
+                    } else if (e.key === "End") {
+                      items[items.length - 1]?.focus();
+                    } else if (e.key === "ArrowDown") {
+                      items[(currentIdx + 1) % items.length]?.focus();
+                    } else {
+                      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+                    }
+                    return;
+                  }
+                  if (e.key === " " || e.key === "Enter") {
+                    e.stopPropagation();
+                  }
+                }}
+              >
                 <button
+                  ref={moreTriggerRef}
                   id="btn-inspector-more"
                   class="folder-act-btn"
                   type="button"
@@ -1371,6 +1441,7 @@ export function Inspector() {
                 </Show>
               </span>
               <button
+                ref={linkToggleBtnRef}
                 type="button"
                 class="insp-section-action"
                 onClick={() => {
@@ -1388,9 +1459,12 @@ export function Inspector() {
                 class="link-input-wrap"
                 onFocusIn={() => setLinkFocused(true)}
                 onFocusOut={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  const nextTarget = e.relatedTarget as Node | null;
+                  if (!e.currentTarget.contains(nextTarget)) {
                     setLinkFocused(false);
-                    if (!linkQuery().trim()) setLinkPickerOpen(false);
+                    if (!linkQuery().trim() && !linkToggleBtnRef?.contains(nextTarget)) {
+                      setLinkPickerOpen(false);
+                    }
                   }
                 }}
               >

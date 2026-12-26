@@ -148,6 +148,16 @@ let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshSeq = 0;
 let overviewSeq = 0;
 let navJumpSeq = 0;
+let pendingInspectorSaveHook: (() => Promise<boolean>) | null = null;
+
+export function registerInspectorSaveHook(hook: (() => Promise<boolean>) | null): void {
+  pendingInspectorSaveHook = hook;
+}
+
+export async function flushPendingInspectorEdits(): Promise<boolean> {
+  if (!pendingInspectorSaveHook) return true;
+  return pendingInspectorSaveHook();
+}
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivityAt = Date.now();
 let isLocking = false;
@@ -449,11 +459,13 @@ export async function jumpToBookmark(
 }
 
 export async function navigateBack(): Promise<void> {
+  const reqSession = state.dbSession;
+  if (!(await flushPendingInspectorEdits())) return;
+  if (state.dbSession !== reqSession) return;
   const back = navBackStack();
   if (back.length === 0) return;
   const targetId = back[back.length - 1];
   const currentId = selectedBookmark()?.id ?? null;
-  const reqSession = state.dbSession;
   const result = await jumpToBookmark(targetId, { recordHistory: false });
   if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavBackStack((prev) =>
@@ -465,11 +477,13 @@ export async function navigateBack(): Promise<void> {
 }
 
 export async function navigateForward(): Promise<void> {
+  const reqSession = state.dbSession;
+  if (!(await flushPendingInspectorEdits())) return;
+  if (state.dbSession !== reqSession) return;
   const fwd = navForwardStack();
   if (fwd.length === 0) return;
   const targetId = fwd[fwd.length - 1];
   const currentId = selectedBookmark()?.id ?? null;
-  const reqSession = state.dbSession;
   const result = await jumpToBookmark(targetId, { recordHistory: false });
   if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavForwardStack((prev) =>
