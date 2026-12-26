@@ -81,20 +81,28 @@ fn downscale_rgba(rgba: &[u8], src_w: u32, src_h: u32, max_dim: u32) -> (u32, u3
         return (src_w, src_h, rgba.to_vec());
     }
     let (dst_w, dst_h) = if src_w >= src_h {
-        let h = ((src_h as f64) * (max_dim as f64) / (src_w as f64)).round().max(1.0) as u32;
+        let h = ((src_h as f64) * (max_dim as f64) / (src_w as f64))
+            .round()
+            .max(1.0) as u32;
         (max_dim, h)
     } else {
-        let w = ((src_w as f64) * (max_dim as f64) / (src_h as f64)).round().max(1.0) as u32;
+        let w = ((src_w as f64) * (max_dim as f64) / (src_h as f64))
+            .round()
+            .max(1.0) as u32;
         (w, max_dim)
     };
 
     let mut out = vec![0u8; (dst_w * dst_h * 4) as usize];
     for dy in 0..dst_h {
         let y0 = (dy as u64 * src_h as u64 / dst_h as u64) as u32;
-        let y1 = (((dy + 1) as u64 * src_h as u64) / dst_h as u64).max(y0 as u64 + 1).min(src_h as u64) as u32;
+        let y1 = (((dy + 1) as u64 * src_h as u64) / dst_h as u64)
+            .max(y0 as u64 + 1)
+            .min(src_h as u64) as u32;
         for dx in 0..dst_w {
             let x0 = (dx as u64 * src_w as u64 / dst_w as u64) as u32;
-            let x1 = (((dx + 1) as u64 * src_w as u64) / dst_w as u64).max(x0 as u64 + 1).min(src_w as u64) as u32;
+            let x1 = (((dx + 1) as u64 * src_w as u64) / dst_w as u64)
+                .max(x0 as u64 + 1)
+                .min(src_w as u64) as u32;
 
             let mut acc = [0u64; 4];
             let mut count = 0u64;
@@ -110,9 +118,9 @@ fn downscale_rgba(rgba: &[u8], src_w: u32, src_h: u32, max_dim: u32) -> (u32, u3
                     }
                 }
             }
-            if count > 0 {
+            if let Some(r) = acc[0].checked_div(count) {
                 let dst_idx = ((dy * dst_w + dx) * 4) as usize;
-                out[dst_idx] = (acc[0] / count) as u8;
+                out[dst_idx] = r as u8;
                 out[dst_idx + 1] = (acc[1] / count) as u8;
                 out[dst_idx + 2] = (acc[2] / count) as u8;
                 out[dst_idx + 3] = (acc[3] / count) as u8;
@@ -146,7 +154,7 @@ fn decode_png_to_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         png::ColorType::Rgba => raw.to_vec(),
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity((raw.len() / 3) * 4);
-            for chunk in raw.chunks_exact(3) {
+            for chunk in raw.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
@@ -160,7 +168,7 @@ fn decode_png_to_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         }
         png::ColorType::GrayscaleAlpha => {
             let mut out = Vec::with_capacity((raw.len() / 2) * 4);
-            for chunk in raw.chunks_exact(2) {
+            for chunk in raw.as_chunks::<2>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
             out
@@ -231,8 +239,7 @@ pub fn detect_image_mime(bytes: &[u8], content_type: Option<&str>) -> Option<&'s
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some("image/webp");
     }
-    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00])
-        || bytes.starts_with(&[0x00, 0x00, 0x02, 0x00])
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) || bytes.starts_with(&[0x00, 0x00, 0x02, 0x00])
     {
         return Some("image/x-icon");
     }
@@ -269,9 +276,8 @@ fn extract_attr(tag: &str, attr_name: &str) -> Option<String> {
 
     while let Some(pos) = lower[search_from..].find(attr_name) {
         let start = search_from + pos;
-        let before_ok = start == 0
-            || bytes[start - 1].is_ascii_whitespace()
-            || bytes[start - 1] == b'<';
+        let before_ok =
+            start == 0 || bytes[start - 1].is_ascii_whitespace() || bytes[start - 1] == b'<';
         let after = start + attr_name.len();
         search_from = after;
         if !before_ok {
@@ -831,7 +837,9 @@ mod tests {
     #[test]
     fn resolves_youtube_thumbnail_urls() {
         assert_eq!(
-            youtube_thumbnail_url(&Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap()),
+            youtube_thumbnail_url(
+                &Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap()
+            ),
             Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".to_string())
         );
         assert_eq!(
@@ -897,10 +905,7 @@ mod tests {
               <meta property="og:description" content="OG &quot;desc&quot;">
             </head>
         "#;
-        assert_eq!(
-            extract_description(html),
-            Some("OG \"desc\"".to_string())
-        );
+        assert_eq!(extract_description(html), Some("OG \"desc\"".to_string()));
 
         let no_og = r#"
             <head>

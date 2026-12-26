@@ -60,10 +60,7 @@ pub fn import_firefox_json_file(
     import_firefox_json_str(conn, &contents)
 }
 
-pub fn import_firefox_json_str(
-    conn: &mut Connection,
-    json: &str,
-) -> Result<ImportStats, AppError> {
+pub fn import_firefox_json_str(conn: &mut Connection, json: &str) -> Result<ImportStats, AppError> {
     let root: FirefoxNode = serde_json::from_str(json)?;
     import_firefox_tree(conn, &root)
 }

@@ -950,7 +950,10 @@ async fn pick_icon_file(app: tauri::AppHandle) -> Result<Option<String>, String>
     let picked = app
         .dialog()
         .file()
-        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "svg", "ico", "gif"])
+        .add_filter(
+            "Images",
+            &["png", "jpg", "jpeg", "webp", "svg", "ico", "gif"],
+        )
         .blocking_pick_file();
 
     let Some(file_path) = picked else {
@@ -1136,17 +1139,14 @@ fn update_bookmark(
     input: UpdateBookmarkInput,
 ) -> Result<usize, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let propagated = db::update_bookmark(session.conn_mut()?, bookmark_id, &input)
-        .map_err(|e| e.to_string())?;
+    let propagated =
+        db::update_bookmark(session.conn_mut()?, bookmark_id, &input).map_err(|e| e.to_string())?;
     session.schedule_flush_if_encrypted();
     Ok(propagated)
 }
 
 #[tauri::command]
-fn create_bookmark(
-    state: State<'_, AppState>,
-    input: CreateBookmarkInput,
-) -> Result<i64, String> {
+fn create_bookmark(state: State<'_, AppState>, input: CreateBookmarkInput) -> Result<i64, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     let id = db::create_bookmark(session.conn_mut()?, &input).map_err(|e| e.to_string())?;
     session.schedule_flush_if_encrypted();
@@ -1170,10 +1170,7 @@ fn restore_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), 
 }
 
 #[tauri::command]
-fn permanently_delete_bookmark(
-    state: State<'_, AppState>,
-    bookmark_id: i64,
-) -> Result<(), String> {
+fn permanently_delete_bookmark(state: State<'_, AppState>, bookmark_id: i64) -> Result<(), String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
     db::permanently_delete_bookmark(session.conn_mut()?, bookmark_id).map_err(|e| e.to_string())?;
     session.schedule_flush_if_encrypted();
@@ -1195,8 +1192,7 @@ fn create_folder(
     name: String,
 ) -> Result<i64, String> {
     let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
-    let id =
-        db::create_folder(session.conn_mut()?, parent_id, &name).map_err(|e| e.to_string())?;
+    let id = db::create_folder(session.conn_mut()?, parent_id, &name).map_err(|e| e.to_string())?;
     session.schedule_flush_if_encrypted();
     Ok(id)
 }
@@ -1769,10 +1765,8 @@ mod tests {
 
     #[test]
     fn lock_session_if_unlocked_flushes_and_locks_encrypted_session() {
-        let base_dir = std::env::temp_dir().join(format!(
-            "bookmarks_autolock_test_{}",
-            std::process::id()
-        ));
+        let base_dir =
+            std::env::temp_dir().join(format!("bookmarks_autolock_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base_dir);
         fs::create_dir_all(&base_dir).unwrap();
         let db_path = base_dir.join("vault.db");
@@ -1821,18 +1815,16 @@ mod tests {
         assert_eq!(width, 44);
         assert_eq!(height, 44);
         assert_eq!(rgba.len(), 44 * 44 * 4);
-        let has_transparent = rgba.chunks_exact(4).any(|px| px[3] == 0);
-        let has_opaque = rgba.chunks_exact(4).any(|px| px[3] > 0);
+        let has_transparent = rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 0);
+        let has_opaque = rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 0);
         assert!(has_transparent, "tray icon should have transparent pixels");
         assert!(has_opaque, "tray icon should have opaque pixels");
     }
 
     #[test]
     fn exit_request_drain_blocks_mutations_and_flushes() {
-        let base_dir = std::env::temp_dir().join(format!(
-            "bookmarks_exit_drain_ok_{}",
-            std::process::id()
-        ));
+        let base_dir =
+            std::env::temp_dir().join(format!("bookmarks_exit_drain_ok_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base_dir);
         fs::create_dir_all(&base_dir).unwrap();
         let db_path = base_dir.join("vault.db");
@@ -1869,10 +1861,8 @@ mod tests {
 
     #[test]
     fn exit_request_drain_failure_restores_mutations_on_cancel() {
-        let base_dir = std::env::temp_dir().join(format!(
-            "bookmarks_exit_drain_fail_{}",
-            std::process::id()
-        ));
+        let base_dir =
+            std::env::temp_dir().join(format!("bookmarks_exit_drain_fail_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base_dir);
         let db_path = base_dir.join("vault.db");
         let path_str = db_path.to_string_lossy().into_owned();
