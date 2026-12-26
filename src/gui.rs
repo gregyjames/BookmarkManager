@@ -824,6 +824,18 @@ fn search_linkable_bookmarks(
 }
 
 #[tauri::command]
+fn search_note_link_bookmarks(
+    state: State<'_, AppState>,
+    bookmark_id: Option<i64>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<LinkedBookmarkRow>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::search_note_link_bookmarks(session.conn_mut()?, bookmark_id, &query, limit.unwrap_or(8))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn update_bookmark(
     state: State<'_, AppState>,
     bookmark_id: i64,
@@ -1138,6 +1150,7 @@ pub fn launch_gui(db_path: Option<String>) {
             add_bookmark_link,
             remove_bookmark_link,
             search_linkable_bookmarks,
+            search_note_link_bookmarks,
             update_bookmark,
             create_bookmark,
             delete_bookmark,

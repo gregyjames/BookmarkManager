@@ -80,6 +80,9 @@ pub struct LinkedBookmarkRow {
     pub icon_id: Option<i64>,
     pub icon_uri: Option<String>,
     pub deleted_at: Option<i64>,
+    pub is_manual: bool,
+    pub in_note: bool,
+    pub mentioned_by: bool,
 }
 
 fn deserialize_patch_opt<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
@@ -245,9 +248,18 @@ pub fn init_db_with_dirty(conn: &Connection) -> Result<bool, AppError> {
             CHECK (source_id < target_id)
         ) WITHOUT ROWID;
 
+        CREATE TABLE IF NOT EXISTS bookmark_note_links (
+            from_id    INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+            to_id      INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (from_id, to_id),
+            CHECK (from_id != to_id)
+        ) WITHOUT ROWID;
+
         CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
         CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_id ON bookmarks(folder_id);
-        CREATE INDEX IF NOT EXISTS idx_bookmark_links_target_id ON bookmark_links(target_id);",
+        CREATE INDEX IF NOT EXISTS idx_bookmark_links_target_id ON bookmark_links(target_id);
+        CREATE INDEX IF NOT EXISTS idx_bookmark_note_links_to_id ON bookmark_note_links(to_id);",
     )?;
 
     let mut migrated = false;
@@ -1191,6 +1203,77 @@ fn normalize_link_pair(a: i64, b: i64) -> Result<(i64, i64), AppError> {
     Ok((a.min(b), a.max(b)))
 }
 
+const BOOKMARK_LINK_PREFIX: &str = "evermark://bookmark/";
+
+pub fn extract_note_bookmark_ids(notes: &str) -> Vec<i64> {
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    let mut in_fence = false;
+
+    for line in notes.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+
+        // Strip inline code spans (`...`) on this line before scanning.
+        let mut plain = String::with_capacity(line.len());
+        let mut in_code = false;
+        for ch in line.chars() {
+            if ch == '`' {
+                in_code = !in_code;
+            } else if !in_code {
+                plain.push(ch);
+            }
+        }
+
+        let mut rest = plain.as_str();
+        while let Some(pos) = rest.find(BOOKMARK_LINK_PREFIX) {
+            let after = &rest[pos + BOOKMARK_LINK_PREFIX.len()..];
+            let digit_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digit_len > 0 {
+                if let Ok(id) = after[..digit_len].parse::<i64>() {
+                    if id > 0 && seen.insert(id) {
+                        ids.push(id);
+                    }
+                }
+                rest = &after[digit_len..];
+            } else {
+                rest = after;
+            }
+        }
+    }
+
+    ids
+}
+
+fn sync_bookmark_note_links(
+    conn: &Connection,
+    from_id: i64,
+    notes: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "DELETE FROM bookmark_note_links WHERE from_id = ?1",
+        [from_id],
+    )?;
+    let now = now_micros();
+    for target_id in extract_note_bookmark_ids(notes) {
+        if target_id == from_id {
+            continue;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO bookmark_note_links (from_id, to_id, created_at)
+             SELECT ?1, id, ?3 FROM bookmarks WHERE id = ?2",
+            params![from_id, target_id, now],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn list_bookmark_links(
     conn: &Connection,
     bookmark_id: i64,
@@ -1198,16 +1281,45 @@ pub fn list_bookmark_links(
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title, b.url, b.domain,
                 CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END,
-                i.url, b.deleted_at
-         FROM bookmark_links bl
-         JOIN bookmarks b ON b.id = CASE
-             WHEN bl.source_id = ?1 THEN bl.target_id
-             ELSE bl.source_id
-         END
+                i.url, b.deleted_at,
+                agg.is_manual, agg.in_note, agg.mentioned_by
+         FROM (
+             SELECT other_id,
+                    MAX(is_manual) AS is_manual,
+                    MAX(in_note) AS in_note,
+                    MAX(mentioned_by) AS mentioned_by,
+                    MAX(created_at) AS created_at
+             FROM (
+                 SELECT CASE WHEN bl.source_id = ?1 THEN bl.target_id ELSE bl.source_id END AS other_id,
+                        1 AS is_manual,
+                        0 AS in_note,
+                        0 AS mentioned_by,
+                        bl.created_at AS created_at
+                 FROM bookmark_links bl
+                 WHERE bl.source_id = ?1 OR bl.target_id = ?1
+                 UNION ALL
+                 SELECT nl.to_id AS other_id,
+                        0 AS is_manual,
+                        1 AS in_note,
+                        0 AS mentioned_by,
+                        nl.created_at AS created_at
+                 FROM bookmark_note_links nl
+                 WHERE nl.from_id = ?1
+                 UNION ALL
+                 SELECT nl.from_id AS other_id,
+                        0 AS is_manual,
+                        0 AS in_note,
+                        1 AS mentioned_by,
+                        nl.created_at AS created_at
+                 FROM bookmark_note_links nl
+                 WHERE nl.to_id = ?1
+             )
+             GROUP BY other_id
+         ) agg
+         JOIN bookmarks b ON b.id = agg.other_id
          LEFT JOIN icons i ON i.id = b.icon_id
-         WHERE (bl.source_id = ?1 OR bl.target_id = ?1)
-           AND b.deleted_at IS NULL
-         ORDER BY bl.created_at DESC, b.title COLLATE NOCASE ASC, b.id ASC",
+         WHERE b.deleted_at IS NULL
+         ORDER BY agg.created_at DESC, b.title COLLATE NOCASE ASC, b.id ASC",
     )?;
     let rows = stmt.query_map([bookmark_id], |row| {
         Ok(LinkedBookmarkRow {
@@ -1218,6 +1330,9 @@ pub fn list_bookmark_links(
             icon_id: row.get(4)?,
             icon_uri: row.get(5)?,
             deleted_at: row.get(6)?,
+            is_manual: row.get::<_, i64>(7)? != 0,
+            in_note: row.get::<_, i64>(8)? != 0,
+            mentioned_by: row.get::<_, i64>(9)? != 0,
         })
     })?;
     let mut out = Vec::new();
@@ -1304,6 +1419,68 @@ pub fn search_linkable_bookmarks(
             icon_id: row.get(4)?,
             icon_uri: row.get(5)?,
             deleted_at: row.get(6)?,
+            is_manual: false,
+            in_note: false,
+            mentioned_by: false,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let item = row?;
+        if !terms.is_empty() {
+            let title_l = item.title.to_lowercase();
+            let url_l = item.url.to_lowercase();
+            let domain_l = item.domain.to_lowercase();
+            if !terms
+                .iter()
+                .all(|term| title_l.contains(term) || url_l.contains(term) || domain_l.contains(term))
+            {
+                continue;
+            }
+        }
+        out.push(item);
+        if out.len() >= max_results {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+pub fn search_note_link_bookmarks(
+    conn: &Connection,
+    exclude_bookmark_id: Option<i64>,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<LinkedBookmarkRow>, AppError> {
+    let max_results = limit.clamp(1, 50);
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.to_lowercase())
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.title, b.url, b.domain,
+                CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END,
+                i.url, b.deleted_at
+         FROM bookmarks b
+         LEFT JOIN icons i ON i.id = b.icon_id
+         WHERE b.deleted_at IS NULL
+           AND (?1 IS NULL OR b.id != ?1)
+         ORDER BY COALESCE(b.last_modified, b.date_added, 0) DESC,
+                  b.title COLLATE NOCASE ASC,
+                  b.id ASC",
+    )?;
+    let rows = stmt.query_map([exclude_bookmark_id], |row| {
+        Ok(LinkedBookmarkRow {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            url: row.get(2)?,
+            domain: row.get(3)?,
+            icon_id: row.get(4)?,
+            icon_uri: row.get(5)?,
+            deleted_at: row.get(6)?,
+            is_manual: false,
+            in_note: false,
+            mentioned_by: false,
         })
     })?;
     let mut out = Vec::new();
@@ -1539,6 +1716,9 @@ pub fn update_bookmark(
                 id
             ],
         )?;
+        if input.notes.is_some() {
+            sync_bookmark_note_links(conn, id, &notes)?;
+        }
         let propagated = match (input.icon_uri.is_some(), icon_id) {
             (true, Some(iid)) => propagate_icon_to_host_missing(conn, &valid_url, iid)?,
             _ => 0,
@@ -1648,6 +1828,9 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
             ],
         )?;
         let id = conn.last_insert_rowid();
+        if !notes.is_empty() {
+            sync_bookmark_note_links(conn, id, &notes)?;
+        }
         for tag in &input.tags {
             add_tag_to_bookmark(conn, id, tag)?;
         }
@@ -3515,5 +3698,131 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM bookmark_links", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn extract_note_bookmark_ids_handles_code_and_dupes() {
+        let md = "\
+See [Rust](evermark://bookmark/42) and [Again](evermark://bookmark/42)
+Also [SQLite](evermark://bookmark/7#section) and `evermark://bookmark/99`
+```md
+[Fenced](evermark://bookmark/123)
+```
+~~~
+[Tilde](evermark://bookmark/456)
+~~~
+Bad: evermark://bookmark/abc evermark://bookmark/0 evermark://bookmark/
+Good: [End](evermark://bookmark/15)
+";
+        assert_eq!(extract_note_bookmark_ids(md), vec![42, 7, 15]);
+    }
+
+    #[test]
+    fn note_links_sync_origins_trash_and_search() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let mk = |title: &str, url: &str, notes: Option<&str>| {
+            create_bookmark(
+                &conn,
+                &CreateBookmarkInput {
+                    title: title.to_string(),
+                    url: url.to_string(),
+                    folder_id: None,
+                    notes: notes.map(str::to_string),
+                    icon_uri: None,
+                    thumbnail_uri: None,
+                    tags: vec![],
+                },
+            )
+            .unwrap()
+        };
+
+        let a = mk("Alpha", "https://a.example/", None);
+        let b = mk(
+            "Beta",
+            "https://b.example/",
+            Some(&format!("Mentions [Alpha](evermark://bookmark/{a}) and [Missing](evermark://bookmark/9999)")),
+        );
+        let c = mk("Gamma", "https://c.example/", None);
+
+        // b's note references a (created via create_bookmark).
+        let links_b = list_bookmark_links(&conn, b).unwrap();
+        assert_eq!(links_b.len(), 1);
+        assert_eq!(links_b[0].id, a);
+        assert!(!links_b[0].is_manual);
+        assert!(links_b[0].in_note);
+        assert!(!links_b[0].mentioned_by);
+
+        let links_a = list_bookmark_links(&conn, a).unwrap();
+        assert_eq!(links_a.len(), 1);
+        assert_eq!(links_a[0].id, b);
+        assert!(!links_a[0].is_manual);
+        assert!(!links_a[0].in_note);
+        assert!(links_a[0].mentioned_by);
+
+        // Manual link merges with note link.
+        add_bookmark_link(&conn, a, b).unwrap();
+        let merged_a = list_bookmark_links(&conn, a).unwrap();
+        assert_eq!(merged_a.len(), 1);
+        assert!(merged_a[0].is_manual);
+        assert!(merged_a[0].mentioned_by);
+
+        // Clearing b's note removes the note-only edge while preserving the manual link.
+        update_bookmark(
+            &conn,
+            b,
+            &UpdateBookmarkInput {
+                title: "Beta".to_string(),
+                url: "https://b.example/".to_string(),
+                folder_id: None,
+                notes: Some(String::new()),
+                icon_uri: None,
+                thumbnail_uri: None,
+            },
+        )
+        .unwrap();
+        let after_clear = list_bookmark_links(&conn, a).unwrap();
+        assert_eq!(after_clear.len(), 1);
+        assert!(after_clear[0].is_manual);
+        assert!(!after_clear[0].mentioned_by);
+
+        // search_note_link_bookmarks includes already-linked bookmarks and supports None exclude ID.
+        let note_search_from_a = search_note_link_bookmarks(&conn, Some(a), "", 10).unwrap();
+        let ids_from_a: Vec<i64> = note_search_from_a.iter().map(|r| r.id).collect();
+        assert!(!ids_from_a.contains(&a));
+        assert!(ids_from_a.contains(&b));
+        assert!(ids_from_a.contains(&c));
+
+        let note_search_all = search_note_link_bookmarks(&conn, None, "", 10).unwrap();
+        assert_eq!(note_search_all.len(), 3);
+
+        // Adding a note link via update_bookmark, then trashing/restoring/permanently deleting target.
+        update_bookmark(
+            &conn,
+            a,
+            &UpdateBookmarkInput {
+                title: "Alpha".to_string(),
+                url: "https://a.example/".to_string(),
+                folder_id: None,
+                notes: Some(format!("See [Gamma](evermark://bookmark/{c})")),
+                icon_uri: None,
+                thumbnail_uri: None,
+            },
+        )
+        .unwrap();
+        delete_bookmark(&conn, c).unwrap();
+        let with_trashed_c = list_bookmark_links(&conn, a).unwrap();
+        assert!(!with_trashed_c.iter().any(|r| r.id == c));
+
+        restore_bookmark(&conn, c).unwrap();
+        let with_restored_c = list_bookmark_links(&conn, a).unwrap();
+        assert!(with_restored_c.iter().any(|r| r.id == c && r.in_note));
+
+        permanently_delete_bookmark(&conn, c).unwrap();
+        let nl_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bookmark_note_links", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(nl_count, 0);
     }
 }
