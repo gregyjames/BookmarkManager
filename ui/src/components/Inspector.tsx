@@ -58,6 +58,8 @@ export function Inspector() {
   let iconUrlRef: HTMLInputElement | undefined;
   let coverUrlRef: HTMLInputElement | undefined;
   let tagInputRef: HTMLInputElement | undefined;
+  let linkInputRef: HTMLInputElement | undefined;
+  let moreMenuWrapRef: HTMLDivElement | undefined;
 
   const [urlError, setUrlError] = createSignal("");
   const [titleInput, setTitleInput] = createSignal("");
@@ -67,6 +69,9 @@ export function Inspector() {
   const [coverUrlInput, setCoverUrlInput] = createSignal("");
   const [tagInput, setTagInput] = createSignal("");
   const [tagFocused, setTagFocused] = createSignal(false);
+  const [tagAdding, setTagAdding] = createSignal(false);
+  const [moreMenuOpen, setMoreMenuOpen] = createSignal(false);
+  const [linkPickerOpen, setLinkPickerOpen] = createSignal(false);
   const [coverUri, setCoverUri] = createSignal<string | null>(null);
   const [coverFailed, setCoverFailed] = createSignal(false);
   const [iconFailed, setIconFailed] = createSignal(false);
@@ -88,6 +93,17 @@ export function Inspector() {
 
   onCleanup(() => {
     if (linkSearchTimer != null) clearTimeout(linkSearchTimer);
+  });
+
+  createEffect(() => {
+    if (!moreMenuOpen()) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuWrapRef && !moreMenuWrapRef.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    onCleanup(() => document.removeEventListener("mousedown", handleOutside));
   });
 
   const isOpen = () =>
@@ -145,6 +161,9 @@ export function Inspector() {
   // Sync form fields when mode or selected bookmark changes
   createEffect(() => {
     setUrlError("");
+    setMoreMenuOpen(false);
+    setTagAdding(false);
+    setLinkPickerOpen(false);
     if (isCreate()) {
       if (!state.draft.url.trim()) {
         metaFetchSeq += 1;
@@ -581,6 +600,99 @@ export function Inspector() {
     return bm != null && state.confirmingDeleteId === bm.id;
   };
 
+  const openIconPopover = () => {
+    setMoreMenuOpen(false);
+    const next = !state.iconPopoverOpen;
+    setState("iconPopoverOpen", next);
+    if (next) setTimeout(() => iconUrlRef?.focus(), 0);
+  };
+
+  const openCoverUrlPopover = () => {
+    setMoreMenuOpen(false);
+    const next = !state.coverPopoverOpen;
+    setState("coverPopoverOpen", next);
+    if (next) {
+      setTimeout(() => {
+        coverUrlRef?.focus();
+        coverUrlRef?.select();
+      }, 0);
+    }
+  };
+
+  const fetchCover = async () => {
+    const url = urlInput().trim();
+    if (!url) {
+      setStatus("Enter a URL first");
+      return;
+    }
+    setMoreMenuOpen(false);
+    setFetchingCover(true);
+    try {
+      const fetched = await tauri.fetchCoverForUrl(url);
+      if (isCreate()) {
+        setState("draft", "thumbnailUri", fetched);
+        setCoverUri(fetched);
+        setCoverFailed(false);
+        setStatus("Fetched cover");
+      } else {
+        await saveEditPatch({ thumbnailUri: fetched }, "Fetched cover");
+      }
+    } catch (err) {
+      setStatus(`Cover fetch failed: ${err}`);
+    } finally {
+      setFetchingCover(false);
+    }
+  };
+
+  const removeCover = async () => {
+    setMoreMenuOpen(false);
+    if (isCreate()) {
+      setState("draft", "thumbnailUri", null);
+      setCoverUri(null);
+    } else {
+      await saveEditPatch({ thumbnailUri: null }, "Removed cover");
+    }
+  };
+
+  const fetchDescription = async () => {
+    const url = urlInput().trim();
+    if (!url) {
+      setStatus("Enter a URL first");
+      return;
+    }
+    setMoreMenuOpen(false);
+    const reqMode = state.inspectorMode;
+    const reqBmId = selectedBookmark()?.id ?? null;
+    const reqUrl = url;
+    const reqSession = state.dbSession;
+    setFetchingDesc(true);
+    try {
+      const desc = await tauri.fetchDescriptionForUrl(url);
+      const stillSameTarget =
+        state.dbSession === reqSession &&
+        state.inspectorMode === reqMode &&
+        urlInput().trim() === reqUrl &&
+        (reqMode === "create" || selectedBookmark()?.id === reqBmId);
+      if (!stillSameTarget) return;
+      if (desc?.trim()) {
+        const trimmed = desc.trim();
+        setNotesInput(trimmed);
+        if (reqMode === "create") {
+          setState("draft", "notes", trimmed);
+          setStatus("Fetched description into notes");
+        } else {
+          await saveEditPatch({ notes: trimmed }, "Fetched description into notes");
+        }
+      } else {
+        setStatus("No description found on page");
+      }
+    } catch (err) {
+      setStatus(`Description fetch failed: ${err}`);
+    } finally {
+      setFetchingDesc(false);
+    }
+  };
+
   return (
     <aside
       id="inspector"
@@ -590,33 +702,116 @@ export function Inspector() {
     >
       <div class="inspector-inner">
         <div class="inspector-header">
-          <span id="inspector-heading" class="section-heading">
-            {isCreate() ? "NEW BOOKMARK" : "INSPECTOR"}
-          </span>
+          <div class="inspector-header-left">
+            <Show
+              when={isCreate()}
+              fallback={
+                <Show when={canGoBack() || canGoForward()}>
+                  <button
+                    id="btn-nav-back"
+                    class="folder-act-btn inspector-nav-btn"
+                    type="button"
+                    disabled={!canGoBack()}
+                    aria-label="Back to previous bookmark"
+                    title={`Back (${MOD_KEY}[)`}
+                    onClick={() => void navigateBack()}
+                  >
+                    <Icon id="ic-arrow-left" class="ico ico-sm" />
+                  </button>
+                  <button
+                    id="btn-nav-forward"
+                    class="folder-act-btn inspector-nav-btn"
+                    type="button"
+                    disabled={!canGoForward()}
+                    aria-label="Forward to next bookmark"
+                    title={`Forward (${MOD_KEY}])`}
+                    onClick={() => void navigateForward()}
+                  >
+                    <Icon id="ic-arrow-right" class="ico ico-sm" />
+                  </button>
+                </Show>
+              }
+            >
+              <span id="inspector-heading" class="insp-header-title">
+                New Bookmark
+              </span>
+            </Show>
+          </div>
           <div class="inspector-header-actions">
-            <Show when={!isCreate() && (canGoBack() || canGoForward())}>
-              <button
-                id="btn-nav-back"
-                class="folder-act-btn inspector-nav-btn"
-                type="button"
-                disabled={!canGoBack()}
-                aria-label="Back to previous bookmark"
-                title={`Back (${MOD_KEY}[)`}
-                onClick={() => void navigateBack()}
-              >
-                <Icon id="ic-arrow-left" class="ico ico-sm" />
-              </button>
-              <button
-                id="btn-nav-forward"
-                class="folder-act-btn inspector-nav-btn"
-                type="button"
-                disabled={!canGoForward()}
-                aria-label="Forward to next bookmark"
-                title={`Forward (${MOD_KEY}])`}
-                onClick={() => void navigateForward()}
-              >
-                <Icon id="ic-arrow-right" class="ico ico-sm" />
-              </button>
+            <Show when={isCreate() || selectedBookmark()?.deletedAt == null}>
+              <div class="insp-more-wrap" ref={moreMenuWrapRef}>
+                <button
+                  id="btn-inspector-more"
+                  class="folder-act-btn"
+                  type="button"
+                  aria-label="Bookmark actions"
+                  aria-haspopup="menu"
+                  aria-expanded={moreMenuOpen()}
+                  onClick={() => setMoreMenuOpen((prev) => !prev)}
+                >
+                  <Icon id="ic-more" class="ico ico-sm" />
+                </button>
+                <Show when={moreMenuOpen()}>
+                  <div class="insp-more-menu" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="insp-more-item"
+                      disabled={fetchingCover()}
+                      onClick={() => void fetchCover()}
+                    >
+                      <Icon id="ic-refresh" class="ico ico-sm" />
+                      <span>
+                        {fetchingCover()
+                          ? "Fetching cover…"
+                          : coverUri()
+                            ? "Refresh cover"
+                            : "Fetch cover"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="insp-more-item"
+                      onClick={openCoverUrlPopover}
+                    >
+                      <Icon id="ic-image" class="ico ico-sm" />
+                      <span>Set cover URL…</span>
+                    </button>
+                    <Show when={coverUri()}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="insp-more-item"
+                        onClick={() => void removeCover()}
+                      >
+                        <Icon id="ic-x" class="ico ico-sm" />
+                        <span>Remove cover</span>
+                      </button>
+                    </Show>
+                    <div class="insp-more-sep" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="insp-more-item"
+                      onClick={openIconPopover}
+                    >
+                      <Icon id="ic-edit" class="ico ico-sm" />
+                      <span>Change icon…</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="insp-more-item"
+                      disabled={fetchingDesc()}
+                      onClick={() => void fetchDescription()}
+                    >
+                      <Icon id="ic-refresh" class="ico ico-sm" />
+                      <span>{fetchingDesc() ? "Fetching description…" : "Fetch description"}</span>
+                    </button>
+                  </div>
+                </Show>
+              </div>
             </Show>
             <button
               id="btn-close-inspector"
@@ -624,6 +819,9 @@ export function Inspector() {
               type="button"
               aria-label="Close inspector"
               onClick={() => {
+                setMoreMenuOpen(false);
+                setTagAdding(false);
+                setLinkPickerOpen(false);
                 setState({
                   inspectorMode: "closed",
                   iconPopoverOpen: false,
@@ -637,87 +835,57 @@ export function Inspector() {
           </div>
         </div>
 
-        <div class="cover-section">
-          <div
-            id="cover-frame"
-            class="cover-frame"
-            classList={{ hidden: !(coverUri() && !coverFailed()) }}
-          >
-            <img
-              id="insp-cover-img"
-              class="cover-img"
-              src={coverUri() ?? undefined}
-              alt="Cover preview"
-              onError={() => setCoverFailed(true)}
-            />
+        <Show when={coverUri() && !coverFailed()}>
+          <div class="cover-hero">
+            <div id="cover-frame" class="cover-frame">
+              <img
+                id="insp-cover-img"
+                class="cover-img"
+                src={coverUri() ?? undefined}
+                alt="Cover preview"
+                onError={() => setCoverFailed(true)}
+              />
+            </div>
+            <Show when={isCreate() || selectedBookmark()?.deletedAt == null}>
+              <div class="cover-overlay-actions">
+                <button
+                  id="btn-cover-fetch"
+                  class="cover-overlay-btn"
+                  type="button"
+                  disabled={fetchingCover()}
+                  aria-label="Refresh cover"
+                  title="Refresh cover"
+                  onClick={() => void fetchCover()}
+                >
+                  <Icon id="ic-refresh" class="ico ico-sm" />
+                </button>
+                <button
+                  id="btn-cover-url"
+                  class="cover-overlay-btn"
+                  type="button"
+                  aria-label="Set cover URL"
+                  title="Set cover URL"
+                  onClick={openCoverUrlPopover}
+                >
+                  <Icon id="ic-image" class="ico ico-sm" />
+                </button>
+                <button
+                  id="btn-cover-remove"
+                  class="cover-overlay-btn"
+                  type="button"
+                  aria-label="Remove cover"
+                  title="Remove cover"
+                  onClick={() => void removeCover()}
+                >
+                  <Icon id="ic-x" class="ico ico-sm" />
+                </button>
+              </div>
+            </Show>
           </div>
-          <div class="cover-bar">
-            <button
-              id="btn-cover-fetch"
-              class="btn btn-ghost"
-              type="button"
-              disabled={fetchingCover()}
-              onClick={async () => {
-                const url = urlInput().trim();
-                if (!url) {
-                  setStatus("Enter a URL first");
-                  return;
-                }
-                setFetchingCover(true);
-                try {
-                  const fetched = await tauri.fetchCoverForUrl(url);
-                  if (isCreate()) {
-                    setState("draft", "thumbnailUri", fetched);
-                    setCoverUri(fetched);
-                    setCoverFailed(false);
-                    setStatus("Fetched cover");
-                  } else {
-                    await saveEditPatch({ thumbnailUri: fetched }, "Fetched cover");
-                  }
-                } catch (err) {
-                  setStatus(`Cover fetch failed: ${err}`);
-                } finally {
-                  setFetchingCover(false);
-                }
-              }}
-            >
-              {fetchingCover() ? "Fetching…" : coverUri() ? "Refresh cover" : "Fetch cover"}
-            </button>
-            <button
-              id="btn-cover-url"
-              class="btn btn-ghost"
-              type="button"
-              onClick={() => {
-                const next = !state.coverPopoverOpen;
-                setState("coverPopoverOpen", next);
-                if (next) {
-                  setTimeout(() => {
-                    coverUrlRef?.focus();
-                    coverUrlRef?.select();
-                  }, 0);
-                }
-              }}
-            >
-              Set URL
-            </button>
-            <button
-              id="btn-cover-remove"
-              class="btn-link"
-              classList={{ hidden: !coverUri() }}
-              type="button"
-              onClick={async () => {
-                if (isCreate()) {
-                  setState("draft", "thumbnailUri", null);
-                  setCoverUri(null);
-                } else {
-                  await saveEditPatch({ thumbnailUri: null }, "Removed cover");
-                }
-              }}
-            >
-              Remove
-            </button>
-          </div>
-          <Show when={state.coverPopoverOpen}>
+        </Show>
+
+        <Show when={state.coverPopoverOpen}>
+          <div class="insp-popover-slot">
             <section id="cover-url-popover" class="icon-popover" aria-label="Cover image URL">
               <label class="field-label" for="cover-url-input">
                 Cover URL
@@ -749,8 +917,8 @@ export function Inspector() {
                 </button>
               </div>
             </section>
-          </Show>
-        </div>
+          </div>
+        </Show>
 
         <div class="inspector-identity">
           <button
@@ -760,11 +928,7 @@ export function Inspector() {
             title="Change icon"
             aria-label="Change bookmark icon"
             aria-expanded={state.iconPopoverOpen}
-            onClick={() => {
-              const next = !state.iconPopoverOpen;
-              setState("iconPopoverOpen", next);
-              if (next) setTimeout(() => iconUrlRef?.focus(), 0);
-            }}
+            onClick={openIconPopover}
           >
             <Show
               when={activeIconSrc() && !iconFailed()}
@@ -815,7 +979,7 @@ export function Inspector() {
                 ? fetchingMeta()
                   ? "Fetching page details…"
                   : activeDomain() || "Paste a URL below"
-                : activeDomain() || "—"}
+                : activeDomain()}
             </div>
           </div>
         </div>
@@ -931,67 +1095,15 @@ export function Inspector() {
           </section>
         </Show>
 
-        <div class="inspector-card">
-          <div class="field-group">
-            <label class="field-label" for="insp-url">
-              URL
-            </label>
-            <input
-              ref={urlRef}
-              id="insp-url"
-              class="field-input field-mono"
-              type="url"
-              placeholder="https://example.com"
-              spellcheck={false}
-              value={urlInput()}
-              onInput={(e) => {
-                setUrlInput(e.currentTarget.value);
-                if (isCreate()) setState("draft", "url", e.currentTarget.value);
-              }}
-              onPaste={() => {
-                if (isCreate()) {
-                  setTimeout(() => void autofillCreateMetadata(urlInput()), 0);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (isCreate()) {
-                    void saveCreate();
-                  } else {
-                    urlRef?.blur();
-                  }
-                }
-              }}
-              onBlur={() => {
-                if (isCreate()) {
-                  void autofillCreateMetadata(urlInput());
-                  return;
-                }
-                if (state.inspectorMode !== "edit") return;
-                const bm = selectedBookmark();
-                if (bm && urlInput().trim() !== bm.url) {
-                  void saveEditPatch();
-                }
-              }}
-            />
-            <div
-              id="insp-url-error"
-              class="field-error"
-              classList={{ hidden: !urlError() }}
-              role="alert"
-            >
-              {urlError()}
-            </div>
-          </div>
-
-          <div class="field-group">
-            <label class="field-label" for="insp-folder">
-              FOLDER
+        <div class="insp-props">
+          <div class="prop-row">
+            <label class="prop-label" for="insp-folder">
+              Folder
             </label>
             <select
               id="insp-folder"
-              class="field-input"
+              class="prop-control prop-select"
+              classList={{ "prop-control-framed": isCreate() }}
               value={
                 isCreate()
                   ? state.draft.folderId == null
@@ -1017,218 +1129,277 @@ export function Inspector() {
             </select>
           </div>
 
-          <div class="field-group">
-            <div class="field-label-row">
-              <label class="field-label" for="insp-notes">
-                NOTES
-              </label>
-              <div class="field-label-actions">
-                <button
-                  id="btn-notes-fetch"
-                  class="btn-link"
-                  type="button"
-                  disabled={fetchingDesc()}
-                  onClick={async () => {
-                    const url = urlInput().trim();
-                    if (!url) {
-                      setStatus("Enter a URL first");
-                      return;
-                    }
-                    const reqMode = state.inspectorMode;
-                    const reqBmId = selectedBookmark()?.id ?? null;
-                    const reqUrl = url;
-                    const reqSession = state.dbSession;
-                    setFetchingDesc(true);
-                    try {
-                      const desc = await tauri.fetchDescriptionForUrl(url);
-                      const stillSameTarget =
-                        state.dbSession === reqSession &&
-                        state.inspectorMode === reqMode &&
-                        urlInput().trim() === reqUrl &&
-                        (reqMode === "create" || selectedBookmark()?.id === reqBmId);
-                      if (!stillSameTarget) return;
-                      if (desc?.trim()) {
-                        const trimmed = desc.trim();
-                        setNotesInput(trimmed);
-                        if (reqMode === "create") {
-                          setState("draft", "notes", trimmed);
-                          setStatus("Fetched description into notes");
-                        } else {
-                          await saveEditPatch({ notes: trimmed }, "Fetched description into notes");
-                        }
-                      } else {
-                        setStatus("No description found on page");
-                      }
-                    } catch (err) {
-                      setStatus(`Description fetch failed: ${err}`);
-                    } finally {
-                      setFetchingDesc(false);
-                    }
-                  }}
-                >
-                  {fetchingDesc() ? "Fetching…" : "Fetch"}
-                </button>
-                <button
-                  id="btn-notes-expand"
-                  class="btn-link"
-                  type="button"
-                  onClick={() => setNotesModalOpen(true)}
-                >
-                  {isCreate() ? "Expand" : "Edit"}
-                </button>
-              </div>
-            </div>
-            <Show
-              when={isCreate()}
-              fallback={
-                // biome-ignore lint/a11y/useSemanticElements: contains rendered markdown and links
-                <div
-                  id="insp-notes"
-                  class="insp-notes-preview"
-                  role="button"
-                  tabIndex={0}
-                  aria-label="Edit notes"
-                  onClick={(e) => {
-                    const anchor = e.target instanceof Element ? e.target.closest("a") : null;
-                    if (anchor) {
-                      const href = anchor.getAttribute("href");
-                      e.preventDefault();
-                      if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
-                        void openUrl(href);
-                      }
-                      return;
-                    }
-                    setNotesModalOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setNotesModalOpen(true);
-                    }
-                  }}
-                  innerHTML={
-                    notesInput().trim()
-                      ? renderMarkdown(notesInput())
-                      : '<p class="notes-preview-empty">Add personal notes…</p>'
-                  }
-                />
-              }
-            >
-              <textarea
-                id="insp-notes"
-                class="field-input field-textarea"
-                placeholder="Add personal notes…"
-                rows={3}
-                value={notesInput()}
-                onInput={(e) => {
-                  setNotesInput(e.currentTarget.value);
-                  setState("draft", "notes", e.currentTarget.value);
-                }}
-              />
-            </Show>
-          </div>
-
-          <div class="field-group">
-            <label class="field-label" for="insp-tag-input">
-              TAGS
+          <div class="prop-row">
+            <label class="prop-label" for="insp-url">
+              URL
             </label>
-            <div class="tag-input-wrap">
+            <div class="prop-value-stack">
               <input
-                ref={tagInputRef}
-                id="insp-tag-input"
-                class="field-input"
-                type="text"
-                placeholder="Add a tag…"
-                autocomplete="off"
+                ref={urlRef}
+                id="insp-url"
+                class="prop-control prop-mono"
+                classList={{ "prop-control-framed": isCreate() }}
+                type="url"
+                placeholder="https://example.com"
                 spellcheck={false}
-                aria-label="Add tag"
-                value={tagInput()}
-                onInput={(e) => setTagInput(e.currentTarget.value)}
-                onFocus={() => setTagFocused(true)}
-                onBlur={() => setTimeout(() => setTagFocused(false), 120)}
+                value={urlInput()}
+                onInput={(e) => {
+                  setUrlInput(e.currentTarget.value);
+                  if (isCreate()) setState("draft", "url", e.currentTarget.value);
+                }}
+                onPaste={() => {
+                  if (isCreate()) {
+                    setTimeout(() => void autofillCreateMetadata(urlInput()), 0);
+                  }
+                }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === ",") {
+                  if (e.key === "Enter") {
                     e.preventDefault();
-                    void addTag(tagInput());
+                    if (isCreate()) {
+                      void saveCreate();
+                    } else {
+                      urlRef?.blur();
+                    }
+                  }
+                }}
+                onBlur={() => {
+                  if (isCreate()) {
+                    void autofillCreateMetadata(urlInput());
+                    return;
+                  }
+                  if (state.inspectorMode !== "edit") return;
+                  const bm = selectedBookmark();
+                  if (bm && urlInput().trim() !== bm.url) {
+                    void saveEditPatch();
                   }
                 }}
               />
               <div
-                id="tag-suggestions"
-                class="tag-suggestions"
-                classList={{ hidden: tagSuggestions().length === 0 }}
-                role="listbox"
+                id="insp-url-error"
+                class="field-error"
+                classList={{ hidden: !urlError() }}
+                role="alert"
               >
-                <For each={tagSuggestions()}>
-                  {(name) => (
-                    <button
-                      type="button"
-                      class="tag-suggestion"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        void addTag(name);
-                      }}
-                    >
-                      {name}
-                    </button>
-                  )}
-                </For>
+                {urlError()}
               </div>
-            </div>
-            <div id="insp-tags" class="peek-tags">
-              <For each={activeTags()}>
-                {(tag) => (
-                  <button
-                    type="button"
-                    class="peek-tag"
-                    onClick={async () => {
-                      if (isCreate()) {
-                        setState("draft", "tags", (tags) => tags.filter((t) => t !== tag));
-                        return;
-                      }
-                      const bm = selectedBookmark();
-                      if (!bm) return;
-                      const ix = state.selectedIndex;
-                      await tauri.removeTag(bm.id, tag);
-                      if (
-                        state.filter.collection.type === "untagged" ||
-                        state.filter.tags.length > 0
-                      ) {
-                        await reloadAll();
-                        return;
-                      }
-                      setState("bookmarks", ix, "tags", (tags) => tags.filter((t) => t !== tag));
-                      await loadOverview();
-                    }}
-                  >
-                    <span>{tag}</span>
-                    <Icon id="ic-x" class="ico tag-x" />
-                  </button>
-                )}
-              </For>
             </div>
           </div>
 
-          <Show when={!isCreate() && selectedBookmark()?.deletedAt == null}>
-            <div class="field-group">
-              <label class="field-label" for="insp-link-input">
-                RELATED
-              </label>
+          <div class="prop-row prop-row-top">
+            <label class="prop-label" for="insp-tag-input">
+              Tags
+            </label>
+            <div class="prop-tags-cell">
+              <div id="insp-tags" class="peek-tags">
+                <For each={activeTags()}>
+                  {(tag) => (
+                    <button
+                      type="button"
+                      class="peek-tag"
+                      onClick={async () => {
+                        if (isCreate()) {
+                          setState("draft", "tags", (tags) => tags.filter((t) => t !== tag));
+                          return;
+                        }
+                        const bm = selectedBookmark();
+                        if (!bm) return;
+                        const ix = state.selectedIndex;
+                        await tauri.removeTag(bm.id, tag);
+                        if (
+                          state.filter.collection.type === "untagged" ||
+                          state.filter.tags.length > 0
+                        ) {
+                          await reloadAll();
+                          return;
+                        }
+                        setState("bookmarks", ix, "tags", (tags) => tags.filter((t) => t !== tag));
+                        await loadOverview();
+                      }}
+                    >
+                      <span>{tag}</span>
+                      <Icon id="ic-x" class="ico tag-x" />
+                    </button>
+                  )}
+                </For>
+                <Show when={!tagAdding() && !isCreate() && selectedBookmark()?.deletedAt == null}>
+                  <button
+                    type="button"
+                    class="tag-add-chip"
+                    onClick={() => {
+                      setTagAdding(true);
+                      setTimeout(() => tagInputRef?.focus(), 0);
+                    }}
+                  >
+                    <Icon id="ic-plus" class="ico ico-sm" />
+                    <span>Tag</span>
+                  </button>
+                </Show>
+              </div>
+              <Show when={tagAdding() || isCreate()}>
+                <div class="tag-input-wrap">
+                  <input
+                    ref={tagInputRef}
+                    id="insp-tag-input"
+                    class="field-input tag-inline-input"
+                    type="text"
+                    placeholder="Add a tag…"
+                    autocomplete="off"
+                    spellcheck={false}
+                    aria-label="Add tag"
+                    value={tagInput()}
+                    onInput={(e) => setTagInput(e.currentTarget.value)}
+                    onFocus={() => setTagFocused(true)}
+                    onBlur={() =>
+                      setTimeout(() => {
+                        setTagFocused(false);
+                        if (!isCreate() && !tagInput().trim()) {
+                          setTagAdding(false);
+                        }
+                      }, 120)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === ",") {
+                        e.preventDefault();
+                        void addTag(tagInput());
+                      } else if (e.key === "Escape" && !isCreate()) {
+                        e.stopPropagation();
+                        setTagInput("");
+                        setTagAdding(false);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                  />
+                  <div
+                    id="tag-suggestions"
+                    class="tag-suggestions"
+                    classList={{ hidden: tagSuggestions().length === 0 }}
+                    role="listbox"
+                  >
+                    <For each={tagSuggestions()}>
+                      {(name) => (
+                        <button
+                          type="button"
+                          class="tag-suggestion"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            void addTag(name);
+                          }}
+                        >
+                          {name}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+            </div>
+          </div>
+        </div>
+
+        <section class="insp-section" aria-label="Notes">
+          <div class="insp-section-header">
+            <span class="insp-section-title">Notes</span>
+            <button
+              id="btn-notes-expand"
+              class="insp-section-icon-btn"
+              type="button"
+              aria-label="Edit notes in expanded editor"
+              title="Edit notes"
+              onClick={() => setNotesModalOpen(true)}
+            >
+              <Icon id="ic-expand" class="ico ico-sm" />
+            </button>
+          </div>
+          <Show
+            when={isCreate()}
+            fallback={
+              // biome-ignore lint/a11y/useSemanticElements: contains rendered markdown and links
+              <div
+                id="insp-notes"
+                class="insp-notes-preview"
+                role="button"
+                tabIndex={0}
+                aria-label="Edit notes"
+                onClick={(e) => {
+                  const anchor = e.target instanceof Element ? e.target.closest("a") : null;
+                  if (anchor) {
+                    const href = anchor.getAttribute("href");
+                    e.preventDefault();
+                    if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
+                      void openUrl(href);
+                    }
+                    return;
+                  }
+                  setNotesModalOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setNotesModalOpen(true);
+                  }
+                }}
+                innerHTML={
+                  notesInput().trim()
+                    ? renderMarkdown(notesInput())
+                    : '<p class="notes-preview-empty">Add personal notes…</p>'
+                }
+              />
+            }
+          >
+            <textarea
+              id="insp-notes"
+              class="field-input field-textarea"
+              placeholder="Add personal notes…"
+              rows={3}
+              value={notesInput()}
+              onInput={(e) => {
+                setNotesInput(e.currentTarget.value);
+                setState("draft", "notes", e.currentTarget.value);
+              }}
+            />
+          </Show>
+        </section>
+
+        <Show when={!isCreate() && selectedBookmark()?.deletedAt == null}>
+          <section class="insp-section" aria-label="Related bookmarks">
+            <div class="insp-section-header">
+              <span class="insp-section-title">
+                Related
+                <Show when={linkedBookmarks().length > 0}>
+                  <span class="insp-section-count">{linkedBookmarks().length}</span>
+                </Show>
+              </span>
+              <button
+                type="button"
+                class="insp-section-action"
+                onClick={() => {
+                  const next = !linkPickerOpen();
+                  setLinkPickerOpen(next);
+                  if (next) setTimeout(() => linkInputRef?.focus(), 0);
+                }}
+              >
+                <Icon id="ic-plus" class="ico ico-sm" />
+                <span>Link</span>
+              </button>
+            </div>
+            <Show when={linkPickerOpen()}>
               <div
                 class="link-input-wrap"
                 onFocusIn={() => setLinkFocused(true)}
                 onFocusOut={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                     setLinkFocused(false);
+                    if (!linkQuery().trim()) setLinkPickerOpen(false);
                   }
                 }}
               >
                 <input
+                  ref={linkInputRef}
                   id="insp-link-input"
                   class="field-input"
                   type="text"
-                  placeholder="Link a bookmark…"
+                  placeholder="Search bookmarks to link…"
                   autocomplete="off"
                   spellcheck={false}
                   aria-label="Link a bookmark"
@@ -1246,10 +1417,12 @@ export function Inspector() {
                       e.preventDefault();
                       const chosen = cands[linkActiveIndex()] ?? cands[0];
                       if (chosen) void addLinkTo(chosen);
-                    } else if (e.key === "Escape" && linkFocused()) {
+                    } else if (e.key === "Escape") {
                       e.stopPropagation();
                       setLinkFocused(false);
                       setLinkCandidates([]);
+                      setLinkQuery("");
+                      setLinkPickerOpen(false);
                       e.currentTarget.blur();
                     }
                   }}
@@ -1276,39 +1449,46 @@ export function Inspector() {
                   </div>
                 </Show>
               </div>
-              <Show when={linkedBookmarks().length > 0}>
-                <div id="insp-links" class="linked-bookmarks">
-                  <For each={linkedBookmarks()}>
-                    {(link) => (
-                      <div class="linked-bookmark-item">
-                        <button
-                          type="button"
-                          class="linked-bookmark-main"
-                          onClick={() => void jumpToBookmark(link.id)}
-                        >
-                          <LinkBookmarkIcon item={link} />
-                          <span class="linked-bookmark-text">
-                            <span class="linked-bookmark-title">{link.title || link.url}</span>
-                            <span class="linked-bookmark-domain">{link.domain}</span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          class="linked-bookmark-remove"
-                          aria-label="Remove link"
-                          title="Remove link"
-                          onClick={() => void removeLinkFrom(link.id)}
-                        >
-                          <Icon id="ic-x" class="ico ico-sm" />
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
-            </div>
-          </Show>
-        </div>
+            </Show>
+            <Show
+              when={linkedBookmarks().length > 0}
+              fallback={
+                <Show when={!linkPickerOpen()}>
+                  <p class="insp-empty-hint">No linked bookmarks</p>
+                </Show>
+              }
+            >
+              <div id="insp-links" class="linked-bookmarks">
+                <For each={linkedBookmarks()}>
+                  {(link) => (
+                    <div class="linked-bookmark-item">
+                      <button
+                        type="button"
+                        class="linked-bookmark-main"
+                        onClick={() => void jumpToBookmark(link.id)}
+                      >
+                        <LinkBookmarkIcon item={link} />
+                        <span class="linked-bookmark-text">
+                          <span class="linked-bookmark-title">{link.title || link.url}</span>
+                          <span class="linked-bookmark-domain">{link.domain}</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        class="linked-bookmark-remove"
+                        aria-label="Remove link"
+                        title="Remove link"
+                        onClick={() => void removeLinkFrom(link.id)}
+                      >
+                        <Icon id="ic-x" class="ico ico-sm" />
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </section>
+        </Show>
 
         <div class="inspector-footer">
           <div id="insp-timestamps" class="insp-timestamps">
