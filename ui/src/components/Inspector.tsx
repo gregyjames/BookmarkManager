@@ -478,6 +478,9 @@ export function Inspector() {
       );
       const folderChanged = input.folderId !== bm.folderId;
       const filterMayExclude = Boolean(state.filter.query.trim() || state.filter.domain);
+      if (overrides.thumbnailUri !== undefined) {
+        thumbnailCache.set(bm.id, overrides.thumbnailUri);
+      }
       if (!folderChanged && propagated === 0 && !filterMayExclude) {
         setState("bookmarks", ix, (prev) => ({
           ...prev,
@@ -494,7 +497,6 @@ export function Inspector() {
           lastModified: Date.now() * 1000,
         }));
         if (overrides.thumbnailUri !== undefined) {
-          thumbnailCache.set(bm.id, overrides.thumbnailUri);
           setCoverUri(overrides.thumbnailUri);
           setCoverFailed(false);
         }
