@@ -12,6 +12,7 @@ import { WelcomeOverlay } from "./components/WelcomeOverlay";
 import {
   activeStatusMessage,
   applyFlushStatus,
+  applyLockedVault,
   applyThemeMode,
   authMode,
   autoLockMinutes,
@@ -21,7 +22,6 @@ import {
   copySelectedUrl,
   dbInfo,
   dropOverlayOpen,
-  getLastActivityAt,
   graphModalOpen,
   importViaDialog,
   initVaultOnLoad,
@@ -48,7 +48,7 @@ import {
   welcomeOpen,
 } from "./store";
 import { syncSylvaBackdrop } from "./sylva";
-import { listenBookmarksChanged, listenVaultFlushStatus, tauri } from "./tauri";
+import { listenBookmarksChanged, listenVaultFlushStatus, listenVaultLocked, tauri } from "./tauri";
 import { computeScrollTopForIndex, IS_MAC, isFileDrag } from "./utils";
 
 function applyPlatformAdjustments(): void {
@@ -61,7 +61,6 @@ export function App() {
   let listContainerRef: HTMLDivElement | undefined;
   let dragDepth = 0;
   let activityThrottled = 0;
-  let lastTickAt = Date.now();
 
   createEffect(() => {
     syncSylvaBackdrop(sylvaRef ?? null, welcomeOpen(), authMode() != null);
@@ -217,7 +216,7 @@ export function App() {
 
     const handleActivity = () => {
       const now = Date.now();
-      if (now - activityThrottled < 1000) return;
+      if (now - activityThrottled < 5000) return;
       activityThrottled = now;
       markUserActivity();
     };
@@ -226,19 +225,7 @@ export function App() {
       window.addEventListener(evt, handleActivity, { passive: true });
     }
 
-    const autoLockTimer = setInterval(() => {
-      const now = Date.now();
-      const jumped = now - lastTickAt > 30_000;
-      lastTickAt = now;
-      const info = dbInfo();
-      const mins = autoLockMinutes();
-      if (!info?.encrypted || info?.locked || mins <= 0) return;
-      if (jumped) {
-        void lockVault("Locked after system sleep.");
-      } else if (now - getLastActivityAt() >= mins * 60_000) {
-        void lockVault("Locked due to inactivity.");
-      }
-    }, 10_000);
+    void tauri.setAutoLockMinutes(autoLockMinutes()).catch(() => {});
 
     const handleDragEnter = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
@@ -282,6 +269,10 @@ export function App() {
       }
     });
 
+    listenVaultLocked(({ info, reason }) => {
+      applyLockedVault(info, reason);
+    });
+
     listenVaultFlushStatus(({ seq, error, recovered }) => {
       if (!applyFlushStatus(seq, error)) return;
       if (!error && recovered) {
@@ -297,7 +288,6 @@ export function App() {
       for (const evt of activityEvents) {
         window.removeEventListener(evt, handleActivity);
       }
-      clearInterval(autoLockTimer);
       window.removeEventListener("dragenter", handleDragEnter);
       window.removeEventListener("dragover", handleDragOver);
       window.removeEventListener("dragleave", handleDragLeave);

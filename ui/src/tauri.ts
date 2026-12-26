@@ -81,6 +81,8 @@ export const tauri = {
   pickAndCreateDatabase: () => invoke<DbInfo | null>("pick_and_create_database"),
   lockDatabase: () => invoke<DbInfo>("lock_database"),
   unlockDatabase: (passphrase: string) => invoke<DbInfo>("unlock_database", { passphrase }),
+  setAutoLockMinutes: (minutes: number) => invoke<void>("set_auto_lock_minutes", { minutes }),
+  recordActivity: () => invoke<void>("record_activity"),
   encryptDatabase: (passphrase: string) => invoke<DbInfo>("encrypt_database", { passphrase }),
   changePassphrase: (currentPassphrase: string, newPassphrase: string) =>
     invoke<DbInfo>("change_passphrase", { currentPassphrase, newPassphrase }),
@@ -99,6 +101,19 @@ export interface FlushStatusEvent {
   seq: number;
   error: string | null;
   recovered: boolean;
+}
+
+export interface VaultLockedEvent {
+  info: DbInfo;
+  reason: string;
+}
+
+export function listenVaultLocked(handler: (event: VaultLockedEvent) => void): void {
+  if (window.__TAURI__.event?.listen) {
+    window.__TAURI__.event.listen<VaultLockedEvent>("vault-locked", (event) => {
+      if (event.payload) handler(event.payload);
+    });
+  }
 }
 
 export function listenVaultFlushStatus(handler: (status: FlushStatusEvent) => void): void {
