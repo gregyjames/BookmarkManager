@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "bookmarks"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",
