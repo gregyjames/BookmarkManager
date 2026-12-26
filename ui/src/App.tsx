@@ -14,8 +14,10 @@ import {
   applyLockedVault,
   applyThemeMode,
   authMode,
+  bumpLinksRevision,
   clearFilters,
   clearNavHistory,
+  clearThumbnailCache,
   closeGraphModal,
   copySelectedUrl,
   dbInfo,
@@ -291,6 +293,8 @@ export function App() {
 
     listenBookmarksChanged(() => {
       if (!dbInfo()?.locked) {
+        clearThumbnailCache();
+        bumpLinksRevision();
         reloadAll().catch(() => {});
       }
     });
