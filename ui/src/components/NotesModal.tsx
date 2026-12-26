@@ -185,10 +185,10 @@ export function NotesModal() {
           lastModified: Date.now() * 1000,
         }));
       }
+      await refreshBookmarks().catch(() => {});
       setStatus("Saved notes");
     }
     bumpLinksRevision();
-    void refreshBookmarks().catch(() => {});
     setSaving(false);
     setNotesModalOpen(false);
     return true;

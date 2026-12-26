@@ -260,6 +260,11 @@ export function BookmarkList(props: { listRef?: (el: HTMLDivElement) => void }) 
                           e.stopPropagation();
                           void filterRelatedTo(bm);
                         }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.stopPropagation();
+                          }
+                        }}
                       >
                         <Icon id="ic-link" class="ico bm-link-ico" />
                         <span>{bm.linkCount}</span>

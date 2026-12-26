@@ -719,16 +719,16 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 400px;
-  flex: 1;
+  min-height: 0;
+  flex: 1 1 auto;
   background: var(--surface-elevated);
   overflow: hidden;
 }
 
 .graph-svg {
   width: 100%;
-  height: auto;
-  max-height: 500px;
+  height: 100%;
+  max-height: 100%;
   display: block;
 }
 

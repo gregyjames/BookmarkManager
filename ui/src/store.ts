@@ -371,6 +371,8 @@ export async function filterRelatedTo(bm: {
   url: string;
 }): Promise<void> {
   clearNavHistory();
+  const seq = ++navJumpSeq;
+  const reqSession = state.dbSession;
   setRelatedToTitle(bm.title.trim() || bm.url);
   setState(
     "filter",
@@ -383,6 +385,9 @@ export async function filterRelatedTo(bm: {
     }),
   );
   await refreshBookmarks();
+  if (seq !== navJumpSeq || state.dbSession !== reqSession || state.filter.relatedTo !== bm.id) {
+    return;
+  }
   const idx = state.bookmarks.findIndex((b) => b.id === bm.id);
   if (idx >= 0) {
     setState({ selectedIndex: idx, inspectorMode: "edit" });

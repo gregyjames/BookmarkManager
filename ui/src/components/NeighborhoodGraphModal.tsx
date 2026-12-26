@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import {
   closeGraphModal,
   filterRelatedTo,
@@ -109,6 +109,10 @@ function edgePath(a: PositionedNode, b: PositionedNode): string {
 }
 
 export function NeighborhoodGraphModal() {
+  let modalRef: HTMLDivElement | undefined;
+  let previousFocus: HTMLElement | null = null;
+  let singleClickTimer: ReturnType<typeof setTimeout> | null = null;
+
   const [depth, setDepth] = createSignal<1 | 2>(2);
   const [graph, setGraph] = createSignal<BookmarkNeighborhoodGraph | null>(null);
   const [loading, setLoading] = createSignal(false);
@@ -117,14 +121,35 @@ export function NeighborhoodGraphModal() {
   const [initialCenterId, setInitialCenterId] = createSignal<number | null>(null);
   let loadSeq = 0;
 
+  const clearSingleClickTimer = () => {
+    if (singleClickTimer != null) {
+      clearTimeout(singleClickTimer);
+      singleClickTimer = null;
+    }
+  };
+
+  onCleanup(clearSingleClickTimer);
+
   createEffect(() => {
     const open = graphModalOpen();
     const center = graphCenterId();
-    if (open && center != null && initialCenterId() == null) {
-      setInitialCenterId(center);
-    } else if (!open) {
+    if (open) {
+      if (center != null && initialCenterId() == null) {
+        setInitialCenterId(center);
+      }
+      if (!previousFocus && document.activeElement instanceof HTMLElement) {
+        previousFocus = document.activeElement;
+      }
+      requestAnimationFrame(() => modalRef?.focus());
+    } else {
+      clearSingleClickTimer();
       setInitialCenterId(null);
       setHoveredId(null);
+      const restoreTarget = previousFocus;
+      previousFocus = null;
+      if (restoreTarget?.isConnected) {
+        restoreTarget.focus();
+      }
     }
   });
 
@@ -137,12 +162,15 @@ export function NeighborhoodGraphModal() {
     if (!open || center == null) {
       loadSeq += 1;
       setGraph(null);
+      setHoveredId(null);
       setLoading(false);
       setError(null);
       return;
     }
     const seq = ++loadSeq;
     const reqSession = state.dbSession;
+    setGraph(null);
+    setHoveredId(null);
     setLoading(true);
     setError(null);
     tauri
@@ -160,6 +188,28 @@ export function NeighborhoodGraphModal() {
         }
       });
   });
+
+  const handleModalKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Tab" || !modalRef) return;
+    const focusables = Array.from(
+      modalRef.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (e.shiftKey) {
+      if (!active || active === first || active === modalRef || !modalRef.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (!active || active === last || !modalRef.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const positionedNodes = createMemo(() => {
     const g = graph();
@@ -217,10 +267,13 @@ export function NeighborhoodGraphModal() {
         }}
       >
         <div
+          ref={modalRef}
           class="graph-modal"
           role="dialog"
           aria-modal="true"
           aria-label="Bookmark neighborhood graph"
+          tabIndex={-1}
+          onKeyDown={handleModalKeyDown}
         >
           <header class="graph-header">
             <div class="graph-header-left">
@@ -372,14 +425,25 @@ export function NeighborhoodGraphModal() {
                           onMouseEnter={() => setHoveredId(p.node.id)}
                           onMouseLeave={() => setHoveredId(null)}
                           onClick={() => {
-                            if (!isCenter()) setGraphCenterId(p.node.id);
+                            if (isCenter()) return;
+                            clearSingleClickTimer();
+                            const targetId = p.node.id;
+                            singleClickTimer = setTimeout(() => {
+                              singleClickTimer = null;
+                              setGraphCenterId(targetId);
+                            }, 220);
                           }}
                           onDblClick={() => {
+                            clearSingleClickTimer();
                             closeGraphModal();
                             void jumpToBookmark(p.node.id);
                           }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.stopImmediatePropagation();
+                              clearSingleClickTimer();
                               closeGraphModal();
                               void jumpToBookmark(p.node.id);
                             }

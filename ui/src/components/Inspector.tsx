@@ -319,6 +319,7 @@ export function Inspector() {
     const targetId = bm.id;
     const reqSession = state.dbSession;
     const seq = ++suggestedLoadSeq;
+    setSuggestedLinks([]);
     tauri
       .suggestBookmarkLinks(targetId, 4)
       .then((rows) => {
