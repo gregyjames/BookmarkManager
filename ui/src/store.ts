@@ -179,16 +179,11 @@ export async function flushPendingInspectorEdits(): Promise<boolean> {
   return pendingInspectorSaveHook();
 }
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-let lastActivityAt = Date.now();
 let isLocking = false;
 let lastFlushStatusSeq = 0;
 
 export function markUserActivity(): void {
-  lastActivityAt = Date.now();
-}
-
-export function getLastActivityAt(): number {
-  return lastActivityAt;
+  void tauri.recordActivity().catch(() => {});
 }
 
 export function setFlushError(err: string | null): void {
@@ -657,17 +652,21 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
   setStatus(`${verb} ${info.name}`);
 }
 
+export function applyLockedVault(info: DbInfo, reason?: string): void {
+  batch(() => {
+    setDbInfo(info);
+    clearUiForLock();
+    openAuthDialog("unlock", reason ?? null);
+  });
+}
+
 export async function lockVault(reason?: string): Promise<void> {
   const current = dbInfo();
   if (!current?.encrypted || current?.locked || isLocking) return;
   isLocking = true;
   try {
     const info = await tauri.lockDatabase();
-    batch(() => {
-      setDbInfo(info);
-      clearUiForLock();
-      openAuthDialog("unlock", reason ?? null);
-    });
+    applyLockedVault(info, reason);
   } catch (err) {
     setStatus(`Lock failed: ${err}`);
   } finally {
@@ -681,7 +680,7 @@ export function cycleAutoLock(): void {
   const next = AUTO_LOCK_OPTIONS[(idx + 1) % AUTO_LOCK_OPTIONS.length];
   setAutoLockMinutes(next);
   localStorage.setItem(AUTO_LOCK_KEY, String(next));
-  lastActivityAt = Date.now();
+  void tauri.setAutoLockMinutes(next).catch(() => {});
   setStatus(next > 0 ? `Auto-lock set to ${next} min` : "Auto-lock disabled");
 }
 
