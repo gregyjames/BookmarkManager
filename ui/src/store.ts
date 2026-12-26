@@ -459,13 +459,15 @@ export async function jumpToBookmark(
 }
 
 export async function navigateBack(): Promise<void> {
+  if (navBackStack().length === 0) return;
   const reqSession = state.dbSession;
+  const currentId = selectedBookmark()?.id ?? null;
+  const navSeq = ++navJumpSeq;
   if (!(await flushPendingInspectorEdits())) return;
-  if (state.dbSession !== reqSession) return;
+  if (navJumpSeq !== navSeq || state.dbSession !== reqSession) return;
   const back = navBackStack();
   if (back.length === 0) return;
   const targetId = back[back.length - 1];
-  const currentId = selectedBookmark()?.id ?? null;
   const result = await jumpToBookmark(targetId, { recordHistory: false });
   if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavBackStack((prev) =>
@@ -477,13 +479,15 @@ export async function navigateBack(): Promise<void> {
 }
 
 export async function navigateForward(): Promise<void> {
+  if (navForwardStack().length === 0) return;
   const reqSession = state.dbSession;
+  const currentId = selectedBookmark()?.id ?? null;
+  const navSeq = ++navJumpSeq;
   if (!(await flushPendingInspectorEdits())) return;
-  if (state.dbSession !== reqSession) return;
+  if (navJumpSeq !== navSeq || state.dbSession !== reqSession) return;
   const fwd = navForwardStack();
   if (fwd.length === 0) return;
   const targetId = fwd[fwd.length - 1];
-  const currentId = selectedBookmark()?.id ?? null;
   const result = await jumpToBookmark(targetId, { recordHistory: false });
   if (result === "aborted" || state.dbSession !== reqSession) return;
   setNavForwardStack((prev) =>

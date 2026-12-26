@@ -99,7 +99,7 @@ export function Inspector() {
   });
 
   const selectedBookmarkId = createMemo(() =>
-    isCreate() ? null : (selectedBookmark()?.id ?? null),
+    state.inspectorMode === "create" ? null : (selectedBookmark()?.id ?? null),
   );
 
   createEffect(() => {
@@ -800,7 +800,7 @@ export function Inspector() {
                     } else if (e.key === "ArrowDown") {
                       items[(currentIdx + 1) % items.length]?.focus();
                     } else {
-                      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+                      items[currentIdx <= 0 ? items.length - 1 : currentIdx - 1]?.focus();
                     }
                     return;
                   }
