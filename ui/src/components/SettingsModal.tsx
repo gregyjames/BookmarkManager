@@ -68,12 +68,59 @@ function SettingSwitch(props: {
 }
 
 export function SettingsModal() {
+  let modalRef: HTMLDivElement | undefined;
+  let previouslyFocused: HTMLElement | null = null;
   const [activeTab, setActiveTab] = createSignal<SettingsTab>("appearance");
   const [bridgeInfo, setBridgeInfo] = createSignal<BridgeInfo | null>(null);
   const [bridgeLoading, setBridgeLoading] = createSignal(false);
   const [bridgeError, setBridgeError] = createSignal<string | null>(null);
   const [showToken, setShowToken] = createSignal(false);
   const [copied, setCopied] = createSignal(false);
+
+  createEffect(() => {
+    const open = settingsModalOpen();
+    if (open) {
+      previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      requestAnimationFrame(() => {
+        if (!modalRef) return;
+        const target =
+          modalRef.querySelector<HTMLElement>(".settings-nav-item.active") ??
+          modalRef.querySelector<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          );
+        target?.focus();
+      });
+    } else if (previouslyFocused) {
+      const toRestore = previouslyFocused;
+      previouslyFocused = null;
+      if (toRestore.isConnected) {
+        toRestore.focus();
+      }
+    }
+  });
+
+  const handleModalKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Tab" || !modalRef) return;
+    const focusables = Array.from(
+      modalRef.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !modalRef.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !modalRef.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   createEffect(() => {
     if (!settingsModalOpen() || activeTab() !== "extension") return;
@@ -119,7 +166,14 @@ export function SettingsModal() {
           if (e.target === e.currentTarget) setSettingsModalOpen(false);
         }}
       >
-        <div class="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
+        <div
+          ref={modalRef}
+          class="settings-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
+          onKeyDown={handleModalKeyDown}
+        >
           <aside class="settings-rail" aria-label="Settings sections">
             <div class="settings-rail-header">
               <h2 class="settings-rail-title">Settings</h2>
