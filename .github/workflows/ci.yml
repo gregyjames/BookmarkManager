@@ -10,7 +10,7 @@ on:
       - "THIRD_PARTY_LICENSES.md"
       - "assets/**"
       - "docs/**"
-      - "extension/**"
+      - "extension/README.md"
   pull_request:
     paths-ignore:
       - "README.md"
@@ -19,7 +19,7 @@ on:
       - "THIRD_PARTY_LICENSES.md"
       - "assets/**"
       - "docs/**"
-      - "extension/**"
+      - "extension/README.md"
 
 concurrency:
   group: ci-${{ github.ref }}
