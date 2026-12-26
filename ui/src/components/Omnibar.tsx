@@ -113,10 +113,9 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
 
         <button
           id="btn-inspect"
-          class="btn btn-ghost"
+          class="btn btn-ghost tip-host"
           type="button"
           aria-pressed={state.inspectorMode === "edit"}
-          title="Toggle inspector (Space)"
           onClick={() => {
             setState({
               inspectorMode: state.inspectorMode === "edit" ? "closed" : "edit",
@@ -128,26 +127,31 @@ export function Omnibar(props: { searchRef?: (el: HTMLInputElement) => void }) {
         >
           <Icon id="ic-inspect" class="ico ico-sm" />
           <span>Inspect</span>
+          <span class="ui-tip" aria-hidden="true">
+            <span>Inspector</span>
+            <span class="kbd-hint">Space</span>
+          </span>
         </button>
-        <button
-          id="btn-new"
-          class="btn btn-ghost"
-          type="button"
-          title={`New bookmark (${MOD_KEY}N)`}
-          onClick={openCreateMode}
-        >
+        <button id="btn-new" class="btn btn-ghost tip-host" type="button" onClick={openCreateMode}>
           <Icon id="ic-plus" class="ico ico-sm" />
           <span>New</span>
+          <span class="ui-tip" aria-hidden="true">
+            <span>New bookmark</span>
+            <span class="kbd-hint">{`${MOD_KEY}N`}</span>
+          </span>
         </button>
         <button
           id="btn-import"
-          class="btn btn-primary"
+          class="btn btn-primary tip-host"
           type="button"
-          title={`Import Firefox JSON or Netscape HTML (${MOD_KEY}I)`}
           onClick={() => void importViaDialog()}
         >
           <Icon id="ic-import" class="ico ico-sm" />
           <span>Import…</span>
+          <span class="ui-tip ui-tip-right" aria-hidden="true">
+            <span>Import</span>
+            <span class="kbd-hint">{`${MOD_KEY}I`}</span>
+          </span>
         </button>
       </header>
 

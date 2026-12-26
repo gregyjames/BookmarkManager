@@ -20,6 +20,8 @@
 }
 
 .omnibar {
+  position: relative;
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 8px;

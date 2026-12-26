@@ -735,25 +735,31 @@ export function Inspector() {
                 <Show when={canGoBack() || canGoForward()}>
                   <button
                     id="btn-nav-back"
-                    class="folder-act-btn inspector-nav-btn"
+                    class="folder-act-btn inspector-nav-btn tip-host"
                     type="button"
                     disabled={!canGoBack()}
                     aria-label="Back to previous bookmark"
-                    title={`Back (${MOD_KEY}[)`}
                     onClick={() => void navigateBack()}
                   >
                     <Icon id="ic-arrow-left" class="ico ico-sm" />
+                    <span class="ui-tip ui-tip-left" aria-hidden="true">
+                      <span>Back</span>
+                      <span class="kbd-hint">{`${MOD_KEY}[`}</span>
+                    </span>
                   </button>
                   <button
                     id="btn-nav-forward"
-                    class="folder-act-btn inspector-nav-btn"
+                    class="folder-act-btn inspector-nav-btn tip-host"
                     type="button"
                     disabled={!canGoForward()}
                     aria-label="Forward to next bookmark"
-                    title={`Forward (${MOD_KEY}])`}
                     onClick={() => void navigateForward()}
                   >
                     <Icon id="ic-arrow-right" class="ico ico-sm" />
+                    <span class="ui-tip ui-tip-left" aria-hidden="true">
+                      <span>Forward</span>
+                      <span class="kbd-hint">{`${MOD_KEY}]`}</span>
+                    </span>
                   </button>
                 </Show>
               }
