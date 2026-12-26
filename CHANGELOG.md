@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.0](https://github.com/gregyjames/Evermark/compare/v1.8.0...v1.9.0) (2026-12-26)
+
+
+### Features
+
+* add macOS menu bar tray and Rust background auto-lock ([#33](https://github.com/gregyjames/Evermark/issues/33)) ([53604ff](https://github.com/gregyjames/Evermark/commit/53604ff73f793dfcb1e2f6732d6cbdd3542281d1))
+* add Settings modal with Rust-persisted config ([#35](https://github.com/gregyjames/Evermark/issues/35)) ([287dcfc](https://github.com/gregyjames/Evermark/commit/287dcfc959c48f9fedd37ae220bcfcdeb714839d))
+
 ## [1.8.0](https://github.com/gregyjames/Evermark/compare/v1.7.0...v1.8.0) (2026-12-26)
 
 
