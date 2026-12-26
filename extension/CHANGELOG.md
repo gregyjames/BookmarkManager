@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/gregyjames/Evermark/compare/extension-v0.5.0...extension-v1.0.0) (2026-12-26)
+
+
+### Features
+
+* initial release under AGPLv3 ([df11f5f](https://github.com/gregyjames/Evermark/commit/df11f5f5f374b72c7d0572108284dc9d671ea743))
+
 ## [0.5.0](https://github.com/gregyjames/Evermark/compare/extension-v0.4.0...extension-v0.5.0) (2026-12-26)
 
 
