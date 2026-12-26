@@ -8,7 +8,11 @@
       "release-type": "rust",
       "include-component-in-tag": false,
       "exclude-paths": [
-        "extension"
+        "extension",
+        ".github",
+        "Taskfile.yml",
+        "biome.json",
+        "docs"
       ],
       "extra-files": [
         {
