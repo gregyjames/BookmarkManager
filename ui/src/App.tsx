@@ -92,6 +92,8 @@ export function App() {
     };
     document.addEventListener("visibilitychange", handleVisibility);
 
+    const isVaultBlocked = () => welcomeOpen() || authMode() != null || Boolean(dbInfo()?.locked);
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeTag = document.activeElement?.tagName ?? "";
       const inInput = ["INPUT", "TEXTAREA", "SELECT"].includes(activeTag);
@@ -104,6 +106,7 @@ export function App() {
           return;
         }
       }
+      if (isVaultBlocked()) return;
       if (isNotesModalVisible()) return;
       if (graphModalOpen()) {
         if (e.key === "Escape") {
@@ -243,13 +246,13 @@ export function App() {
     void loadSettings();
 
     const handleDragEnter = (e: DragEvent) => {
-      if (!isFileDrag(e)) return;
+      if (isVaultBlocked() || !isFileDrag(e)) return;
       e.preventDefault();
       dragDepth++;
       setDropOverlayOpen(true);
     };
     const handleDragOver = (e: DragEvent) => {
-      if (!isFileDrag(e)) return;
+      if (isVaultBlocked() || !isFileDrag(e)) return;
       e.preventDefault();
     };
     const handleDragLeave = (e: DragEvent) => {
@@ -262,6 +265,7 @@ export function App() {
       e.preventDefault();
       dragDepth = 0;
       setDropOverlayOpen(false);
+      if (isVaultBlocked()) return;
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       try {
