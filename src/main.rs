@@ -9,6 +9,7 @@ mod firefox;
 mod flush;
 mod gui;
 mod netscape;
+mod settings;
 
 use std::path::Path;
 use std::process::ExitCode;

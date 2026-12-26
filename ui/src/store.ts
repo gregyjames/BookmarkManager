@@ -3,6 +3,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { loadRecentDbs, RECENT_DBS_KEY, recordRecentDb, removeRecentDbEntry } from "./recents";
 import { tauri } from "./tauri";
 import type {
+  AppSettings,
   AuthMode,
   BookmarkFilter,
   BookmarkRow,
@@ -130,6 +131,7 @@ export function closeGraphModal(): void {
   setGraphModalOpen(false);
 }
 export const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
+export const [settingsModalOpen, setSettingsModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
 export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
   (() => {
@@ -137,6 +139,14 @@ export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
     return isThemeMode(saved) ? saved : "system";
   })(),
 );
+export const [appSettings, setAppSettings] = createSignal<AppSettings>({
+  theme: themeMode(),
+  autoLockMinutes: autoLockMinutes(),
+  lockOnSleep: true,
+  keepRunningInTray: true,
+  hideDockWhenClosed: true,
+  trayClickOpensMenu: true,
+});
 export const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
 export const [flushErrorMessage, setFlushErrorMessage] = createSignal<string | null>(null);
 export const [dropOverlayOpen, setDropOverlayOpen] = createSignal(false);
@@ -674,13 +684,69 @@ export async function lockVault(reason?: string): Promise<void> {
   }
 }
 
+const DEFAULT_BACKEND_SETTINGS: AppSettings = {
+  theme: "system",
+  autoLockMinutes: 15,
+  lockOnSleep: true,
+  keepRunningInTray: true,
+  hideDockWhenClosed: true,
+  trayClickOpensMenu: true,
+};
+let confirmedSettings: AppSettings = { ...DEFAULT_BACKEND_SETTINGS };
+let settingsRev = 0;
+let settingsSaveChain: Promise<void> = Promise.resolve();
+
+function applySettingsToUi(s: AppSettings): void {
+  batch(() => {
+    setAppSettings(s);
+    setAutoLockMinutes(s.autoLockMinutes);
+    localStorage.setItem(AUTO_LOCK_KEY, String(s.autoLockMinutes));
+    applyThemeMode(s.theme);
+  });
+}
+
+export async function loadSettings(): Promise<void> {
+  const rev = settingsRev;
+  try {
+    const loaded = await tauri.getSettings();
+    if (rev !== settingsRev) return;
+    if (loaded !== null) {
+      confirmedSettings = loaded;
+      applySettingsToUi(loaded);
+    } else {
+      await patchSettings({});
+    }
+  } catch {
+    void tauri.setAutoLockMinutes(autoLockMinutes()).catch(() => {});
+  }
+}
+
+export async function patchSettings(partial: Partial<AppSettings>): Promise<void> {
+  const rev = ++settingsRev;
+  const next: AppSettings = { ...appSettings(), ...partial };
+  applySettingsToUi(next);
+  settingsSaveChain = settingsSaveChain.then(async () => {
+    try {
+      const saved = await tauri.updateSettings(next);
+      confirmedSettings = saved;
+      if (rev === settingsRev) {
+        applySettingsToUi(saved);
+      }
+    } catch (err) {
+      setStatus(`Failed to save settings: ${err}`);
+      if (rev === settingsRev) {
+        applySettingsToUi(confirmedSettings);
+      }
+    }
+  });
+  await settingsSaveChain;
+}
+
 export function cycleAutoLock(): void {
   const current = autoLockMinutes();
   const idx = AUTO_LOCK_OPTIONS.indexOf(current as (typeof AUTO_LOCK_OPTIONS)[number]);
   const next = AUTO_LOCK_OPTIONS[(idx + 1) % AUTO_LOCK_OPTIONS.length];
-  setAutoLockMinutes(next);
-  localStorage.setItem(AUTO_LOCK_KEY, String(next));
-  void tauri.setAutoLockMinutes(next).catch(() => {});
+  void patchSettings({ autoLockMinutes: next });
   setStatus(next > 0 ? `Auto-lock set to ${next} min` : "Auto-lock disabled");
 }
 
@@ -697,7 +763,7 @@ export function applyThemeMode(mode: ThemeMode): void {
 export function cycleTheme(): void {
   const current = themeMode();
   const next = THEME_MODES[(THEME_MODES.indexOf(current) + 1) % THEME_MODES.length];
-  applyThemeMode(next);
+  void patchSettings({ theme: next });
 }
 
 export async function initVaultOnLoad(): Promise<void> {

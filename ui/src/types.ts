@@ -119,6 +119,15 @@ export interface BridgeInfo {
   token: string;
 }
 
+export interface AppSettings {
+  theme: ThemeMode;
+  autoLockMinutes: number;
+  lockOnSleep: boolean;
+  keepRunningInTray: boolean;
+  hideDockWhenClosed: boolean;
+  trayClickOpensMenu: boolean;
+}
+
 export interface UpdateBookmarkInput {
   title: string;
   url: string;

@@ -1,8 +1,6 @@
 import { createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import appIconUrl from "../../app-icon.png";
 import {
-  autoLockMinutes,
-  cycleAutoLock,
   cycleTheme,
   dbInfo,
   dbMenuOpen,
@@ -10,11 +8,11 @@ import {
   expandFolder,
   lockVault,
   onDatabaseSwitched,
-  openAuthDialog,
   refreshBookmarks,
   reloadAll,
   setCollectionFilter,
   setDbMenuOpen,
+  setSettingsModalOpen,
   setShortcutsModalOpen,
   setState,
   setStatus,
@@ -125,16 +123,6 @@ export function Sidebar() {
       }
     } catch (err) {
       setStatus(`Export failed: ${err}`);
-    }
-  };
-
-  const handleCopyToken = async () => {
-    try {
-      const info = await tauri.getBridgeInfo();
-      await navigator.clipboard.writeText(info.token);
-      setStatus(`Copied extension token (127.0.0.1:${info.port})`);
-    } catch (err) {
-      setStatus(`Could not copy token: ${err}`);
     }
   };
 
@@ -419,86 +407,25 @@ export function Sidebar() {
                   <span>Export HTML…</span>
                 </button>
               </div>
-              <div class="db-menu-sep" aria-hidden="true" />
-              <div class="db-menu-group">
-                <button
-                  id="btn-db-encrypt"
-                  class="db-menu-item"
-                  classList={{ hidden: !dbInfo()?.opened || dbInfo()?.encrypted }}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDbMenuOpen(false);
-                    openAuthDialog("encrypt");
-                  }}
-                >
-                  <Icon id="ic-lock" class="ico ico-sm" />
-                  <span>Encrypt database…</span>
-                </button>
-                <button
-                  id="btn-db-lock"
-                  class="db-menu-item"
-                  classList={{
-                    hidden: !dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked,
-                  }}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDbMenuOpen(false);
-                    void lockVault();
-                  }}
-                >
-                  <Icon id="ic-lock" class="ico ico-sm" />
-                  <span>Lock database</span>
-                  <span class="db-menu-kbd">{`${MOD_KEY}L`}</span>
-                </button>
-                <button
-                  id="btn-db-change-pass"
-                  class="db-menu-item"
-                  classList={{
-                    hidden: !dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked,
-                  }}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDbMenuOpen(false);
-                    openAuthDialog("change");
-                  }}
-                >
-                  <Icon id="ic-key" class="ico ico-sm" />
-                  <span>Change passphrase…</span>
-                </button>
-                <button
-                  id="btn-db-autolock"
-                  class="db-menu-item"
-                  classList={{
-                    hidden: !dbInfo()?.opened || !dbInfo()?.encrypted || dbInfo()?.locked,
-                  }}
-                  type="button"
-                  role="menuitem"
-                  onClick={cycleAutoLock}
-                >
-                  <Icon id="ic-recent" class="ico ico-sm" />
-                  <span>Auto-lock</span>
-                  <span id="db-autolock-val" class="db-menu-kbd">
-                    {autoLockMinutes() > 0 ? `${autoLockMinutes()}m` : "Off"}
-                  </span>
-                </button>
-                <button
-                  id="btn-db-decrypt"
-                  class="db-menu-item"
-                  classList={{ hidden: !dbInfo()?.opened || !dbInfo()?.encrypted }}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDbMenuOpen(false);
-                    openAuthDialog("decrypt");
-                  }}
-                >
-                  <Icon id="ic-unlock" class="ico ico-sm" />
-                  <span>Decrypt database…</span>
-                </button>
-              </div>
+              <Show when={dbInfo()?.opened && dbInfo()?.encrypted && !dbInfo()?.locked}>
+                <div class="db-menu-sep" aria-hidden="true" />
+                <div class="db-menu-group">
+                  <button
+                    id="btn-db-lock"
+                    class="db-menu-item"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDbMenuOpen(false);
+                      void lockVault();
+                    }}
+                  >
+                    <Icon id="ic-lock" class="ico ico-sm" />
+                    <span>Lock database</span>
+                    <span class="db-menu-kbd">{`${MOD_KEY}L`}</span>
+                  </button>
+                </div>
+              </Show>
             </div>
           </Show>
 
@@ -531,14 +458,18 @@ export function Sidebar() {
 
         <div class="footer-utility-row">
           <button
-            id="btn-ext-token"
-            class="footer-btn"
+            id="btn-settings"
+            class="footer-btn tip-host"
             type="button"
-            title="Copy token for browser extension"
-            onClick={handleCopyToken}
+            aria-label="Open settings"
+            onClick={() => setSettingsModalOpen(true)}
           >
-            <Icon id="ic-key" class="ico ico-sm" />
-            <span>Token</span>
+            <Icon id="ic-filter" class="ico ico-sm" />
+            <span>Settings</span>
+            <span class="ui-tip ui-tip-top ui-tip-left" aria-hidden="true">
+              <span>Settings</span>
+              <span class="kbd-hint">{`${MOD_KEY},`}</span>
+            </span>
           </button>
           <button
             id="btn-theme"

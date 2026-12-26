@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   BookmarkFilter,
   BookmarkLinkState,
   BookmarkNeighborhoodGraph,
@@ -89,6 +90,8 @@ export const tauri = {
   decryptDatabase: (passphrase: string) => invoke<DbInfo>("decrypt_database", { passphrase }),
   compactDatabase: () => invoke<void>("compact_database"),
   getBridgeInfo: () => invoke<BridgeInfo>("get_bridge_info"),
+  getSettings: () => invoke<AppSettings | null>("get_settings"),
+  updateSettings: (settings: AppSettings) => invoke<AppSettings>("update_settings", { settings }),
 };
 
 export function listenBookmarksChanged(handler: () => void): void {
