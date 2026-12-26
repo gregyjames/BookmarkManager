@@ -1,4 +1,4 @@
-import { escapeXml, isHttpUrl } from "./helpers.js";
+import { appendQuoteToNotes, escapeXml, isHttpUrl, sanitizeIconUri } from "./helpers.js";
 
 const ext = globalThis.browser ?? globalThis.chrome;
 const DEFAULT_PORT = 47821;
@@ -11,7 +11,7 @@ async function getConfig() {
   };
 }
 
-async function bridgeFetch(path) {
+async function bridgeRequest(path, options = {}) {
   const config = await getConfig();
   if (!config.token) return null;
 
@@ -19,18 +19,26 @@ async function bridgeFetch(path) {
   const timer = setTimeout(() => controller.abort(), 2500);
   try {
     const resp = await fetch(`http://127.0.0.1:${config.port}${path}`, {
+      ...options,
       headers: {
+        "Content-Type": "application/json",
         "X-Bookmarks-Token": config.token,
+        ...(options.headers || {}),
       },
       signal: controller.signal,
     });
-    if (!resp.ok) return null;
-    return await resp.json();
+    const data = await resp.json().catch(() => null);
+    return { ok: resp.ok, status: resp.status, data };
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function bridgeFetch(path) {
+  const res = await bridgeRequest(path);
+  return res?.ok ? res.data : null;
 }
 
 async function setBadge(tabId, saved) {
@@ -48,6 +56,121 @@ async function setBadge(tabId, saved) {
   } catch {
     // Tab may have closed before badge update finished.
   }
+}
+
+async function flashBadge(tabId, text, color, restoreSaved) {
+  if (typeof tabId !== "number") return;
+  try {
+    await ext.action.setBadgeText({ tabId, text });
+    await ext.action.setBadgeBackgroundColor({ tabId, color });
+    if (ext.action.setBadgeTextColor) {
+      await ext.action.setBadgeTextColor({ tabId, color: "#ffffff" });
+    }
+    setTimeout(() => {
+      setBadge(tabId, restoreSaved);
+    }, 1500);
+  } catch {
+    // Tab may have closed before badge update finished.
+  }
+}
+
+const CONTEXT_MENU_QUOTE_ID = "evermark-quote-selection";
+
+function ensureContextMenus() {
+  if (!ext.contextMenus) return;
+  ext.contextMenus.removeAll(() => {
+    void ext.runtime.lastError;
+    ext.contextMenus.create(
+      {
+        id: CONTEXT_MENU_QUOTE_ID,
+        title: "Add quote to Evermark",
+        contexts: ["selection"],
+        documentUrlPatterns: ["http://*/*", "https://*/*"],
+      },
+      () => {
+        void ext.runtime.lastError;
+      },
+    );
+  });
+}
+
+async function getExactSelection(tabId, fallbackText) {
+  if (typeof tabId === "number" && ext.scripting?.executeScript) {
+    try {
+      const results = await ext.scripting.executeScript({
+        target: { tabId },
+        func: () => globalThis.getSelection?.()?.toString() ?? "",
+      });
+      const text = results?.[0]?.result;
+      if (typeof text === "string" && text.trim().length > 0) {
+        return text;
+      }
+    } catch {
+      // Restricted pages or tabs without scripting access fall back to selectionText.
+    }
+  }
+  return fallbackText || "";
+}
+
+if (ext.runtime.onInstalled) {
+  ext.runtime.onInstalled.addListener(ensureContextMenus);
+}
+if (ext.runtime.onStartup) {
+  ext.runtime.onStartup.addListener(ensureContextMenus);
+}
+
+if (ext.contextMenus) {
+  ext.contextMenus.onClicked.addListener(async (info, tab) => {
+    if (info.menuItemId !== CONTEXT_MENU_QUOTE_ID) return;
+    const url = tab?.url || info.pageUrl || "";
+    const selection = (await getExactSelection(tab?.id, info.selectionText)).trim();
+    if (!selection || !isHttpUrl(url)) return;
+
+    const lookup = await bridgeRequest(`/bookmarks/lookup?url=${encodeURIComponent(url)}`);
+    if (!lookup?.ok) {
+      await flashBadge(tab?.id, "!", "#b8372e", false);
+      return;
+    }
+
+    const bm = lookup.data?.bookmark;
+    if (bm) {
+      const notes = appendQuoteToNotes(bm.notes || "", selection);
+      const res = await bridgeRequest(`/bookmarks/${bm.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          title: bm.title || tab?.title || "",
+          url: bm.url || url,
+          folderId: bm.folderId ?? null,
+          tags: Array.isArray(bm.tags) ? bm.tags : [],
+          notes,
+        }),
+      });
+      if (res?.ok) {
+        await flashBadge(tab?.id, "+1", "#2e5a38", true);
+      } else {
+        await flashBadge(tab?.id, "!", "#b8372e", true);
+      }
+    } else {
+      const notes = appendQuoteToNotes("", selection);
+      const res = await bridgeRequest("/bookmarks", {
+        method: "POST",
+        body: JSON.stringify({
+          title: tab?.title || "",
+          url,
+          folderId: null,
+          iconUri: sanitizeIconUri(tab?.favIconUrl || ""),
+          thumbnailUri: null,
+          tags: [],
+          notes,
+        }),
+      });
+      if (res?.ok) {
+        await flashBadge(tab?.id, "+1", "#2e5a38", true);
+      } else {
+        await flashBadge(tab?.id, "!", "#b8372e", false);
+      }
+    }
+  });
 }
 
 async function updateBadgeForTab(tabId, url) {
