@@ -1,3 +1,5 @@
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type {
   AppSettings,
   BookmarkFilter,
@@ -17,7 +19,7 @@ import type {
 } from "./types";
 
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  return window.__TAURI__.core.invoke<T>(cmd, args);
+  return tauriInvoke<T>(cmd, args);
 }
 
 export const tauri = {
@@ -95,9 +97,7 @@ export const tauri = {
 };
 
 export function listenBookmarksChanged(handler: () => void): void {
-  if (window.__TAURI__.event?.listen) {
-    window.__TAURI__.event.listen("bookmarks-changed", () => handler());
-  }
+  void listen("bookmarks-changed", () => handler()).catch(() => {});
 }
 
 export interface FlushStatusEvent {
@@ -112,17 +112,13 @@ export interface VaultLockedEvent {
 }
 
 export function listenVaultLocked(handler: (event: VaultLockedEvent) => void): void {
-  if (window.__TAURI__.event?.listen) {
-    window.__TAURI__.event.listen<VaultLockedEvent>("vault-locked", (event) => {
-      if (event.payload) handler(event.payload);
-    });
-  }
+  void listen<VaultLockedEvent>("vault-locked", (event) => {
+    if (event.payload) handler(event.payload);
+  }).catch(() => {});
 }
 
 export function listenVaultFlushStatus(handler: (status: FlushStatusEvent) => void): void {
-  if (window.__TAURI__.event?.listen) {
-    window.__TAURI__.event.listen<FlushStatusEvent>("vault-flush-status", (event) => {
-      if (event.payload) handler(event.payload);
-    });
-  }
+  void listen<FlushStatusEvent>("vault-flush-status", (event) => {
+    if (event.payload) handler(event.payload);
+  }).catch(() => {});
 }
