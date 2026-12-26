@@ -128,7 +128,14 @@ export function NeighborhoodGraphModal() {
     }
   };
 
-  onCleanup(clearSingleClickTimer);
+  onCleanup(() => {
+    clearSingleClickTimer();
+    const restoreTarget = previousFocus;
+    previousFocus = null;
+    if (restoreTarget?.isConnected) {
+      restoreTarget.focus();
+    }
+  });
 
   createEffect(() => {
     const open = graphModalOpen();
@@ -145,11 +152,6 @@ export function NeighborhoodGraphModal() {
       clearSingleClickTimer();
       setInitialCenterId(null);
       setHoveredId(null);
-      const restoreTarget = previousFocus;
-      previousFocus = null;
-      if (restoreTarget?.isConnected) {
-        restoreTarget.focus();
-      }
     }
   });
 
