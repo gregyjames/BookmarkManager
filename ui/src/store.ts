@@ -684,38 +684,54 @@ export async function lockVault(reason?: string): Promise<void> {
   }
 }
 
+let confirmedSettings: AppSettings = appSettings();
+let settingsRev = 0;
+let settingsSaveChain: Promise<void> = Promise.resolve();
+
+function applySettingsToUi(s: AppSettings): void {
+  batch(() => {
+    setAppSettings(s);
+    setAutoLockMinutes(s.autoLockMinutes);
+    localStorage.setItem(AUTO_LOCK_KEY, String(s.autoLockMinutes));
+    applyThemeMode(s.theme);
+  });
+}
+
 export async function loadSettings(): Promise<void> {
+  const rev = settingsRev;
   try {
     const loaded = await tauri.getSettings();
-    batch(() => {
-      setAppSettings(loaded);
-      setAutoLockMinutes(loaded.autoLockMinutes);
-      localStorage.setItem(AUTO_LOCK_KEY, String(loaded.autoLockMinutes));
-      applyThemeMode(loaded.theme);
-    });
+    if (rev !== settingsRev) return;
+    if (loaded !== null) {
+      confirmedSettings = loaded;
+      applySettingsToUi(loaded);
+    } else {
+      await patchSettings({});
+    }
   } catch {
     void tauri.setAutoLockMinutes(autoLockMinutes()).catch(() => {});
   }
 }
 
 export async function patchSettings(partial: Partial<AppSettings>): Promise<void> {
+  const rev = ++settingsRev;
   const next: AppSettings = { ...appSettings(), ...partial };
-  batch(() => {
-    setAppSettings(next);
-    if (partial.theme !== undefined) {
-      applyThemeMode(next.theme);
-    }
-    if (partial.autoLockMinutes !== undefined) {
-      setAutoLockMinutes(next.autoLockMinutes);
-      localStorage.setItem(AUTO_LOCK_KEY, String(next.autoLockMinutes));
+  applySettingsToUi(next);
+  settingsSaveChain = settingsSaveChain.then(async () => {
+    try {
+      const saved = await tauri.updateSettings(next);
+      confirmedSettings = saved;
+      if (rev === settingsRev) {
+        applySettingsToUi(saved);
+      }
+    } catch (err) {
+      setStatus(`Failed to save settings: ${err}`);
+      if (rev === settingsRev) {
+        applySettingsToUi(confirmedSettings);
+      }
     }
   });
-  try {
-    const saved = await tauri.updateSettings(next);
-    setAppSettings(saved);
-  } catch (err) {
-    setStatus(`Failed to save settings: ${err}`);
-  }
+  await settingsSaveChain;
 }
 
 export function cycleAutoLock(): void {
