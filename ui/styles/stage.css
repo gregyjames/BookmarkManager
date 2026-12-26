@@ -262,6 +262,44 @@
   background: var(--tag-bg-hover);
 }
 
+.bm-link-count {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.bm-link-count:hover {
+  background: var(--accent-wash);
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.bm-link-count:active {
+  transform: scale(0.96);
+}
+
+.bm-link-ico {
+  width: 10.5px;
+  height: 10.5px;
+}
+
 /* Stage Body */
 .stage-body {
   display: flex;
