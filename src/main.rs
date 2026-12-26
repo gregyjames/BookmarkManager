@@ -21,17 +21,29 @@ use crate::error::AppError;
 const DEFAULT_DB_PATH: &str = "bookmarks.db";
 
 enum Command {
-    Gui { db_path: Option<String> },
-    Import { input_path: String, db_path: String },
-    Export { output_path: String, db_path: String },
+    Gui {
+        db_path: Option<String>,
+    },
+    Import {
+        input_path: String,
+        db_path: String,
+    },
+    Export {
+        output_path: String,
+        db_path: String,
+    },
     Help,
 }
 
 fn print_usage() {
     eprintln!("Usage:");
     eprintln!("  bookmarks [--db <db-path>]                              Launch desktop GUI");
-    eprintln!("  bookmarks import <json-or-html-path> [--db <db-path>]   Import Firefox JSON or Netscape HTML");
-    eprintln!("  bookmarks export <netscape-html-path> [--db <db-path>]  Export Netscape Bookmarks HTML");
+    eprintln!(
+        "  bookmarks import <json-or-html-path> [--db <db-path>]   Import Firefox JSON or Netscape HTML"
+    );
+    eprintln!(
+        "  bookmarks export <netscape-html-path> [--db <db-path>]  Export Netscape Bookmarks HTML"
+    );
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --db <path>   Path to SQLite database (default: {DEFAULT_DB_PATH})");
@@ -72,7 +84,9 @@ fn parse_args(args: Vec<String>) -> Result<Command, AppError> {
                 }
                 arg => {
                     if input_path.is_some() {
-                        return Err(AppError::InvalidInput(format!("unexpected argument '{arg}'")));
+                        return Err(AppError::InvalidInput(format!(
+                            "unexpected argument '{arg}'"
+                        )));
                     }
                     input_path = Some(arg.to_string());
                 }
@@ -112,7 +126,9 @@ fn parse_args(args: Vec<String>) -> Result<Command, AppError> {
                 }
                 arg => {
                     if output_path.is_some() {
-                        return Err(AppError::InvalidInput(format!("unexpected argument '{arg}'")));
+                        return Err(AppError::InvalidInput(format!(
+                            "unexpected argument '{arg}'"
+                        )));
                     }
                     output_path = Some(arg.to_string());
                 }

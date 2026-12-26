@@ -137,10 +137,8 @@ mod tests {
 
     #[test]
     fn load_partial_json_uses_defaults_for_missing_fields() {
-        let base_dir = std::env::temp_dir().join(format!(
-            "evermark_settings_partial_{}",
-            std::process::id()
-        ));
+        let base_dir =
+            std::env::temp_dir().join(format!("evermark_settings_partial_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base_dir);
         fs::create_dir_all(&base_dir).unwrap();
         let path = base_dir.join("settings.json");
@@ -171,10 +169,8 @@ mod tests {
 
     #[test]
     fn load_existing_from_path_distinguishes_missing_and_saved_file() {
-        let base_dir = std::env::temp_dir().join(format!(
-            "evermark_settings_existing_{}",
-            std::process::id()
-        ));
+        let base_dir =
+            std::env::temp_dir().join(format!("evermark_settings_existing_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base_dir);
         let path = base_dir.join("settings.json");
 

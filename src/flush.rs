@@ -201,7 +201,9 @@ impl FlushCoordinator {
     }
 
     fn lock_io(&self) -> Result<MutexGuard<'_, FlushWriteState>, String> {
-        self.io_state.lock().map_err(|_| "flush lock poisoned".to_string())
+        self.io_state
+            .lock()
+            .map_err(|_| "flush lock poisoned".to_string())
     }
 
     pub(crate) fn with_io_and_session<T, F>(
@@ -373,10 +375,10 @@ impl FlushCoordinator {
                                 recovered: false,
                             });
                             if !should_shutdown {
-                                retry_delay = Some(retry_delay.map_or(
-                                    initial_retry_delay,
-                                    |d| (d * 2).min(max_retry_delay),
-                                ));
+                                retry_delay =
+                                    Some(retry_delay.map_or(initial_retry_delay, |d| {
+                                        (d * 2).min(max_retry_delay)
+                                    }));
                             }
                         }
                     }
@@ -520,10 +522,8 @@ mod tests {
     fn worker_retries_failed_flush_and_reports_recovery() {
         use std::sync::mpsc;
 
-        let base_dir = std::env::temp_dir().join(format!(
-            "bookmarks_flush_retry_test_{}",
-            std::process::id()
-        ));
+        let base_dir =
+            std::env::temp_dir().join(format!("bookmarks_flush_retry_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base_dir);
         let db_path = base_dir.join("vault.db");
         let path_str = db_path.to_string_lossy().into_owned();
@@ -671,10 +671,7 @@ mod tests {
 
         // A subsequent successful attempt resolves the recorded failure once.
         let s3 = flusher.begin_attempt();
-        assert_eq!(
-            flusher.try_clear_failure(s3),
-            ClearFailureOutcome::Cleared
-        );
+        assert_eq!(flusher.try_clear_failure(s3), ClearFailureOutcome::Cleared);
         assert_eq!(
             flusher.try_clear_failure(flusher.begin_attempt()),
             ClearFailureOutcome::NonePending

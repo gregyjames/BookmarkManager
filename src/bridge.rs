@@ -10,9 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use url::Url;
 
-use crate::db::{
-    self, BookmarkFilter, CollectionFilter, CreateBookmarkInput, UpdateBookmarkInput,
-};
+use crate::db::{self, BookmarkFilter, CollectionFilter, CreateBookmarkInput, UpdateBookmarkInput};
 use crate::favicon;
 use crate::gui::DbSession;
 
@@ -212,12 +210,7 @@ fn allowed_origin(origin: Option<&str>) -> Option<&str> {
     }
 }
 
-fn write_response(
-    stream: &mut TcpStream,
-    status: &str,
-    body: &str,
-    origin: Option<&str>,
-) {
+fn write_response(stream: &mut TcpStream, status: &str, body: &str, origin: Option<&str>) {
     let cors = match allowed_origin(origin) {
         Some(o) => format!(
             "Access-Control-Allow-Origin: {o}\r\n\
@@ -536,7 +529,12 @@ fn handle_client(
                     }
                 };
 
-                if let Some(name) = batch.folder_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(name) = batch
+                    .folder_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     match db::create_unique_folder(conn, batch.parent_id, name) {
                         Ok((fid, final_name)) => {
                             resolved_folder_id = Some(fid);
@@ -586,12 +584,7 @@ fn handle_client(
                                 });
                             let generated_title =
                                 item.title.trim().is_empty().then_some(stored_title);
-                            saved_items.push((
-                                id,
-                                stored_url,
-                                generated_title,
-                                has_icon.is_none(),
-                            ));
+                            saved_items.push((id, stored_url, generated_title, has_icon.is_none()));
                         }
                         Err(err) => {
                             let msg = err.to_string();
@@ -627,7 +620,9 @@ fn handle_client(
                     for (id, saved_url, generated_title, needs_icon) in
                         saved_items.into_iter().take(MAX_BATCH_METADATA_FETCH)
                     {
-                        let Ok(meta) = favicon::fetch_page_metadata(&saved_url, needs_icon, true).await else {
+                        let Ok(meta) =
+                            favicon::fetch_page_metadata(&saved_url, needs_icon, true).await
+                        else {
                             continue;
                         };
                         let fill_title = generated_title.is_some() && meta.title.is_some();
@@ -716,8 +711,7 @@ fn handle_client(
                                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                             )
                             .unwrap_or_else(|_| (saved_url.clone(), saved_title.clone(), None));
-                        let generated_title =
-                            saved_title.trim().is_empty().then_some(stored_title);
+                        let generated_title = saved_title.trim().is_empty().then_some(stored_title);
                         guard.schedule_flush_if_encrypted();
                         (id, stored_url, generated_title, has_icon.is_none(), epoch)
                     }
@@ -746,7 +740,9 @@ fn handle_client(
                 let app_bg = app.clone();
                 let session_bg = Arc::clone(session);
                 tauri::async_runtime::spawn(async move {
-                    let Ok(meta) = favicon::fetch_page_metadata(&stored_url, needs_icon, needs_cover).await else {
+                    let Ok(meta) =
+                        favicon::fetch_page_metadata(&stored_url, needs_icon, needs_cover).await
+                    else {
                         return;
                     };
                     let fill_title = generated_title.is_some() && meta.title.is_some();
@@ -866,12 +862,7 @@ fn handle_client(
             }
             guard.schedule_flush_if_encrypted();
             let _ = app.emit("bookmarks-changed", ());
-            write_response(
-                &mut stream,
-                "200 OK",
-                &format!("{{\"id\":{id}}}"),
-                origin,
-            );
+            write_response(&mut stream, "200 OK", &format!("{{\"id\":{id}}}"), origin);
         }
         (method, path) if method == "DELETE" && parse_bookmark_id_path(path).is_some() => {
             let id = parse_bookmark_id_path(path).unwrap();
@@ -960,8 +951,9 @@ mod tests {
 
     #[test]
     fn parse_path_and_query_decodes_url_and_limit() {
-        let (path, query) =
-            parse_path_and_query("/bookmarks/lookup?url=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&limit=5");
+        let (path, query) = parse_path_and_query(
+            "/bookmarks/lookup?url=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&limit=5",
+        );
         assert_eq!(path, "/bookmarks/lookup");
         assert_eq!(
             query.get("url").map(String::as_str),

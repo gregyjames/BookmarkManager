@@ -29,8 +29,13 @@ const ARGON2_P_COST: u32 = 1;
 const KEY_LEN: usize = 32;
 
 fn argon2_kdf() -> Result<Argon2<'static>, AppError> {
-    let params = Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, Some(KEY_LEN))
-        .map_err(|e| AppError::InvalidInput(format!("Invalid KDF parameters: {e}")))?;
+    let params = Params::new(
+        ARGON2_M_COST_KIB,
+        ARGON2_T_COST,
+        ARGON2_P_COST,
+        Some(KEY_LEN),
+    )
+    .map_err(|e| AppError::InvalidInput(format!("Invalid KDF parameters: {e}")))?;
     Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
 }
 
@@ -86,10 +91,7 @@ impl DerivedKey {
     }
 }
 
-pub fn encrypt_bytes_with_key(
-    plaintext: &[u8],
-    derived: &DerivedKey,
-) -> Result<Vec<u8>, AppError> {
+pub fn encrypt_bytes_with_key(plaintext: &[u8], derived: &DerivedKey) -> Result<Vec<u8>, AppError> {
     let mut nonce_bytes = [0u8; NONCE_LEN];
     getrandom::fill(&mut nonce_bytes)
         .map_err(|e| AppError::InvalidInput(format!("Random generation failed: {e}")))?;
@@ -220,9 +222,7 @@ pub fn load_sqlite_from_bytes(plaintext: &[u8]) -> Result<Connection, AppError> 
     load_sqlite_from_bytes_with_dirty(plaintext).map(|(conn, _)| conn)
 }
 
-pub fn load_sqlite_from_bytes_with_dirty(
-    plaintext: &[u8],
-) -> Result<(Connection, bool), AppError> {
+pub fn load_sqlite_from_bytes_with_dirty(plaintext: &[u8]) -> Result<(Connection, bool), AppError> {
     let mut conn = Connection::open_in_memory()?;
     conn.deserialize_read_exact(MAIN_DB, Cursor::new(plaintext), plaintext.len(), false)?;
     let dirty = db::init_db_with_dirty(&conn)?;
@@ -261,6 +261,7 @@ pub fn open_encrypted_connection(path: &Path, passphrase: &str) -> Result<Connec
     Ok(conn)
 }
 
+#[cfg(test)]
 pub fn save_encrypted_connection_with_key(
     conn: &mut Connection,
     path: &Path,
@@ -418,14 +419,12 @@ mod tests {
 
     #[test]
     fn encrypted_sqlite_connection_roundtrip() {
-        let tmp = std::env::temp_dir().join(format!(
-            "bookmarks_crypto_test_{}.db",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("bookmarks_crypto_test_{}.db", std::process::id()));
         let mut conn = Connection::open_in_memory().unwrap();
         db::init_db(&conn).unwrap();
         db::create_bookmark(
-            &mut conn,
+            &conn,
             &CreateBookmarkInput {
                 title: "Secret Link".to_string(),
                 url: "https://example.com/secret".to_string(),
@@ -473,7 +472,8 @@ mod tests {
         let enc_new = encrypt_bytes(&dec, "new-pass").unwrap();
 
         assert!(decrypt_bytes(&enc_new, "old-pass").is_err());
-        let reopened = load_sqlite_from_bytes(&decrypt_bytes(&enc_new, "new-pass").unwrap()).unwrap();
+        let reopened =
+            load_sqlite_from_bytes(&decrypt_bytes(&enc_new, "new-pass").unwrap()).unwrap();
         let (total, _) = db::count_bookmarks(&reopened).unwrap();
         assert_eq!(total, 1);
     }

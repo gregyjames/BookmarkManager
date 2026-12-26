@@ -73,9 +73,9 @@ pub fn decode_html_entities(input: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            s if s.starts_with("#x") || s.starts_with("#X") => {
-                u32::from_str_radix(&s[2..], 16).ok().and_then(char::from_u32)
-            }
+            s if s.starts_with("#x") || s.starts_with("#X") => u32::from_str_radix(&s[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
             s if s.starts_with('#') => s[1..].parse::<u32>().ok().and_then(char::from_u32),
             _ => None,
         };
@@ -302,9 +302,7 @@ fn collect_inline_text(tokens: &[Token], idx: &mut usize, end_tag: &str) -> Stri
             {
                 break;
             }
-            Token::EndTag { name_upper }
-                if matches!(name_upper.as_str(), "DL" | "DT") =>
-            {
+            Token::EndTag { name_upper } if matches!(name_upper.as_str(), "DL" | "DT") => {
                 break;
             }
             _ => {
@@ -394,7 +392,9 @@ pub fn import_netscape_html_str(
                     .get("HREF")
                     .map(|s| decode_html_entities(s.trim()))
                     .unwrap_or_default();
-                if href.is_empty() || (!href.starts_with("http://") && !href.starts_with("https://")) {
+                if href.is_empty()
+                    || (!href.starts_with("http://") && !href.starts_with("https://"))
+                {
                     stats.skipped_other += 1;
                     continue;
                 }
@@ -617,7 +617,15 @@ pub fn export_netscape_html_string(conn: &Connection) -> Result<(String, ExportS
                 (Some(m), Some(d)) => Some(favicon::format_data_uri(&m, &d)),
                 _ => icon_url,
             };
-            Ok((id, folder_id, title, url, icon_uri, date_added, last_modified))
+            Ok((
+                id,
+                folder_id,
+                title,
+                url,
+                icon_uri,
+                date_added,
+                last_modified,
+            ))
         })?;
         let mut out = Vec::new();
         for row in rows {
@@ -643,7 +651,10 @@ pub fn export_netscape_html_string(conn: &Connection) -> Result<(String, ExportS
 
     let mut bookmarks_by_folder: HashMap<Option<i64>, Vec<&ExportBookmark>> = HashMap::new();
     for bm in &bookmarks {
-        bookmarks_by_folder.entry(bm.folder_id).or_default().push(bm);
+        bookmarks_by_folder
+            .entry(bm.folder_id)
+            .or_default()
+            .push(bm);
     }
 
     let mut out = String::from(
@@ -681,10 +692,7 @@ pub fn export_netscape_html_string(conn: &Connection) -> Result<(String, ExportS
     Ok((out, stats))
 }
 
-pub fn export_netscape_html_file(
-    conn: &Connection,
-    path: &Path,
-) -> Result<ExportStats, AppError> {
+pub fn export_netscape_html_file(conn: &Connection, path: &Path) -> Result<ExportStats, AppError> {
     let (html, stats) = export_netscape_html_string(conn)?;
     fs::write(path, html)?;
     Ok(stats)

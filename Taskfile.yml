@@ -37,9 +37,11 @@ tasks:
       - cargo test
 
   check:
-    desc: Run frontend checks and check all Cargo targets
+    desc: Run frontend checks, formatting, clippy, and check all Cargo targets
     cmds:
       - bun run check
+      - cargo fmt --check
+      - cargo clippy --all-targets -- -D warnings
       - cargo check --all-targets
 
   build:

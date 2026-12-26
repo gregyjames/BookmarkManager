@@ -202,7 +202,9 @@ fn hash_url_key(prefix: &[u8], uri: &str) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-fn prepare_icon_record(raw: &str) -> Option<([u8; 32], Option<String>, Option<Vec<u8>>, Option<String>)> {
+type PreparedIconRecord = ([u8; 32], Option<String>, Option<Vec<u8>>, Option<String>);
+
+fn prepare_icon_record(raw: &str) -> Option<PreparedIconRecord> {
     let uri = normalize_icon_uri(raw)?;
     if uri.starts_with("data:")
         && let Some((mime, bytes)) = favicon::parse_data_uri(&uri)
@@ -490,9 +492,7 @@ pub fn init_db_with_dirty(conn: &Connection) -> Result<bool, AppError> {
              ) keep ON keep.url = b.url
              WHERE b.id != keep.keep_id",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        })?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
         let mut out = Vec::new();
         for pair in rows {
             out.push(pair?);
@@ -607,9 +607,11 @@ pub fn get_or_insert_icon(conn: &Connection, raw: &str) -> Result<Option<i64>, A
         "INSERT OR IGNORE INTO icons (sha256, mime, data, url) VALUES (?1, ?2, ?3, ?4)",
         params![&sha[..], mime, data, url],
     )?;
-    let id = conn.query_row("SELECT id FROM icons WHERE sha256 = ?1", [&sha[..]], |row| {
-        row.get(0)
-    })?;
+    let id = conn.query_row(
+        "SELECT id FROM icons WHERE sha256 = ?1",
+        [&sha[..]],
+        |row| row.get(0),
+    )?;
     Ok(Some(id))
 }
 
@@ -789,18 +791,13 @@ pub fn upsert_bookmark(
     }
 }
 
-pub fn attach_tags(
-    conn: &Connection,
-    bookmark_id: i64,
-    raw_tags: &str,
-) -> Result<usize, AppError> {
+pub fn attach_tags(conn: &Connection, bookmark_id: i64, raw_tags: &str) -> Result<usize, AppError> {
     let mut linked = 0;
     for tag in raw_tags.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [tag])?;
-        let tag_id: i64 =
-            conn.query_row("SELECT id FROM tags WHERE name = ?1", [tag], |row| {
-                row.get(0)
-            })?;
+        let tag_id: i64 = conn.query_row("SELECT id FROM tags WHERE name = ?1", [tag], |row| {
+            row.get(0)
+        })?;
         let changed = conn.execute(
             "INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id) VALUES (?1, ?2)",
             params![bookmark_id, tag_id],
@@ -815,7 +812,10 @@ pub fn attach_tags(
 pub fn extract_domain(url: &str) -> String {
     Url::parse(url)
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_start_matches("www.").to_string())
+        })
         .unwrap_or_default()
 }
 
@@ -1043,11 +1043,7 @@ pub fn query_bookmarks(
     });
 
     // Parse inline #tag, site:domain, and link-status tokens from query
-    let mut required_tags: Vec<String> = filter
-        .tags
-        .iter()
-        .map(|t| t.to_lowercase())
-        .collect();
+    let mut required_tags: Vec<String> = filter.tags.iter().map(|t| t.to_lowercase()).collect();
     let mut required_domains: Vec<String> = filter
         .domain
         .iter()
@@ -1146,10 +1142,10 @@ pub fn query_bookmarks(
             active_adjacency.get(&id).map_or(0, HashSet::len)
         };
 
-        if let Some(ref allowed) = related_allowed {
-            if !allowed.contains(&id) {
-                continue;
-            }
+        if let Some(ref allowed) = related_allowed
+            && !allowed.contains(&id)
+        {
+            continue;
         }
 
         if require_linked && link_count == 0 {
@@ -1232,7 +1228,10 @@ pub fn query_bookmarks(
     Ok(result)
 }
 
-pub fn get_icon_by_id(conn: &Connection, icon_id: i64) -> Result<Option<(String, Vec<u8>)>, AppError> {
+pub fn get_icon_by_id(
+    conn: &Connection,
+    icon_id: i64,
+) -> Result<Option<(String, Vec<u8>)>, AppError> {
     let row: Option<(Option<String>, Option<Vec<u8>>)> = conn
         .query_row(
             "SELECT mime, data FROM icons WHERE id = ?1",
@@ -1263,20 +1262,15 @@ pub fn get_bookmark_thumbnail(
     Ok(uri)
 }
 
-pub fn add_tag_to_bookmark(
-    conn: &Connection,
-    bookmark_id: i64,
-    tag: &str,
-) -> Result<(), AppError> {
+pub fn add_tag_to_bookmark(conn: &Connection, bookmark_id: i64, tag: &str) -> Result<(), AppError> {
     let trimmed = tag.trim().trim_start_matches('#');
     if trimmed.is_empty() {
         return Ok(());
     }
     conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?1)", [trimmed])?;
-    let tag_id: i64 =
-        conn.query_row("SELECT id FROM tags WHERE name = ?1", [trimmed], |r| {
-            r.get(0)
-        })?;
+    let tag_id: i64 = conn.query_row("SELECT id FROM tags WHERE name = ?1", [trimmed], |r| {
+        r.get(0)
+    })?;
     conn.execute(
         "INSERT OR IGNORE INTO bookmark_tags (bookmark_id, tag_id) VALUES (?1, ?2)",
         params![bookmark_id, tag_id],
@@ -1377,18 +1371,20 @@ pub fn extract_note_bookmark_ids(notes: &str) -> Vec<i64> {
 
     for line in notes.lines() {
         if let Some((open_ch, open_len)) = fence {
-            if let Some((ch, len, is_closing_only, _)) = parse_fence_line(line) {
-                if ch == open_ch && len >= open_len && is_closing_only {
-                    fence = None;
-                }
+            if let Some((ch, len, is_closing_only, _)) = parse_fence_line(line)
+                && ch == open_ch
+                && len >= open_len
+                && is_closing_only
+            {
+                fence = None;
             }
             continue;
         }
-        if let Some((ch, len, _, has_backtick_info)) = parse_fence_line(line) {
-            if !(ch == b'`' && has_backtick_info) {
-                fence = Some((ch, len));
-                continue;
-            }
+        if let Some((ch, len, _, has_backtick_info)) = parse_fence_line(line)
+            && !(ch == b'`' && has_backtick_info)
+        {
+            fence = Some((ch, len));
+            continue;
         }
 
         let plain = strip_inline_code_spans(line);
@@ -1398,10 +1394,11 @@ pub fn extract_note_bookmark_ids(notes: &str) -> Vec<i64> {
             let after = &rest[pos + BOOKMARK_LINK_PREFIX.len()..];
             let digit_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
             if digit_len > 0 {
-                if let Ok(id) = after[..digit_len].parse::<i64>() {
-                    if id > 0 && seen.insert(id) {
-                        ids.push(id);
-                    }
+                if let Ok(id) = after[..digit_len].parse::<i64>()
+                    && id > 0
+                    && seen.insert(id)
+                {
+                    ids.push(id);
                 }
                 rest = &after[digit_len..];
             } else {
@@ -1413,11 +1410,7 @@ pub fn extract_note_bookmark_ids(notes: &str) -> Vec<i64> {
     ids
 }
 
-fn sync_bookmark_note_links(
-    conn: &Connection,
-    from_id: i64,
-    notes: &str,
-) -> Result<(), AppError> {
+fn sync_bookmark_note_links(conn: &Connection, from_id: i64, notes: &str) -> Result<(), AppError> {
     conn.execute(
         "DELETE FROM bookmark_note_links WHERE from_id = ?1",
         [from_id],
@@ -1533,12 +1526,12 @@ fn contains_term_with_boundaries(haystack: &str, needle: &str) -> bool {
         let before_ok = haystack[..pos]
             .chars()
             .next_back()
-            .map_or(true, |c| !c.is_alphanumeric());
+            .is_none_or(|c| !c.is_alphanumeric());
         let after_pos = pos + needle.len();
         let after_ok = haystack[after_pos..]
             .chars()
             .next()
-            .map_or(true, |c| !c.is_alphanumeric());
+            .is_none_or(|c| !c.is_alphanumeric());
         if before_ok && after_ok {
             return true;
         }
@@ -1579,7 +1572,10 @@ pub fn suggest_bookmark_links(
     })?;
     for pair in tag_rows {
         let (bid, name) = pair?;
-        tags_by_bm.entry(bid).or_default().insert(name.to_lowercase());
+        tags_by_bm
+            .entry(bid)
+            .or_default()
+            .insert(name.to_lowercase());
     }
     let cur_tags = tags_by_bm.remove(&bookmark_id).unwrap_or_default();
     let notes_lower = strip_evermark_links(&cur_notes).to_lowercase();
@@ -1727,7 +1723,11 @@ pub fn get_bookmark_neighborhood(
     }
 
     if max_depth >= 2 && selected_ids.len() < cap {
-        let hop1_set: HashSet<i64> = selected_ids.iter().copied().filter(|&id| id != center_id).collect();
+        let hop1_set: HashSet<i64> = selected_ids
+            .iter()
+            .copied()
+            .filter(|&id| id != center_id)
+            .collect();
         let mut hop2_counts: HashMap<i64, usize> = HashMap::new();
         for &h1 in &hop1_set {
             if let Some(neighbors) = adj.get(&h1) {
@@ -1811,7 +1811,12 @@ pub fn get_bookmark_neighborhood(
             nodes.push(r?);
         }
     }
-    nodes.sort_by(|a, b| a.hop.cmp(&b.hop).then_with(|| b.link_count.cmp(&a.link_count)).then_with(|| a.id.cmp(&b.id)));
+    nodes.sort_by(|a, b| {
+        a.hop
+            .cmp(&b.hop)
+            .then_with(|| b.link_count.cmp(&a.link_count))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 
     let mut edge_map: HashMap<(i64, i64), GraphEdge> = HashMap::new();
     {
@@ -1821,7 +1826,7 @@ pub fn get_bookmark_neighborhood(
              WHERE from_id IN ({in_clause}) AND to_id IN ({in_clause})"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let params: Vec<i64> = selected_ids.iter().copied().collect();
+        let params: Vec<i64> = selected_ids.to_vec();
         let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
         })?;
@@ -1845,7 +1850,7 @@ pub fn get_bookmark_neighborhood(
              WHERE source_id IN ({in_clause}) AND target_id IN ({in_clause})"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let params: Vec<i64> = selected_ids.iter().copied().collect();
+        let params: Vec<i64> = selected_ids.to_vec();
         let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
         })?;
@@ -1869,7 +1874,11 @@ pub fn get_bookmark_neighborhood(
         }
     }
     let mut edges: Vec<GraphEdge> = edge_map.into_values().collect();
-    edges.sort_by(|a, b| a.source.cmp(&b.source).then_with(|| a.target.cmp(&b.target)));
+    edges.sort_by(|a, b| {
+        a.source
+            .cmp(&b.source)
+            .then_with(|| a.target.cmp(&b.target))
+    });
 
     Ok(BookmarkNeighborhoodGraph {
         center_id,
@@ -1993,10 +2002,7 @@ pub fn search_linkable_bookmarks(
     limit: usize,
 ) -> Result<Vec<LinkedBookmarkRow>, AppError> {
     let max_results = limit.clamp(1, 50);
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .map(|t| t.to_lowercase())
-        .collect();
+    let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title, b.url, b.domain,
                 CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END,
@@ -2035,10 +2041,9 @@ pub fn search_linkable_bookmarks(
             let title_l = item.title.to_lowercase();
             let url_l = item.url.to_lowercase();
             let domain_l = item.domain.to_lowercase();
-            if !terms
-                .iter()
-                .all(|term| title_l.contains(term) || url_l.contains(term) || domain_l.contains(term))
-            {
+            if !terms.iter().all(|term| {
+                title_l.contains(term) || url_l.contains(term) || domain_l.contains(term)
+            }) {
                 continue;
             }
         }
@@ -2057,10 +2062,7 @@ pub fn search_note_link_bookmarks(
     limit: usize,
 ) -> Result<Vec<LinkedBookmarkRow>, AppError> {
     let max_results = limit.clamp(1, 50);
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .map(|t| t.to_lowercase())
-        .collect();
+    let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
     let mut stmt = conn.prepare(
         "SELECT b.id, b.title, b.url, b.domain,
                 CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END,
@@ -2094,10 +2096,9 @@ pub fn search_note_link_bookmarks(
             let title_l = item.title.to_lowercase();
             let url_l = item.url.to_lowercase();
             let domain_l = item.domain.to_lowercase();
-            if !terms
-                .iter()
-                .all(|term| title_l.contains(term) || url_l.contains(term) || domain_l.contains(term))
-            {
+            if !terms.iter().all(|term| {
+                title_l.contains(term) || url_l.contains(term) || domain_l.contains(term)
+            }) {
                 continue;
             }
         }
@@ -2143,6 +2144,9 @@ fn propagate_icon_to_host_missing(
     Ok(updated)
 }
 
+type ExistingBookmarkMeta = (String, String, String, Option<i64>, Option<i64>);
+
+#[allow(clippy::too_many_arguments)]
 pub fn enrich_bookmark_metadata(
     conn: &Connection,
     id: i64,
@@ -2153,20 +2157,15 @@ pub fn enrich_bookmark_metadata(
     icon_uri: Option<&str>,
     thumbnail_uri: Option<&str>,
 ) -> Result<bool, AppError> {
-    let existing: Option<(String, String, String, Option<i64>, Option<i64>)> = conn
+    let existing: Option<ExistingBookmarkMeta> = conn
         .query_row(
             "SELECT title, url, notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((
-        current_title,
-        current_url,
-        current_notes,
-        current_icon_id,
-        current_thumbnail_id,
-    )) = existing
+    let Some((current_title, current_url, current_notes, current_icon_id, current_thumbnail_id)) =
+        existing
     else {
         return Ok(false);
     };
@@ -2390,7 +2389,12 @@ pub fn create_bookmark(conn: &Connection, input: &CreateBookmarkInput) -> Result
             conn.execute("DELETE FROM bookmarks WHERE id = ?1", [dup_id])?;
         }
 
-        let icon_id = match input.icon_uri.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let icon_id = match input
+            .icon_uri
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some(uri) => get_or_insert_icon(conn, uri)?,
             None => find_host_icon_id(conn, &valid_url)?,
         };
@@ -2507,22 +2511,21 @@ pub fn purge_expired_trash(conn: &Connection, retention_days: i64) -> Result<usi
     Ok(deleted)
 }
 
-fn load_bookmark_row(
-    conn: &Connection,
-    row: (
-        i64,
-        Option<i64>,
-        String,
-        String,
-        String,
-        Option<i64>,
-        Option<String>,
-        bool,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-    ),
-) -> Result<BookmarkRow, AppError> {
+type RawBookmarkTuple = (
+    i64,
+    Option<i64>,
+    String,
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    bool,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+fn load_bookmark_row(conn: &Connection, row: RawBookmarkTuple) -> Result<BookmarkRow, AppError> {
     let (
         id,
         folder_id,
@@ -2726,7 +2729,9 @@ pub fn create_folder(
 ) -> Result<i64, AppError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("Folder name cannot be empty.".to_string()));
+        return Err(AppError::InvalidInput(
+            "Folder name cannot be empty.".to_string(),
+        ));
     }
     let duplicate: Option<i64> = conn
         .query_row(
@@ -2752,7 +2757,9 @@ pub fn create_folder(
 pub fn rename_folder(conn: &Connection, id: i64, new_name: &str) -> Result<(), AppError> {
     let trimmed = new_name.trim();
     if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("Folder name cannot be empty.".to_string()));
+        return Err(AppError::InvalidInput(
+            "Folder name cannot be empty.".to_string(),
+        ));
     }
     let parent_id: Option<i64> = conn
         .query_row("SELECT parent_id FROM folders WHERE id = ?1", [id], |row| {
@@ -2821,11 +2828,7 @@ pub fn delete_folder(
     }
 }
 
-pub fn move_folder(
-    conn: &Connection,
-    id: i64,
-    new_parent_id: Option<i64>,
-) -> Result<(), AppError> {
+pub fn move_folder(conn: &Connection, id: i64, new_parent_id: Option<i64>) -> Result<(), AppError> {
     let name: String = conn
         .query_row("SELECT name FROM folders WHERE id = ?1", [id], |row| {
             row.get(0)
@@ -2843,7 +2846,9 @@ pub fn move_folder(
             ));
         }
         if !folders.iter().any(|f| f.id == target) {
-            return Err(AppError::InvalidInput("Target folder not found.".to_string()));
+            return Err(AppError::InvalidInput(
+                "Target folder not found.".to_string(),
+            ));
         }
     }
 
@@ -3023,26 +3028,31 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(update_bookmark(
-            &conn,
-            bm1,
-            &UpdateBookmarkInput {
-                title: "Bad".to_string(),
-                url: "not-a-url".to_string(),
-                folder_id: None,
-                notes: None,
-                icon_uri: None,
-                thumbnail_uri: None,
-            },
-        )
-        .is_err());
+        assert!(
+            update_bookmark(
+                &conn,
+                bm1,
+                &UpdateBookmarkInput {
+                    title: "Bad".to_string(),
+                    url: "not-a-url".to_string(),
+                    folder_id: None,
+                    notes: None,
+                    icon_uri: None,
+                    thumbnail_uri: None,
+                },
+            )
+            .is_err()
+        );
         remove_tag_from_bookmark(&conn, bm1, "systems").unwrap();
         let after_rm = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
         let b1_row = after_rm.iter().find(|r| r.id == bm1).unwrap();
         assert_eq!(b1_row.title, "The Rust Language");
         assert_eq!(b1_row.url, "https://www.rust-lang.org/learn");
         assert_eq!(b1_row.folder_id, Some(root_id));
-        assert_eq!(b1_row.icon_uri.as_deref(), Some("data:image/png;base64,abc"));
+        assert_eq!(
+            b1_row.icon_uri.as_deref(),
+            Some("data:image/png;base64,abc")
+        );
         assert!(b1_row.has_thumbnail);
         assert_eq!(
             get_bookmark_thumbnail(&conn, bm1).unwrap().as_deref(),
@@ -3618,11 +3628,9 @@ mod tests {
 
         // icons stores raw binary BLOB + sha256
         let (mime, raw_data): (String, Vec<u8>) = conn
-            .query_row(
-                "SELECT mime, data FROM icons WHERE id = 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .query_row("SELECT mime, data FROM icons WHERE id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .unwrap();
         assert_eq!(mime, "image/png");
         assert_eq!(raw_data, png_bytes);
@@ -3638,7 +3646,9 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let one = rows.iter().find(|r| r.id == 1).unwrap();
         let two = rows.iter().find(|r| r.id == 2).unwrap();
-        let one_icon_id = one.icon_id.expect("migrated binary icon should expose icon_id");
+        let one_icon_id = one
+            .icon_id
+            .expect("migrated binary icon should expose icon_id");
         assert_eq!(one.icon_uri, None);
         let (one_mime, one_bytes) = get_icon_by_id(&conn, one_icon_id).unwrap().unwrap();
         assert_eq!(favicon::format_data_uri(&one_mime, &one_bytes), data_uri);
@@ -3759,8 +3769,16 @@ mod tests {
         assert_eq!(found.folder_path, "Reading");
         assert_eq!(found.tags, vec!["notes", "rust"]);
 
-        assert!(find_bookmark_by_url(&conn, "about:blank").unwrap().is_none());
-        assert!(find_bookmark_by_url(&conn, "chrome://settings").unwrap().is_none());
+        assert!(
+            find_bookmark_by_url(&conn, "about:blank")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            find_bookmark_by_url(&conn, "chrome://settings")
+                .unwrap()
+                .is_none()
+        );
         assert!(
             find_bookmark_by_url(&conn, "https://missing.example.com/")
                 .unwrap()
@@ -3792,7 +3810,9 @@ mod tests {
         assert_eq!(bm.tags, vec!["keep", "new"]);
 
         let old_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM tags WHERE name = 'old'", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM tags WHERE name = 'old'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(old_count, 0);
     }
@@ -3928,8 +3948,8 @@ mod tests {
         .unwrap();
         assert!(!updated_again);
 
-        let (title2, notes2, icon_id2, thumb_id2): (String, String, Option<i64>, Option<i64>) = conn
-            .query_row(
+        let (title2, notes2, icon_id2, thumb_id2): (String, String, Option<i64>, Option<i64>) =
+            conn.query_row(
                 "SELECT title, notes, icon_id, thumbnail_id FROM bookmarks WHERE id = ?1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -3961,7 +3981,11 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         init_db(&conn).unwrap();
 
-        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi"] {
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hi",
+        ] {
             let err = upsert_bookmark(
                 &conn,
                 &BookmarkInput {
@@ -4002,7 +4026,9 @@ mod tests {
         init_db(&conn).unwrap();
 
         let domain: String = conn
-            .query_row("SELECT domain FROM bookmarks WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT domain FROM bookmarks WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(domain, "rust-lang.org");
 
@@ -4110,8 +4136,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(domain, "beta.example");
-        assert!(find_host_icon_id(&conn, "https://BETA.EXAMPLE/other").unwrap().is_some());
-        assert!(find_host_icon_id(&conn, "https://alpha.example/other").unwrap().is_none());
+        assert!(
+            find_host_icon_id(&conn, "https://BETA.EXAMPLE/other")
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            find_host_icon_id(&conn, "https://alpha.example/other")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -4186,7 +4220,11 @@ mod tests {
         delete_bookmark(&conn, id).unwrap();
         assert_eq!(count_bookmarks(&conn).unwrap(), (0, 0));
         assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 1);
-        assert!(find_bookmark_by_url(&conn, "https://example.com/keep").unwrap().is_none());
+        assert!(
+            find_bookmark_by_url(&conn, "https://example.com/keep")
+                .unwrap()
+                .is_none()
+        );
 
         let trash = query_bookmarks(
             &conn,
@@ -4202,7 +4240,11 @@ mod tests {
         restore_bookmark(&conn, id).unwrap();
         assert_eq!(count_bookmarks(&conn).unwrap(), (1, 0));
         assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 0);
-        assert!(find_bookmark_by_url(&conn, "https://example.com/keep").unwrap().is_some());
+        assert!(
+            find_bookmark_by_url(&conn, "https://example.com/keep")
+                .unwrap()
+                .is_some()
+        );
 
         // Soft-delete again, then re-create same URL (replaces trashed row cleanly).
         delete_bookmark(&conn, id).unwrap();
@@ -4381,7 +4423,9 @@ Good: [End](evermark://bookmark/15)
         let b = mk(
             "Beta",
             "https://b.example/",
-            Some(&format!("Mentions [Alpha](evermark://bookmark/{a}) and [Missing](evermark://bookmark/9999)")),
+            Some(&format!(
+                "Mentions [Alpha](evermark://bookmark/{a}) and [Missing](evermark://bookmark/9999)"
+            )),
         );
         let c = mk("Gamma", "https://c.example/", None);
 
@@ -4525,11 +4569,31 @@ Good: [End](evermark://bookmark/15)
             .unwrap()
         };
 
-        let a = mk("Rust Book", "https://doc.rust-lang.org/book/", "See Async Guide for futures.", vec!["rust", "docs"]);
-        let b = mk("Async Guide", "https://rust-lang.github.io/async-book/", "", vec!["rust"]);
-        let c = mk("Tokio Docs", "https://tokio.rs/", "Linked to [Rust Book](evermark://bookmark/1)", vec!["rust", "async"]);
+        let a = mk(
+            "Rust Book",
+            "https://doc.rust-lang.org/book/",
+            "See Async Guide for futures.",
+            vec!["rust", "docs"],
+        );
+        let b = mk(
+            "Async Guide",
+            "https://rust-lang.github.io/async-book/",
+            "",
+            vec!["rust"],
+        );
+        let c = mk(
+            "Tokio Docs",
+            "https://tokio.rs/",
+            "Linked to [Rust Book](evermark://bookmark/1)",
+            vec!["rust", "async"],
+        );
         let d = mk("Unrelated", "https://example.org/", "", vec![]);
-        let e = mk("Broken Note", "https://broken.example/", "Dead [link](evermark://bookmark/9999)", vec![]);
+        let e = mk(
+            "Broken Note",
+            "https://broken.example/",
+            "Dead [link](evermark://bookmark/9999)",
+            vec![],
+        );
         let trashed = mk("Trashed Hub", "https://trashed.example/", "", vec!["rust"]);
 
         add_bookmark_link(&conn, a, trashed).unwrap();
@@ -4554,7 +4618,10 @@ Good: [End](evermark://bookmark/15)
         let all = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
         let row_a = all.iter().find(|r| r.id == a).unwrap();
         assert_eq!(row_a.link_count, 1);
-        assert_eq!(find_bookmark_by_id(&conn, a).unwrap().unwrap().link_count, 1);
+        assert_eq!(
+            find_bookmark_by_id(&conn, a).unwrap().unwrap().link_count,
+            1
+        );
         assert_eq!(
             find_bookmark_by_url(&conn, "https://doc.rust-lang.org/book/")
                 .unwrap()
@@ -4562,7 +4629,13 @@ Good: [End](evermark://bookmark/15)
                 .link_count,
             1
         );
-        assert_eq!(find_bookmark_by_id(&conn, trashed).unwrap().unwrap().link_count, 0);
+        assert_eq!(
+            find_bookmark_by_id(&conn, trashed)
+                .unwrap()
+                .unwrap()
+                .link_count,
+            0
+        );
 
         // is:linked / is:unlinked / has:broken-links
         let linked = query_bookmarks(
@@ -4613,8 +4686,15 @@ Good: [End](evermark://bookmark/15)
         // Suggestions for a: b should be top ("Mentioned in notes"), c excluded (already linked), trashed excluded
         let sugg = suggest_bookmark_links(&conn, a, 5).unwrap();
         assert_eq!(sugg.first().map(|s| s.id), Some(b));
-        assert_eq!(sugg.first().map(|s| s.reason.as_str()), Some("Mentioned in notes"));
-        assert!(!sugg.iter().any(|s| s.id == c || s.id == trashed || s.id == d));
+        assert_eq!(
+            sugg.first().map(|s| s.reason.as_str()),
+            Some("Mentioned in notes")
+        );
+        assert!(
+            !sugg
+                .iter()
+                .any(|s| s.id == c || s.id == trashed || s.id == d)
+        );
 
         // Neighborhood graph: link b -> c so c is 1-hop from a and b is 2-hop from a
         add_bookmark_link(&conn, b, c).unwrap();
@@ -4626,7 +4706,11 @@ Good: [End](evermark://bookmark/15)
         let g2_ids: HashSet<i64> = g2.nodes.iter().map(|n| n.id).collect();
         assert_eq!(g2_ids, [a, c, b].into_iter().collect());
         assert_eq!(g2.edges.len(), 2);
-        assert!(g2.edges.iter().any(|edge| edge.source == c && edge.target == a && edge.in_note));
+        assert!(
+            g2.edges
+                .iter()
+                .any(|edge| edge.source == c && edge.target == a && edge.in_note)
+        );
         assert!(g2.edges.iter().any(|edge| edge.is_manual));
     }
 }
