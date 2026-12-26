@@ -838,6 +838,27 @@ select:focus-visible {
   color: var(--muted);
 }
 
+.settings-vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-danger-btn {
+  background: transparent;
+  border-color: rgba(184, 55, 46, 0.35);
+  color: var(--danger);
+}
+
+.settings-danger-btn:hover {
+  background: rgba(184, 55, 46, 0.08);
+  border-color: var(--danger);
+}
+
+.settings-danger-btn:active {
+  transform: scale(0.98);
+}
+
 .settings-bridge-card {
   display: flex;
   flex-direction: column;

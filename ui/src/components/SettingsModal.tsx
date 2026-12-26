@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import {
   appSettings,
   dbInfo,
+  openAuthDialog,
   patchSettings,
   setSettingsModalOpen,
   settingsModalOpen,
@@ -273,6 +274,61 @@ export function SettingsModal() {
                   checked={appSettings().lockOnSleep}
                   onChange={(next) => void patchSettings({ lockOnSleep: next })}
                 />
+
+                <Show when={dbInfo()?.opened}>
+                  <div class="settings-block">
+                    <div class="settings-row-text">
+                      <span class="settings-row-label">Current vault</span>
+                      <p class="settings-row-desc">
+                        {dbInfo()?.name} · {dbInfo()?.encrypted ? "Encrypted" : "Unencrypted"}
+                      </p>
+                    </div>
+                    <div class="settings-vault-actions">
+                      <Show when={!dbInfo()?.encrypted}>
+                        <button
+                          id="btn-settings-encrypt"
+                          type="button"
+                          class="btn btn-ghost"
+                          onClick={() => {
+                            setSettingsModalOpen(false);
+                            openAuthDialog("encrypt");
+                          }}
+                        >
+                          <Icon id="ic-lock" class="ico ico-sm" />
+                          <span>Encrypt database…</span>
+                        </button>
+                      </Show>
+                      <Show when={dbInfo()?.encrypted && !dbInfo()?.locked}>
+                        <button
+                          id="btn-settings-change-pass"
+                          type="button"
+                          class="btn btn-ghost"
+                          onClick={() => {
+                            setSettingsModalOpen(false);
+                            openAuthDialog("change");
+                          }}
+                        >
+                          <Icon id="ic-key" class="ico ico-sm" />
+                          <span>Change passphrase…</span>
+                        </button>
+                      </Show>
+                      <Show when={dbInfo()?.encrypted}>
+                        <button
+                          id="btn-settings-decrypt"
+                          type="button"
+                          class="btn settings-danger-btn"
+                          onClick={() => {
+                            setSettingsModalOpen(false);
+                            openAuthDialog("decrypt");
+                          }}
+                        >
+                          <Icon id="ic-unlock" class="ico ico-sm" />
+                          <span>Decrypt database…</span>
+                        </button>
+                      </Show>
+                    </div>
+                  </div>
+                </Show>
 
                 <Show when={!dbInfo()?.encrypted}>
                   <p class="settings-hint">
