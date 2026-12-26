@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
@@ -22,6 +22,7 @@ use crate::db::{
 use crate::firefox::{self, ImportStats};
 use crate::flush::{FlushCoordinator, FlushSignal, FlushSnapshot, FlushStatusEvent};
 use crate::netscape::{self, ExportStats};
+use crate::settings::{self, AppSettings};
 
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -180,6 +181,7 @@ fn unix_now_ms() -> u64 {
 #[derive(Clone, Copy)]
 struct AutoLockSnapshot {
     minutes: u64,
+    lock_on_sleep: bool,
     last_activity_ms: u64,
     last_unlock_ms: u64,
     unlock_gen: u64,
@@ -191,10 +193,11 @@ struct AutoLockState {
 }
 
 impl AutoLockState {
-    fn new(default_minutes: u64) -> Self {
+    fn new(default_minutes: u64, lock_on_sleep: bool) -> Self {
         Self {
             config: Mutex::new(AutoLockSnapshot {
                 minutes: default_minutes,
+                lock_on_sleep,
                 last_activity_ms: unix_now_ms(),
                 last_unlock_ms: 0,
                 unlock_gen: 0,
@@ -206,6 +209,13 @@ impl AutoLockState {
     fn set_minutes(&self, minutes: u64) {
         let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
         guard.minutes = minutes;
+        guard.last_activity_ms = unix_now_ms();
+    }
+
+    fn set_config(&self, minutes: u64, lock_on_sleep: bool) {
+        let mut guard = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        guard.minutes = minutes;
+        guard.lock_on_sleep = lock_on_sleep;
         guard.last_activity_ms = unix_now_ms();
     }
 
@@ -247,7 +257,10 @@ fn evaluate_auto_lock(
     if snapshot.minutes == 0 {
         return None;
     }
-    if now_ms.saturating_sub(last_tick_ms) > 30_000 && snapshot.last_unlock_ms <= last_tick_ms {
+    if snapshot.lock_on_sleep
+        && now_ms.saturating_sub(last_tick_ms) > 30_000
+        && snapshot.last_unlock_ms <= last_tick_ms
+    {
         return Some("Locked after system sleep.");
     }
     if now_ms.saturating_sub(snapshot.last_activity_ms) >= snapshot.minutes.saturating_mul(60_000) {
@@ -351,6 +364,8 @@ struct AppState {
     flusher: FlushCoordinator,
     bridge_token: String,
     auto_lock: Arc<AutoLockState>,
+    settings: Arc<Mutex<AppSettings>>,
+    settings_path: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -554,8 +569,57 @@ fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
 }
 
 #[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> AppSettings {
+    state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+fn update_settings(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let normalized = settings.normalize();
+    let cfg_path = state
+        .settings_path
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(path) = cfg_path.as_deref() {
+        settings::save_to_path(path, &normalized)?;
+    }
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = normalized.clone();
+    state
+        .auto_lock
+        .set_config(normalized.auto_lock_minutes, normalized.lock_on_sleep);
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_show_menu_on_left_click(normalized.tray_click_opens_menu);
+    }
+    Ok(normalized)
+}
+
+#[tauri::command]
 fn set_auto_lock_minutes(state: State<'_, AppState>, minutes: u64) {
     state.auto_lock.set_minutes(minutes);
+    let updated = {
+        let mut guard = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        guard.auto_lock_minutes = minutes;
+        let normalized = guard.clone().normalize();
+        *guard = normalized.clone();
+        normalized
+    };
+    let cfg_path = state
+        .settings_path
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(path) = cfg_path.as_deref() {
+        let _ = settings::save_to_path(path, &updated);
+    }
 }
 
 #[tauri::command]
@@ -1283,28 +1347,62 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn hide_main_window(app: &tauri::AppHandle) {
+fn hide_main_window(app: &tauri::AppHandle, hide_dock: bool) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
     #[cfg(target_os = "macos")]
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    if hide_dock {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
 }
 
-fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+fn setup_tray(app: &tauri::App, settings: Arc<Mutex<AppSettings>>) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "Show Evermark", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit Evermark", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
 
+    let initial_opens_menu = settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .tray_click_opens_menu;
+    let settings_for_click = Arc::clone(&settings);
+
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(initial_opens_menu)
         .tooltip("Evermark")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
             "quit" => app.exit(0),
             _ => {}
+        })
+        .on_tray_icon_event(move |tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let s = settings_for_click
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if s.tray_click_opens_menu {
+                    return;
+                }
+                let app = tray.app_handle();
+                let visible = app
+                    .get_webview_window("main")
+                    .and_then(|w| w.is_visible().ok())
+                    .unwrap_or(false);
+                if visible {
+                    hide_main_window(app, s.hide_dock_when_closed);
+                } else {
+                    show_main_window(app);
+                }
+            }
         });
 
     #[cfg(target_os = "macos")]
@@ -1335,7 +1433,9 @@ pub fn launch_gui(db_path: Option<String>) {
         None => (String::new(), DbMode::Unopened),
     };
     let flusher = FlushCoordinator::new();
-    let auto_lock = Arc::new(AutoLockState::new(15));
+    let app_settings = Arc::new(Mutex::new(AppSettings::default()));
+    let settings_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    let auto_lock = Arc::new(AutoLockState::new(15, true));
     let session = Arc::new(Mutex::new(DbSession {
         path,
         mode,
@@ -1356,6 +1456,10 @@ pub fn launch_gui(db_path: Option<String>) {
     let flusher_for_exit = flusher.clone();
     let auto_lock_for_setup = Arc::clone(&auto_lock);
     let auto_lock_for_exit = Arc::clone(&auto_lock);
+    let settings_for_setup = Arc::clone(&app_settings);
+    let settings_for_tray = Arc::clone(&app_settings);
+    let settings_for_run = Arc::clone(&app_settings);
+    let settings_path_for_setup = Arc::clone(&settings_path);
     let allow_exit_without_flush = Arc::new(AtomicBool::new(false));
     let exit_dialog_open = Arc::new(AtomicBool::new(false));
     let token_for_bridge = bridge_token.clone();
@@ -1412,9 +1516,25 @@ pub fn launch_gui(db_path: Option<String>) {
             flusher,
             bridge_token,
             auto_lock,
+            settings: app_settings,
+            settings_path,
         })
         .setup(move |app| {
-            setup_tray(app)?;
+            let cfg_path = app
+                .path()
+                .app_config_dir()
+                .ok()
+                .map(|d| d.join("settings.json"));
+            let loaded = cfg_path
+                .as_deref()
+                .map(settings::load_from_path)
+                .unwrap_or_default();
+            *settings_path_for_setup
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = cfg_path;
+            *settings_for_setup.lock().unwrap_or_else(|e| e.into_inner()) = loaded.clone();
+            auto_lock_for_setup.set_config(loaded.auto_lock_minutes, loaded.lock_on_sleep);
+            setup_tray(app, settings_for_tray)?;
             let app_for_flush = app.handle().clone();
             flusher_for_setup.spawn_worker(session_for_setup, move |err| {
                 let _ = app_for_flush.emit("vault-flush-status", err);
@@ -1432,6 +1552,8 @@ pub fn launch_gui(db_path: Option<String>) {
             get_db_info,
             open_database_path,
             get_bridge_info,
+            get_settings,
+            update_settings,
             pick_and_open_database,
             pick_and_create_database,
             unlock_database,
@@ -1487,8 +1609,16 @@ pub fn launch_gui(db_path: Option<String>) {
                 ..
             } => {
                 if label == "main" {
+                    let s = settings_for_run
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
                     api.prevent_close();
-                    hide_main_window(app);
+                    if s.keep_running_in_tray {
+                        hide_main_window(app, s.hide_dock_when_closed);
+                    } else {
+                        app.exit(0);
+                    }
                 }
             }
             #[cfg(target_os = "macos")]
@@ -1542,6 +1672,7 @@ mod tests {
     fn evaluate_auto_lock_handles_disabled_active_inactivity_and_sleep() {
         let disabled = AutoLockSnapshot {
             minutes: 0,
+            lock_on_sleep: true,
             last_activity_ms: 0,
             last_unlock_ms: 0,
             unlock_gen: 0,
@@ -1550,6 +1681,7 @@ mod tests {
 
         let active = AutoLockSnapshot {
             minutes: 15,
+            lock_on_sleep: true,
             last_activity_ms: 50_000,
             last_unlock_ms: 0,
             unlock_gen: 0,
@@ -1558,6 +1690,7 @@ mod tests {
 
         let inactive = AutoLockSnapshot {
             minutes: 15,
+            lock_on_sleep: true,
             last_activity_ms: 100_000,
             last_unlock_ms: 0,
             unlock_gen: 0,
@@ -1569,6 +1702,7 @@ mod tests {
 
         let slept = AutoLockSnapshot {
             minutes: 15,
+            lock_on_sleep: true,
             last_activity_ms: 999_000,
             last_unlock_ms: 950_000,
             unlock_gen: 1,
@@ -1578,8 +1712,18 @@ mod tests {
             Some("Locked after system sleep.")
         );
 
+        let sleep_disabled = AutoLockSnapshot {
+            minutes: 15,
+            lock_on_sleep: false,
+            last_activity_ms: 999_000,
+            last_unlock_ms: 950_000,
+            unlock_gen: 1,
+        };
+        assert_eq!(evaluate_auto_lock(1_000_000, 960_000, sleep_disabled), None);
+
         let unlocked_after_sleep = AutoLockSnapshot {
             minutes: 15,
+            lock_on_sleep: true,
             last_activity_ms: 999_000,
             last_unlock_ms: 999_000,
             unlock_gen: 2,
@@ -1602,7 +1746,7 @@ mod tests {
         let path_str = db_path.to_string_lossy().into_owned();
 
         let flusher = FlushCoordinator::new();
-        let auto_lock = AutoLockState::new(15);
+        let auto_lock = AutoLockState::new(15, true);
         let conn = Connection::open_in_memory().unwrap();
         db::init_db(&conn).unwrap();
         let derived_key = crypto::DerivedKey::derive_new("autolock-pass").unwrap();
