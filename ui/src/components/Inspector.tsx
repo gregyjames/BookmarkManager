@@ -242,9 +242,11 @@ export function Inspector() {
       setCoverFailed(false);
       if (document.activeElement !== coverUrlRef) setCoverUrlInput("");
       const targetId = bm.id;
+      const reqSession = state.dbSession;
       tauri
         .getBookmarkThumbnail(targetId)
         .then((uri) => {
+          if (state.dbSession !== reqSession) return;
           thumbnailCache.set(targetId, uri);
           if (state.inspectorMode === "edit" && selectedBookmark()?.id === targetId) {
             setCoverUri(uri);
@@ -463,7 +465,8 @@ export function Inspector() {
     if (state.inspectorMode !== "edit") return true;
     const bm = selectedBookmark();
     if (!bm) return true;
-    const ix = state.selectedIndex;
+    const targetId = bm.id;
+    const reqSession = state.dbSession;
 
     const input: UpdateBookmarkInput = {
       title: overrides.title !== undefined ? overrides.title : titleInput().trim(),
@@ -475,7 +478,8 @@ export function Inspector() {
     if (overrides.thumbnailUri !== undefined) input.thumbnailUri = overrides.thumbnailUri;
 
     try {
-      const propagated = await tauri.updateBookmark(bm.id, input);
+      const propagated = await tauri.updateBookmark(targetId, input);
+      if (state.dbSession !== reqSession) return true;
       setUrlError("");
       const host = domainFromUrl(input.url) || "same host";
       setStatus(
@@ -484,24 +488,31 @@ export function Inspector() {
       const folderChanged = input.folderId !== bm.folderId;
       const filterMayExclude = Boolean(state.filter.query.trim() || state.filter.domain);
       if (overrides.thumbnailUri !== undefined) {
-        thumbnailCache.set(bm.id, overrides.thumbnailUri);
+        thumbnailCache.set(targetId, overrides.thumbnailUri);
       }
       if (!folderChanged && propagated === 0 && !filterMayExclude) {
-        setState("bookmarks", ix, (prev) => ({
-          ...prev,
-          title: input.title,
-          url: input.url,
-          domain: domainFromUrl(input.url),
-          notes: input.notes ?? prev.notes,
-          iconUri: overrides.iconUri !== undefined ? overrides.iconUri : prev.iconUri,
-          iconId: overrides.iconUri !== undefined ? null : prev.iconId,
-          hasThumbnail:
-            overrides.thumbnailUri !== undefined
-              ? Boolean(overrides.thumbnailUri)
-              : prev.hasThumbnail,
-          lastModified: Date.now() * 1000,
-        }));
-        if (overrides.thumbnailUri !== undefined) {
+        const currentIdx = state.bookmarks.findIndex((b) => b.id === targetId);
+        if (currentIdx >= 0) {
+          setState("bookmarks", currentIdx, (prev) => ({
+            ...prev,
+            title: input.title,
+            url: input.url,
+            domain: domainFromUrl(input.url),
+            notes: input.notes ?? prev.notes,
+            iconUri: overrides.iconUri !== undefined ? overrides.iconUri : prev.iconUri,
+            iconId: overrides.iconUri !== undefined ? null : prev.iconId,
+            hasThumbnail:
+              overrides.thumbnailUri !== undefined
+                ? Boolean(overrides.thumbnailUri)
+                : prev.hasThumbnail,
+            lastModified: Date.now() * 1000,
+          }));
+        }
+        if (
+          overrides.thumbnailUri !== undefined &&
+          state.inspectorMode === "edit" &&
+          selectedBookmark()?.id === targetId
+        ) {
           setCoverUri(overrides.thumbnailUri);
           setCoverFailed(false);
         }
@@ -586,7 +597,8 @@ export function Inspector() {
     const notes = notesInput().trim();
     const folderId = state.draft.folderId;
     try {
-      const hadThumbnail = Boolean(state.draft.thumbnailUri);
+      const savedThumbnailUri = state.draft.thumbnailUri;
+      const hadThumbnail = Boolean(savedThumbnailUri);
       const savedIconUri = state.draft.iconUri;
       const newId = await tauri.createBookmark({
         title,
@@ -594,7 +606,7 @@ export function Inspector() {
         folderId,
         notes,
         iconUri: savedIconUri,
-        thumbnailUri: state.draft.thumbnailUri,
+        thumbnailUri: savedThumbnailUri,
         tags: [...state.draft.tags],
       });
       setState({ inspectorMode: "edit", iconPopoverOpen: false });
@@ -610,19 +622,20 @@ export function Inspector() {
           .then(async (meta) => {
             if (state.dbSession !== reqSession) return;
             const currentBm = state.bookmarks.find((b) => b.id === newId);
-            const currentNotes = currentBm?.notes ?? notes;
-            const nextTitle = title || meta.title || "";
+            if (!currentBm) return;
+            const currentNotes = currentBm.notes;
+            const nextTitle = currentBm.title.trim() ? currentBm.title : meta.title || "";
             const shouldFillNotes = !currentNotes.trim() && Boolean(meta.description);
             const nextNotes = shouldFillNotes ? (meta.description ?? "") : currentNotes;
             const nextIcon = savedIconUri ?? meta.iconUri;
-            const nextCover = hadThumbnail ? state.draft.thumbnailUri : meta.coverUri;
-            if (!nextCover && !meta.iconUri && nextTitle === title && !shouldFillNotes) {
+            const nextCover = hadThumbnail ? savedThumbnailUri : meta.coverUri;
+            if (!nextCover && !meta.iconUri && nextTitle === currentBm.title && !shouldFillNotes) {
               return;
             }
             const updatePayload: UpdateBookmarkInput = {
               title: nextTitle,
-              url,
-              folderId,
+              url: currentBm.url,
+              folderId: currentBm.folderId,
               iconUri: nextIcon,
               thumbnailUri: nextCover,
             };
@@ -672,16 +685,22 @@ export function Inspector() {
 
     const bm = selectedBookmark();
     if (!bm) return;
-    const ix = state.selectedIndex;
+    const targetId = bm.id;
+    const reqSession = state.dbSession;
     setTagInput("");
     try {
-      await tauri.addTag(bm.id, tag);
+      await tauri.addTag(targetId, tag);
+      if (state.dbSession !== reqSession) return;
       if (state.filter.collection.type === "untagged") {
         await reloadAll();
         return;
       }
-      if (!bm.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-        setState("bookmarks", ix, "tags", (tags) =>
+      const currentIdx = state.bookmarks.findIndex((b) => b.id === targetId);
+      if (
+        currentIdx >= 0 &&
+        !state.bookmarks[currentIdx].tags.some((t) => t.toLowerCase() === tag.toLowerCase())
+      ) {
+        setState("bookmarks", currentIdx, "tags", (tags) =>
           [...tags, tag].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" })),
         );
       }
@@ -739,11 +758,19 @@ export function Inspector() {
       setStatus("Enter a URL first");
       return;
     }
+    const reqSession = state.dbSession;
+    const reqMode = state.inspectorMode;
+    const reqBmId = selectedBookmark()?.id ?? null;
     setMoreMenuOpen(false);
     setFetchingCover(true);
     try {
       const fetched = await tauri.fetchCoverForUrl(url);
-      if (isCreate()) {
+      const stillSameTarget =
+        state.dbSession === reqSession &&
+        state.inspectorMode === reqMode &&
+        (reqMode === "create" || selectedBookmark()?.id === reqBmId);
+      if (!stillSameTarget) return;
+      if (reqMode === "create") {
         setState("draft", "thumbnailUri", fetched);
         setCoverUri(fetched);
         setCoverFailed(false);
@@ -1200,11 +1227,19 @@ export function Inspector() {
                     setStatus("Enter a URL first");
                     return;
                   }
+                  const reqSession = state.dbSession;
+                  const reqMode = state.inspectorMode;
+                  const reqBmId = selectedBookmark()?.id ?? null;
                   setFetchingIcon(true);
                   try {
                     const dataUri = await tauri.fetchIconForUrl(url);
+                    const stillSameTarget =
+                      state.dbSession === reqSession &&
+                      state.inspectorMode === reqMode &&
+                      (reqMode === "create" || selectedBookmark()?.id === reqBmId);
+                    if (!stillSameTarget) return;
                     setState("iconPopoverOpen", false);
-                    if (isCreate()) {
+                    if (reqMode === "create") {
                       setState("draft", "iconUri", dataUri);
                       setStatus("Fetched icon");
                     } else {
@@ -1224,11 +1259,19 @@ export function Inspector() {
                 class="btn btn-ghost"
                 type="button"
                 onClick={async () => {
+                  const reqSession = state.dbSession;
+                  const reqMode = state.inspectorMode;
+                  const reqBmId = selectedBookmark()?.id ?? null;
                   try {
                     const dataUri = await tauri.pickIconFile();
                     if (!dataUri) return;
+                    const stillSameTarget =
+                      state.dbSession === reqSession &&
+                      state.inspectorMode === reqMode &&
+                      (reqMode === "create" || selectedBookmark()?.id === reqBmId);
+                    if (!stillSameTarget) return;
                     setState("iconPopoverOpen", false);
-                    if (isCreate()) {
+                    if (reqMode === "create") {
                       setState("draft", "iconUri", dataUri);
                     } else {
                       await saveEditPatch({ iconUri: dataUri });
@@ -1367,17 +1410,28 @@ export function Inspector() {
                         }
                         const bm = selectedBookmark();
                         if (!bm) return;
-                        const ix = state.selectedIndex;
-                        await tauri.removeTag(bm.id, tag);
-                        if (
-                          state.filter.collection.type === "untagged" ||
-                          state.filter.tags.length > 0
-                        ) {
-                          await reloadAll();
-                          return;
+                        const targetId = bm.id;
+                        const reqSession = state.dbSession;
+                        try {
+                          await tauri.removeTag(targetId, tag);
+                          if (state.dbSession !== reqSession) return;
+                          if (
+                            state.filter.collection.type === "untagged" ||
+                            state.filter.tags.length > 0
+                          ) {
+                            await reloadAll();
+                            return;
+                          }
+                          const currentIdx = state.bookmarks.findIndex((b) => b.id === targetId);
+                          if (currentIdx >= 0) {
+                            setState("bookmarks", currentIdx, "tags", (tags) =>
+                              tags.filter((t) => t !== tag),
+                            );
+                          }
+                          await loadOverview();
+                        } catch (err) {
+                          setStatus(`Remove tag failed: ${err}`);
                         }
-                        setState("bookmarks", ix, "tags", (tags) => tags.filter((t) => t !== tag));
-                        await loadOverview();
                       }}
                     >
                       <span>{tag}</span>
