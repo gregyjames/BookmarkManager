@@ -2,6 +2,7 @@ import { createEffect, onCleanup, onMount, Show } from "solid-js";
 import { AuthOverlay } from "./components/AuthOverlay";
 import { BookmarkList } from "./components/BookmarkList";
 import { Inspector } from "./components/Inspector";
+import { NeighborhoodGraphModal } from "./components/NeighborhoodGraphModal";
 import { NotesModal } from "./components/NotesModal";
 import { Omnibar } from "./components/Omnibar";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -16,10 +17,12 @@ import {
   autoLockMinutes,
   clearFilters,
   clearNavHistory,
+  closeGraphModal,
   copySelectedUrl,
   dbInfo,
   dropOverlayOpen,
   getLastActivityAt,
+  graphModalOpen,
   importViaDialog,
   initVaultOnLoad,
   isNotesModalVisible,
@@ -28,6 +31,7 @@ import {
   navigateBack,
   navigateForward,
   openCreateMode,
+  openGraphForBookmark,
   openUrl,
   reloadAll,
   resetDeleteConfirm,
@@ -99,6 +103,13 @@ export function App() {
         }
       }
       if (isNotesModalVisible()) return;
+      if (graphModalOpen()) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeGraphModal();
+        }
+        return;
+      }
       if (shortcutsModalOpen()) {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -181,6 +192,12 @@ export function App() {
           if (next !== state.selectedIndex) clearNavHistory();
           setState("selectedIndex", next);
           scrollRowIntoView(next);
+        }
+      } else if (e.key.toLowerCase() === "g" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const bm = selectedBookmark();
+        if (bm && bm.deletedAt == null) {
+          e.preventDefault();
+          openGraphForBookmark(bm.id);
         }
       } else if (e.key === "Enter") {
         const bm = selectedBookmark();
@@ -344,6 +361,7 @@ export function App() {
         <AuthOverlay />
       </Show>
       <NotesModal />
+      <NeighborhoodGraphModal />
       <ShortcutsModal />
     </>
   );

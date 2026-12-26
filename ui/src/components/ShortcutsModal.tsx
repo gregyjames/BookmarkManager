@@ -21,6 +21,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { label: "Move selection (Vim)", keys: ["J", "K"] },
       { label: "Back in linked bookmarks", keys: [`${MOD_KEY}[`] },
       { label: "Forward in linked bookmarks", keys: [`${MOD_KEY}]`] },
+      { label: "Open neighborhood graph", keys: ["G"] },
       { label: "Focus search", keys: [`${MOD_KEY}K`] },
       { label: "Clear filters or close", keys: ["Esc"] },
     ],
