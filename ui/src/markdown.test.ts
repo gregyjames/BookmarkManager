@@ -57,10 +57,19 @@ describe("bookmark markdown links", () => {
     expect(parseBookmarkLinkHref(null)).toBeNull();
   });
 
-  it("formats markdown bookmark links and escapes brackets", () => {
+  it("formats markdown bookmark links and escapes backslashes and brackets", () => {
     expect(formatBookmarkMarkdownLink("Rust [Book]", "https://rust-lang.org", 42)).toBe(
       "[Rust \\[Book\\]](evermark://bookmark/42)",
     );
+    expect(formatBookmarkMarkdownLink("C:\\notes\\", "https://example.com", 9)).toBe(
+      "[C:\\\\notes\\\\](evermark://bookmark/9)",
+    );
+    expect(
+      unlinkBookmarkInMarkdown(
+        formatBookmarkMarkdownLink("C:\\notes\\", "https://example.com", 9),
+        9,
+      ),
+    ).toBe("C:\\notes\\");
     expect(formatBookmarkMarkdownLink("   ", "https://example.com", 7)).toBe(
       "[https://example.com](evermark://bookmark/7)",
     );
@@ -73,33 +82,48 @@ describe("bookmark markdown links", () => {
     expect(ALLOWED_URI_REGEXP.test("data:text/html,<script>")).toBe(false);
   });
 
-  it("extracts unique bookmark link IDs while skipping code blocks and inline code", () => {
+  it("extracts unique bookmark link IDs while skipping nested fences and multi-backtick code", () => {
     const src = [
       "See [A](evermark://bookmark/42) and [A2](evermark://bookmark/42)",
       "Inline `evermark://bookmark/99` ignored",
+      "Double ``[Double](evermark://bookmark/88)`` ignored and [Vis](evermark://bookmark/19)",
       "```md",
       "[Fenced](evermark://bookmark/123)",
       "```",
+      "````md",
+      "```",
+      "[StillFenced](evermark://bookmark/321)",
+      "```",
+      "````",
       "And [B](evermark://bookmark/7)",
     ].join("\n");
-    expect(extractBookmarkLinkIds(src)).toEqual([42, 7]);
+    expect(extractBookmarkLinkIds(src)).toEqual([42, 19, 7]);
   });
 
-  it("unlinks a specific bookmark ID in markdown and preserves escaped brackets", () => {
+  it("unlinks inline, titled, angle-bracketed, and reference-style links while skipping code", () => {
     const src = [
-      "See [Rust \\[Book\\]](evermark://bookmark/42) and [Other](evermark://bookmark/7)",
-      "Inline `[Keep](evermark://bookmark/42)` stays",
-      "```md",
+      'See [Rust \\[Book\\]](evermark://bookmark/42) and [Titled](evermark://bookmark/42 "Details")',
+      "Angle [A](<evermark://bookmark/42>) and [Other](evermark://bookmark/7)",
+      "Ref [Gone][r] stays plain",
+      "[r]: evermark://bookmark/42",
+      "Double ``[Keep](evermark://bookmark/42)`` stays",
+      "````md",
+      "```",
       "[Fenced](evermark://bookmark/42)",
       "```",
+      "````",
     ].join("\n");
     expect(unlinkBookmarkInMarkdown(src, 42)).toBe(
       [
-        "See Rust [Book] and [Other](evermark://bookmark/7)",
-        "Inline `[Keep](evermark://bookmark/42)` stays",
-        "```md",
+        "See Rust [Book] and Titled",
+        "Angle A and [Other](evermark://bookmark/7)",
+        "Ref Gone stays plain",
+        "Double ``[Keep](evermark://bookmark/42)`` stays",
+        "````md",
+        "```",
         "[Fenced](evermark://bookmark/42)",
         "```",
+        "````",
       ].join("\n"),
     );
   });

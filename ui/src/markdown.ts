@@ -21,31 +21,106 @@ export function parseBookmarkLinkHref(href: string | null): number | null {
 }
 
 export function formatBookmarkMarkdownLink(title: string, url: string, id: number): string {
-  const raw = (title.trim() || url.trim() || `Bookmark ${id}`).replace(/([[\]])/g, "\\$1");
+  const raw = (title.trim() || url.trim() || `Bookmark ${id}`)
+    .replace(/\\/g, "\\\\")
+    .replace(/([[\]])/g, "\\$1");
   return `[${raw}](${BOOKMARK_LINK_PREFIX}${id})`;
+}
+
+interface FenceInfo {
+  marker: "`" | "~";
+  length: number;
+  isClosingOnly: boolean;
+  hasBacktickInfo: boolean;
+}
+
+function parseFenceLine(line: string): FenceInfo | null {
+  const match = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return null;
+  const marker = match[1][0] as "`" | "~";
+  const length = match[1].length;
+  const suffix = match[2];
+  return {
+    marker,
+    length,
+    isClosingOnly: suffix.trim().length === 0,
+    hasBacktickInfo: marker === "`" && suffix.includes("`"),
+  };
+}
+
+function splitInlineCodeSegments(line: string): Array<{ text: string; isCode: boolean }> {
+  const segments: Array<{ text: string; isCode: boolean }> = [];
+  let i = 0;
+  let plainStart = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      const runStart = i;
+      while (i < line.length && line[i] === "`") i += 1;
+      const runLen = i - runStart;
+      let j = i;
+      let closeEnd = -1;
+      while (j < line.length) {
+        if (line[j] === "`") {
+          const closeStart = j;
+          while (j < line.length && line[j] === "`") j += 1;
+          if (j - closeStart === runLen) {
+            closeEnd = j;
+            break;
+          }
+        } else {
+          j += 1;
+        }
+      }
+      if (closeEnd >= 0) {
+        if (runStart > plainStart) {
+          segments.push({ text: line.slice(plainStart, runStart), isCode: false });
+        }
+        segments.push({ text: line.slice(runStart, closeEnd), isCode: true });
+        i = closeEnd;
+        plainStart = closeEnd;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  if (plainStart < line.length) {
+    segments.push({ text: line.slice(plainStart), isCode: false });
+  }
+  return segments;
+}
+
+function unescapeLinkLabel(label: string): string {
+  return label.replace(/\\([\\[\]])/g, "$1");
 }
 
 export function extractBookmarkLinkIds(source: string): number[] {
   const ids: number[] = [];
   const seen = new Set<number>();
-  let inFence = false;
+  let fence: { marker: "`" | "~"; length: number } | null = null;
 
   for (const line of source.split("\n")) {
-    if (FENCE_RE.test(line)) {
-      inFence = !inFence;
+    if (fence) {
+      const parsed = parseFenceLine(line);
+      if (
+        parsed &&
+        parsed.marker === fence.marker &&
+        parsed.length >= fence.length &&
+        parsed.isClosingOnly
+      ) {
+        fence = null;
+      }
       continue;
     }
-    if (inFence) continue;
-
-    let plain = "";
-    let inCode = false;
-    for (const ch of line) {
-      if (ch === "`") {
-        inCode = !inCode;
-      } else if (!inCode) {
-        plain += ch;
-      }
+    const open = parseFenceLine(line);
+    if (open && !(open.marker === "`" && open.hasBacktickInfo)) {
+      fence = { marker: open.marker, length: open.length };
+      continue;
     }
+
+    const plain = splitInlineCodeSegments(line)
+      .filter((s) => !s.isCode)
+      .map((s) => s.text)
+      .join("");
 
     let rest = plain;
     while (true) {
@@ -69,29 +144,95 @@ export function extractBookmarkLinkIds(source: string): number[] {
 }
 
 export function unlinkBookmarkInMarkdown(source: string, bookmarkId: number): string {
-  const linkRe = new RegExp(
-    `\\[((?:\\\\[\\[\\]]|[^\\]\\n])+)\\]\\(evermark://bookmark/${bookmarkId}\\)`,
+  const titlePart = `(?:"[^"\\n]*"|'[^'\\n]*'|\\([^)\\n]*\\))`;
+  const inlineLinkRe = new RegExp(
+    `\\[((?:\\\\[\\\\[\\]]|[^\\]\\n])+)\\]\\(\\s*<?evermark://bookmark/${bookmarkId}>?(?:\\s+${titlePart})?\\s*\\)`,
     "g",
   );
+  const refDefRe = new RegExp(
+    `^\\s{0,3}\\[([^\\]]+)\\]:\\s*<?evermark://bookmark/${bookmarkId}>?(?:\\s+${titlePart})?\\s*$`,
+  );
+
   const lines = source.split("\n");
-  let inFence = false;
+  const matchedRefs = new Set<string>();
+  const refDefLineIndices = new Set<number>();
+
+  let fence: { marker: "`" | "~"; length: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (FENCE_RE.test(line)) {
-      inFence = !inFence;
+    if (fence) {
+      const parsed = parseFenceLine(line);
+      if (
+        parsed &&
+        parsed.marker === fence.marker &&
+        parsed.length >= fence.length &&
+        parsed.isClosingOnly
+      ) {
+        fence = null;
+      }
       continue;
     }
-    if (inFence) continue;
-
-    const parts = line.split(/(`[^`]*`)/g);
-    for (let j = 0; j < parts.length; j += 2) {
-      parts[j] = parts[j].replace(linkRe, (_match, label: string) =>
-        label.replace(/\\([[\]])/g, "$1"),
-      );
+    const open = parseFenceLine(line);
+    if (open && !(open.marker === "`" && open.hasBacktickInfo)) {
+      fence = { marker: open.marker, length: open.length };
+      continue;
     }
-    lines[i] = parts.join("");
+    const defMatch = refDefRe.exec(line);
+    if (defMatch) {
+      matchedRefs.add(defMatch[1].trim().toLowerCase());
+      refDefLineIndices.add(i);
+    }
   }
-  return lines.join("\n");
+
+  const out: string[] = [];
+  fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (refDefLineIndices.has(i)) continue;
+    if (fence) {
+      out.push(line);
+      const parsed = parseFenceLine(line);
+      if (
+        parsed &&
+        parsed.marker === fence.marker &&
+        parsed.length >= fence.length &&
+        parsed.isClosingOnly
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = parseFenceLine(line);
+    if (open && !(open.marker === "`" && open.hasBacktickInfo)) {
+      out.push(line);
+      fence = { marker: open.marker, length: open.length };
+      continue;
+    }
+
+    const segments = splitInlineCodeSegments(line);
+    const updated = segments
+      .map((seg) => {
+        if (seg.isCode) return seg.text;
+        let text = seg.text.replace(inlineLinkRe, (_m, label: string) => unescapeLinkLabel(label));
+        if (matchedRefs.size > 0) {
+          text = text.replace(
+            /\[((?:\\[[\]\\]|[^\]\n])+)\]\[([^\]]*)\]/g,
+            (full, label: string, ref: string) => {
+              const key = (ref.trim() || label.trim()).toLowerCase();
+              return matchedRefs.has(key) ? unescapeLinkLabel(label) : full;
+            },
+          );
+          text = text.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\](?![([\]])/g, (full, label: string) => {
+            const key = label.trim().toLowerCase();
+            return matchedRefs.has(key) ? unescapeLinkLabel(label) : full;
+          });
+        }
+        return text;
+      })
+      .join("");
+    out.push(updated);
+  }
+  return out.join("\n");
 }
 
 export function annotateBookmarkLinks(
