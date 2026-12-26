@@ -69,7 +69,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
 
       - name: Audit frontend dependencies
-        run: bun audit --audit-level=high
+        # GHSA-wp8c-jm64-5g84 affects dev-only parse5@^7.1.2 via vite-plugin-solid
+        # (never bundled into the app); remove once babel-plugin-jsx-dom-expressions upgrades to parse5 >=8.1.1.
+        run: bun audit --audit-level=high --ignore=GHSA-wp8c-jm64-5g84
 
       - name: Audit Rust dependencies
         uses: rustsec/audit-check@v2
