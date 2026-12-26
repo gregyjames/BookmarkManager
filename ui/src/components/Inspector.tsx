@@ -197,6 +197,9 @@ export function Inspector() {
   // Sync form fields when mode or selected bookmark changes
   createEffect(() => {
     setUrlError("");
+    if (!isOpen()) {
+      return;
+    }
     if (isCreate()) {
       if (!state.draft.url.trim()) {
         metaFetchSeq += 1;
@@ -279,9 +282,8 @@ export function Inspector() {
   createEffect(() => {
     const _gen = state.dbGeneration;
     const _rev = linksRevision();
-    const create = isCreate();
     const bm = selectedBookmark();
-    if (create || !bm || bm.deletedAt != null) {
+    if (state.inspectorMode !== "edit" || !bm || bm.deletedAt != null) {
       linkLoadSeq += 1;
       loadedLinksBookmarkId = null;
       linkSearchSeq += 1;
@@ -309,9 +311,8 @@ export function Inspector() {
   createEffect(() => {
     const _gen = state.dbGeneration;
     const _rev = linksRevision();
-    const create = isCreate();
     const bm = selectedBookmark();
-    if (create || !bm || bm.deletedAt != null) {
+    if (state.inspectorMode !== "edit" || !bm || bm.deletedAt != null) {
       suggestedLoadSeq += 1;
       setSuggestedLinks([]);
       return;
@@ -341,9 +342,13 @@ export function Inspector() {
     const _gen = state.dbGeneration;
     const _rev = linksRevision();
     const _trash = state.trashCount;
-    const create = isCreate();
+    if (state.inspectorMode !== "edit") {
+      noteLinkStatusSeq += 1;
+      setNoteLinkStates({});
+      return;
+    }
     const ids = extractBookmarkLinkIds(notesInput());
-    if (create || ids.length === 0) {
+    if (ids.length === 0) {
       noteLinkStatusSeq += 1;
       setNoteLinkStates({});
       return;
