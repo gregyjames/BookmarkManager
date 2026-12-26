@@ -11,6 +11,7 @@ export interface BookmarkFilter {
   query: string;
   tags: string[];
   domain: string | null;
+  relatedTo: number | null;
 }
 
 export interface FolderRow {
@@ -41,6 +42,7 @@ export interface BookmarkRow {
   dateAdded: number | null;
   lastModified: number | null;
   deletedAt: number | null;
+  linkCount: number;
   tags: string[];
 }
 
@@ -57,6 +59,42 @@ export interface LinkedBookmarkRow {
   isManual: boolean;
   inNote: boolean;
   mentionedBy: boolean;
+}
+
+export interface SuggestedLinkRow {
+  id: number;
+  title: string;
+  url: string;
+  domain: string;
+  iconId: number | null;
+  iconUri: string | null;
+  reason: string;
+  score: number;
+}
+
+export interface GraphNode {
+  id: number;
+  title: string;
+  url: string;
+  domain: string;
+  iconId: number | null;
+  iconUri: string | null;
+  hop: number;
+  linkCount: number;
+  tags: string[];
+}
+
+export interface GraphEdge {
+  source: number;
+  target: number;
+  isManual: boolean;
+  inNote: boolean;
+}
+
+export interface BookmarkNeighborhoodGraph {
+  centerId: number;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
 }
 
 export interface OverviewData {

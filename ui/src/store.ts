@@ -79,6 +79,7 @@ export const [state, setState] = createStore<ReactiveStore>({
     query: "",
     tags: [],
     domain: null,
+    relatedTo: null,
   },
   selectedIndex: 0,
   inspectorMode: "closed",
@@ -112,9 +113,21 @@ export const [authDescOverride, setAuthDescOverride] = createSignal<string | nul
 export const [dbMenuOpen, setDbMenuOpen] = createSignal(false);
 export const [notesModalOpen, setNotesModalOpen] = createSignal(false);
 export const [linksRevision, setLinksRevision] = createSignal(0);
+export const [relatedToTitle, setRelatedToTitle] = createSignal<string | null>(null);
+export const [graphModalOpen, setGraphModalOpen] = createSignal(false);
+export const [graphCenterId, setGraphCenterId] = createSignal<number | null>(null);
 
 export function bumpLinksRevision(): void {
   setLinksRevision((n) => n + 1);
+}
+
+export function openGraphForBookmark(bookmarkId: number): void {
+  setGraphCenterId(bookmarkId);
+  setGraphModalOpen(true);
+}
+
+export function closeGraphModal(): void {
+  setGraphModalOpen(false);
 }
 export const [shortcutsModalOpen, setShortcutsModalOpen] = createSignal(false);
 export const [autoLockMinutes, setAutoLockMinutes] = createSignal(initialAutoLockMinutes());
@@ -344,7 +357,41 @@ export function setCollectionFilter(col: CollectionFilter): void {
 
 export function clearFilters(): void {
   clearNavHistory();
-  setState("filter", reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }));
+  setRelatedToTitle(null);
+  setState(
+    "filter",
+    reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null, relatedTo: null }),
+  );
+  void refreshBookmarks();
+}
+
+export async function filterRelatedTo(bm: {
+  id: number;
+  title: string;
+  url: string;
+}): Promise<void> {
+  clearNavHistory();
+  setRelatedToTitle(bm.title.trim() || bm.url);
+  setState(
+    "filter",
+    reconcile({
+      collection: { type: "all" },
+      query: "",
+      tags: [],
+      domain: null,
+      relatedTo: bm.id,
+    }),
+  );
+  await refreshBookmarks();
+  const idx = state.bookmarks.findIndex((b) => b.id === bm.id);
+  if (idx >= 0) {
+    setState({ selectedIndex: idx, inspectorMode: "edit" });
+  }
+}
+
+export function clearRelatedToFilter(): void {
+  setRelatedToTitle(null);
+  setState("filter", "relatedTo", null);
   void refreshBookmarks();
 }
 
@@ -426,9 +473,16 @@ export async function jumpToBookmark(
 
   let idx = state.bookmarks.findIndex((b) => b.id === targetId);
   if (idx < 0) {
+    setRelatedToTitle(null);
     setState(
       "filter",
-      reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }),
+      reconcile({
+        collection: { type: "all" },
+        query: "",
+        tags: [],
+        domain: null,
+        relatedTo: null,
+      }),
     );
     try {
       await refreshBookmarks();
@@ -516,6 +570,9 @@ export function clearUiForLock(): void {
   clearNavHistory();
   setNotesModalOpen(false);
   setShortcutsModalOpen(false);
+  setGraphModalOpen(false);
+  setGraphCenterId(null);
+  setRelatedToTitle(null);
   setState("dbSession", (s) => s + 1);
   setState({
     totalCount: 0,
@@ -556,9 +613,18 @@ export function clearRecentDbs(): void {
 export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<void> {
   batch(() => {
     setRecentDbs(recordRecentDb(info));
+    setRelatedToTitle(null);
+    setGraphModalOpen(false);
+    setGraphCenterId(null);
     setState(
       "filter",
-      reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }),
+      reconcile({
+        collection: { type: "all" },
+        query: "",
+        tags: [],
+        domain: null,
+        relatedTo: null,
+      }),
     );
     setState({
       inspectorMode: "closed",

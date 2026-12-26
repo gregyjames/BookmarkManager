@@ -150,6 +150,15 @@ export function SvgSprite() {
       <symbol id="ic-hr" viewBox="0 0 16 16">
         <path d="M2.5 8h11" />
       </symbol>
+      <symbol id="ic-graph" viewBox="0 0 16 16">
+        <circle cx="8" cy="3.75" r="1.75" />
+        <circle cx="3.5" cy="12" r="1.75" />
+        <circle cx="12.5" cy="12" r="1.75" />
+        <path d="M7.15 5.3 4.35 10.45M8.85 5.3l2.8 5.15M5.25 12h5.5" />
+      </symbol>
+      <symbol id="ic-filter" viewBox="0 0 16 16">
+        <path d="M2.5 4h11M4.5 8h7M6.5 12h3" />
+      </symbol>
     </svg>
   );
 }
