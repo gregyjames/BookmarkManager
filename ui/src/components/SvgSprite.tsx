@@ -118,6 +118,38 @@ export function SvgSprite() {
         <path d="M6.4 6.2a1.7 1.7 0 0 1 3.25.65c0 1.05-1.45 1.3-1.45 2.15" />
         <circle cx="8" cy="11.25" r="0.5" fill="currentColor" stroke="none" />
       </symbol>
+      <symbol id="ic-bold" viewBox="0 0 16 16">
+        <path d="M4.5 3h4a2.25 2.25 0 0 1 0 4.5h-4zM4.5 7.5h4.75a2.5 2.5 0 0 1 0 5H4.5z" />
+      </symbol>
+      <symbol id="ic-italic" viewBox="0 0 16 16">
+        <path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10" />
+      </symbol>
+      <symbol id="ic-heading" viewBox="0 0 16 16">
+        <path d="M4 3v10M12 3v10M4 8h8" />
+      </symbol>
+      <symbol id="ic-list" viewBox="0 0 16 16">
+        <path d="M6 4h7M6 8h7M6 12h7" />
+        <circle cx="3.25" cy="4" r="0.75" fill="currentColor" stroke="none" />
+        <circle cx="3.25" cy="8" r="0.75" fill="currentColor" stroke="none" />
+        <circle cx="3.25" cy="12" r="0.75" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="ic-checklist" viewBox="0 0 16 16">
+        <rect x="2.25" y="3" width="4" height="4" rx="1" />
+        <path d="M8.5 5h5.25M2.25 11.25l1.25 1.25 2.5-2.75M8.5 11h5.25" />
+      </symbol>
+      <symbol id="ic-quote" viewBox="0 0 16 16">
+        <path d="M3 3.5v9M6.5 5.5h6.5M6.5 8.5h5M6.5 11.5h6" />
+      </symbol>
+      <symbol id="ic-code" viewBox="0 0 16 16">
+        <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
+      </symbol>
+      <symbol id="ic-codeblock" viewBox="0 0 16 16">
+        <rect x="2" y="2.75" width="12" height="10.5" rx="1.5" />
+        <path d="M6 6 4.25 8 6 10M10 6l1.75 2L10 10" />
+      </symbol>
+      <symbol id="ic-hr" viewBox="0 0 16 16">
+        <path d="M2.5 8h11" />
+      </symbol>
     </svg>
   );
 }
