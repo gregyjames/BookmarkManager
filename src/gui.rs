@@ -836,6 +836,15 @@ fn search_note_link_bookmarks(
 }
 
 #[tauri::command]
+fn get_bookmark_link_statuses(
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> Result<std::collections::HashMap<i64, String>, String> {
+    let mut session = state.session.lock().map_err(|_| "database lock poisoned")?;
+    db::get_bookmark_link_statuses(session.conn_mut()?, &ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn update_bookmark(
     state: State<'_, AppState>,
     bookmark_id: i64,
@@ -1151,6 +1160,7 @@ pub fn launch_gui(db_path: Option<String>) {
             remove_bookmark_link,
             search_linkable_bookmarks,
             search_note_link_bookmarks,
+            get_bookmark_link_statuses,
             update_bookmark,
             create_bookmark,
             delete_bookmark,

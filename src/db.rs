@@ -1274,6 +1274,47 @@ fn sync_bookmark_note_links(
     Ok(())
 }
 
+pub fn get_bookmark_link_statuses(
+    conn: &Connection,
+    ids: &[i64],
+) -> Result<HashMap<i64, String>, AppError> {
+    let mut unique_ids = Vec::new();
+    let mut seen = HashSet::new();
+    for &id in ids {
+        if id > 0 && seen.insert(id) {
+            unique_ids.push(id);
+        }
+    }
+    if unique_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mut statuses: HashMap<i64, String> = unique_ids
+        .iter()
+        .map(|&id| (id, "missing".to_string()))
+        .collect();
+
+    let placeholders: Vec<String> = (1..=unique_ids.len()).map(|i| format!("?{i}")).collect();
+    let sql = format!(
+        "SELECT id, deleted_at FROM bookmarks WHERE id IN ({})",
+        placeholders.join(", ")
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(unique_ids.iter()), |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+    })?;
+    for row in rows {
+        let (id, deleted_at) = row?;
+        let state = if deleted_at.is_some() {
+            "trashed"
+        } else {
+            "active"
+        };
+        statuses.insert(id, state.to_string());
+    }
+    Ok(statuses)
+}
+
 pub fn list_bookmark_links(
     conn: &Connection,
     bookmark_id: i64,
@@ -3824,5 +3865,44 @@ Good: [End](evermark://bookmark/15)
             .query_row("SELECT COUNT(*) FROM bookmark_note_links", [], |r| r.get(0))
             .unwrap();
         assert_eq!(nl_count, 0);
+    }
+
+    #[test]
+    fn bookmark_link_statuses_reports_active_trashed_and_missing() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let mk = |title: &str, url: &str| {
+            create_bookmark(
+                &conn,
+                &CreateBookmarkInput {
+                    title: title.to_string(),
+                    url: url.to_string(),
+                    folder_id: None,
+                    notes: None,
+                    icon_uri: None,
+                    thumbnail_uri: None,
+                    tags: vec![],
+                },
+            )
+            .unwrap()
+        };
+
+        assert!(get_bookmark_link_statuses(&conn, &[]).unwrap().is_empty());
+
+        let active = mk("Active", "https://active.example/");
+        let trashed = mk("Trashed", "https://trashed.example/");
+        let deleted = mk("Deleted", "https://deleted.example/");
+        delete_bookmark(&conn, trashed).unwrap();
+        permanently_delete_bookmark(&conn, deleted).unwrap();
+
+        let statuses =
+            get_bookmark_link_statuses(&conn, &[active, trashed, deleted, 999_999, active, -1, 0])
+                .unwrap();
+        assert_eq!(statuses.get(&active).map(String::as_str), Some("active"));
+        assert_eq!(statuses.get(&trashed).map(String::as_str), Some("trashed"));
+        assert_eq!(statuses.get(&deleted).map(String::as_str), Some("missing"));
+        assert_eq!(statuses.get(&999_999).map(String::as_str), Some("missing"));
+        assert_eq!(statuses.len(), 4);
     }
 }
