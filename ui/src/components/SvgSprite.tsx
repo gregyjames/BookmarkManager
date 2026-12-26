@@ -113,6 +113,11 @@ export function SvgSprite() {
       <symbol id="ic-expand" viewBox="0 0 16 16">
         <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
       </symbol>
+      <symbol id="ic-help" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" />
+        <path d="M6.4 6.2a1.7 1.7 0 0 1 3.25.65c0 1.05-1.45 1.3-1.45 2.15" />
+        <circle cx="8" cy="11.25" r="0.5" fill="currentColor" stroke="none" />
+      </symbol>
     </svg>
   );
 }

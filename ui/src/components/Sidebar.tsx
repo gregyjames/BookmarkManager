@@ -15,6 +15,7 @@ import {
   reloadAll,
   setCollectionFilter,
   setDbMenuOpen,
+  setShortcutsModalOpen,
   setState,
   setStatus,
   state,
@@ -548,6 +549,19 @@ export function Sidebar() {
           >
             <Icon id="ic-theme" class="ico ico-sm" />
             <span id="btn-theme-label">{THEME_LABELS[themeMode()]}</span>
+          </button>
+          <button
+            id="btn-shortcuts"
+            class="footer-btn footer-btn-icon tip-host"
+            type="button"
+            aria-label="Keyboard shortcuts"
+            onClick={() => setShortcutsModalOpen(true)}
+          >
+            <Icon id="ic-help" class="ico ico-sm" />
+            <span class="ui-tip ui-tip-top ui-tip-right" aria-hidden="true">
+              <span>Shortcuts</span>
+              <span class="kbd-hint">?</span>
+            </span>
           </button>
         </div>
       </div>
