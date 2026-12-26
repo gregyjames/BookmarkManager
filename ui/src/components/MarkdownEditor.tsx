@@ -268,10 +268,16 @@ export function MarkdownEditor(props: {
     if (!view) return;
     const current = view.state.doc.toString();
     if (next === current) return;
+    const { anchor, head } = view.state.selection.main;
+    const maxPos = next.length;
     applyingExternal = true;
     try {
       view.dispatch({
         changes: { from: 0, to: current.length, insert: next },
+        selection: {
+          anchor: Math.min(anchor, maxPos),
+          head: Math.min(head, maxPos),
+        },
       });
     } finally {
       applyingExternal = false;

@@ -46,6 +46,19 @@ export function NotesModal() {
   });
 
   createEffect(() => {
+    if (!isOpen()) return;
+    const handleModalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) {
+        e.preventDefault();
+        e.stopPropagation();
+        void saveAndClose();
+      }
+    };
+    document.addEventListener("keydown", handleModalKeyDown);
+    onCleanup(() => document.removeEventListener("keydown", handleModalKeyDown));
+  });
+
+  createEffect(() => {
     const open = isOpen();
     const create = isCreate();
     const _bmId = create ? null : (selectedBookmark()?.id ?? null);
