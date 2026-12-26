@@ -2,6 +2,7 @@ import { createEffect, createSignal } from "solid-js";
 import {
   authDescOverride,
   authMode,
+  bumpDbGeneration,
   closeAuthDialog,
   dbInfo,
   markUserActivity,
@@ -107,6 +108,7 @@ export function AuthOverlay() {
         const info = await tauri.unlockDatabase(passphrase);
         markUserActivity();
         setDbInfo(info);
+        bumpDbGeneration();
         closeAuthDialog();
         await reloadAll();
         setStatus("Unlocked database");
@@ -125,6 +127,7 @@ export function AuthOverlay() {
       } else if (mode === "decrypt") {
         const info = await tauri.decryptDatabase(passphrase);
         setDbInfo(info);
+        bumpDbGeneration();
         closeAuthDialog();
         await reloadAll();
         setStatus("Database decrypted");

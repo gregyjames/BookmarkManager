@@ -331,9 +331,12 @@ export function scheduleSearchRefresh(query: string): void {
   }, SEARCH_DEBOUNCE_MS);
 }
 
-export async function reloadAll(): Promise<void> {
+export function bumpDbGeneration(): void {
   setState("dbGeneration", (g) => g + 1);
   clearThumbnailCache();
+}
+
+export async function reloadAll(): Promise<void> {
   cancelSearchDebounce();
   const seq = ++refreshSeq;
   const [, rows] = await Promise.all([loadOverview(), tauri.queryBookmarks(state.filter)]);
@@ -576,7 +579,7 @@ export function clearUiForLock(): void {
   refreshSeq += 1;
   overviewSeq += 1;
   cancelSearchDebounce();
-  clearThumbnailCache();
+  bumpDbGeneration();
   clearNavHistory();
   setNotesModalOpen(false);
   setShortcutsModalOpen(false);
@@ -646,6 +649,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
     clearNavHistory();
     setNotesModalOpen(false);
     setState("dbSession", (s) => s + 1);
+    bumpDbGeneration();
     resetDeleteConfirm();
     setFlushError(null);
     setDbInfo(info);
@@ -783,6 +787,7 @@ export async function initVaultOnLoad(): Promise<void> {
     });
   } else {
     setDbInfo(info);
+    bumpDbGeneration();
     await reloadAll();
   }
 }
