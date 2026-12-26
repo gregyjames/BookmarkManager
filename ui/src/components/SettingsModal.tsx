@@ -239,41 +239,43 @@ export function SettingsModal() {
               </Show>
 
               <Show when={activeTab() === "security"}>
-                <div class="settings-block">
-                  <div class="settings-row-text">
-                    <span class="settings-row-label">Auto-lock after inactivity</span>
-                    <p class="settings-row-desc">
-                      Enforced in the background even when Evermark is hidden in the menu bar.
-                    </p>
+                <Show when={dbInfo()?.encrypted}>
+                  <div class="settings-block">
+                    <div class="settings-row-text">
+                      <span class="settings-row-label">Auto-lock after inactivity</span>
+                      <p class="settings-row-desc">
+                        Enforced in the background even when Evermark is hidden in the menu bar.
+                      </p>
+                    </div>
+                    <fieldset
+                      class="settings-segmented settings-segmented-mono"
+                      aria-label="Auto-lock after inactivity"
+                    >
+                      <For each={AUTO_LOCK_SEGMENTS}>
+                        {(opt) => (
+                          <button
+                            id={`settings-autolock-${opt.value}`}
+                            type="button"
+                            aria-pressed={appSettings().autoLockMinutes === opt.value}
+                            class="settings-seg-btn"
+                            classList={{ active: appSettings().autoLockMinutes === opt.value }}
+                            onClick={() => void patchSettings({ autoLockMinutes: opt.value })}
+                          >
+                            {opt.label}
+                          </button>
+                        )}
+                      </For>
+                    </fieldset>
                   </div>
-                  <fieldset
-                    class="settings-segmented settings-segmented-mono"
-                    aria-label="Auto-lock after inactivity"
-                  >
-                    <For each={AUTO_LOCK_SEGMENTS}>
-                      {(opt) => (
-                        <button
-                          id={`settings-autolock-${opt.value}`}
-                          type="button"
-                          aria-pressed={appSettings().autoLockMinutes === opt.value}
-                          class="settings-seg-btn"
-                          classList={{ active: appSettings().autoLockMinutes === opt.value }}
-                          onClick={() => void patchSettings({ autoLockMinutes: opt.value })}
-                        >
-                          {opt.label}
-                        </button>
-                      )}
-                    </For>
-                  </fieldset>
-                </div>
 
-                <SettingSwitch
-                  id="settings-lock-on-sleep"
-                  label="Lock after system sleep"
-                  description="Lock encrypted vaults immediately when your computer wakes from sleep."
-                  checked={appSettings().lockOnSleep}
-                  onChange={(next) => void patchSettings({ lockOnSleep: next })}
-                />
+                  <SettingSwitch
+                    id="settings-lock-on-sleep"
+                    label="Lock after system sleep"
+                    description="Lock encrypted vaults immediately when your computer wakes from sleep."
+                    checked={appSettings().lockOnSleep}
+                    onChange={(next) => void patchSettings({ lockOnSleep: next })}
+                  />
+                </Show>
 
                 <Show when={dbInfo()?.opened}>
                   <div class="settings-block">
@@ -332,7 +334,9 @@ export function SettingsModal() {
 
                 <Show when={!dbInfo()?.encrypted}>
                   <p class="settings-hint">
-                    These settings apply automatically whenever an encrypted vault is unlocked.
+                    {dbInfo()?.opened
+                      ? "Encrypt this database to configure auto-lock and sleep protection."
+                      : "Open and encrypt a database to configure auto-lock and sleep protection."}
                   </p>
                 </Show>
               </Show>
