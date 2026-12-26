@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { toggleTaskAtIndex, wrapSelection } from "./markdown";
+import {
+  ALLOWED_URI_REGEXP,
+  formatBookmarkMarkdownLink,
+  parseBookmarkLinkHref,
+  toggleTaskAtIndex,
+  wrapSelection,
+} from "./markdown";
 
 describe("wrapSelection", () => {
   it("inserts and selects placeholder when selection is empty", () => {
@@ -34,5 +40,33 @@ describe("toggleTaskAtIndex", () => {
     const src = "- [ ] only one";
     expect(toggleTaskAtIndex(src, -1)).toBe(src);
     expect(toggleTaskAtIndex(src, 5)).toBe(src);
+  });
+});
+
+describe("bookmark markdown links", () => {
+  it("parses valid evermark bookmark hrefs and rejects invalid ones", () => {
+    expect(parseBookmarkLinkHref("evermark://bookmark/42")).toBe(42);
+    expect(parseBookmarkLinkHref("evermark://bookmark/1")).toBe(1);
+    expect(parseBookmarkLinkHref("evermark://bookmark/0")).toBeNull();
+    expect(parseBookmarkLinkHref("evermark://bookmark/-5")).toBeNull();
+    expect(parseBookmarkLinkHref("evermark://bookmark/42#foo")).toBeNull();
+    expect(parseBookmarkLinkHref("https://example.com")).toBeNull();
+    expect(parseBookmarkLinkHref(null)).toBeNull();
+  });
+
+  it("formats markdown bookmark links and escapes brackets", () => {
+    expect(formatBookmarkMarkdownLink("Rust [Book]", "https://rust-lang.org", 42)).toBe(
+      "[Rust \\[Book\\]](evermark://bookmark/42)",
+    );
+    expect(formatBookmarkMarkdownLink("   ", "https://example.com", 7)).toBe(
+      "[https://example.com](evermark://bookmark/7)",
+    );
+  });
+
+  it("allows evermark://bookmark URIs in ALLOWED_URI_REGEXP while rejecting javascript:", () => {
+    expect(ALLOWED_URI_REGEXP.test("evermark://bookmark/42")).toBe(true);
+    expect(ALLOWED_URI_REGEXP.test("https://example.com")).toBe(true);
+    expect(ALLOWED_URI_REGEXP.test("javascript:alert(1)")).toBe(false);
+    expect(ALLOWED_URI_REGEXP.test("data:text/html,<script>")).toBe(false);
   });
 });

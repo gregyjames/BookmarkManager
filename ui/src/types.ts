@@ -52,6 +52,9 @@ export interface LinkedBookmarkRow {
   iconId: number | null;
   iconUri: string | null;
   deletedAt: number | null;
+  isManual: boolean;
+  inNote: boolean;
+  mentionedBy: boolean;
 }
 
 export interface OverviewData {

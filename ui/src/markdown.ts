@@ -6,10 +6,28 @@ marked.setOptions({
   breaks: true,
 });
 
+export const BOOKMARK_LINK_PREFIX = "evermark://bookmark/";
+
+export const ALLOWED_URI_REGEXP =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|evermark):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i;
+
+export function parseBookmarkLinkHref(href: string | null): number | null {
+  if (!href?.startsWith(BOOKMARK_LINK_PREFIX)) return null;
+  const rawId = href.slice(BOOKMARK_LINK_PREFIX.length);
+  if (!/^[1-9]\d*$/.test(rawId)) return null;
+  const id = Number.parseInt(rawId, 10);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export function formatBookmarkMarkdownLink(title: string, url: string, id: number): string {
+  const raw = (title.trim() || url.trim() || `Bookmark ${id}`).replace(/([[\]])/g, "\\$1");
+  return `[${raw}](${BOOKMARK_LINK_PREFIX}${id})`;
+}
+
 export function renderMarkdown(source: string, options?: { interactiveTasks?: boolean }): string {
   if (!source.trim()) return "";
   const rawHtml = marked.parse(source, { async: false }) as string;
-  const clean = DOMPurify.sanitize(rawHtml);
+  const clean = DOMPurify.sanitize(rawHtml, { ALLOWED_URI_REGEXP });
   if (!options?.interactiveTasks) return clean;
   return clean.replace(/<input\b([^>]*\btype="checkbox"[^>]*)>/gi, (_match, attrs: string) => {
     const enabledAttrs = attrs.replace(/\s+disabled(?:="[^"]*")?/gi, "");

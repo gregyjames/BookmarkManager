@@ -49,6 +49,8 @@ export const tauri = {
     invoke<void>("remove_bookmark_link", { bookmarkId, targetBookmarkId }),
   searchLinkableBookmarks: (bookmarkId: number, query: string, limit?: number) =>
     invoke<LinkedBookmarkRow[]>("search_linkable_bookmarks", { bookmarkId, query, limit }),
+  searchNoteLinkBookmarks: (bookmarkId: number | null, query: string, limit?: number) =>
+    invoke<LinkedBookmarkRow[]>("search_note_link_bookmarks", { bookmarkId, query, limit }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   fetchIconForUrl: (url: string) => invoke<string>("fetch_icon_for_url", { url }),
   pickIconFile: () => invoke<string | null>("pick_icon_file"),
