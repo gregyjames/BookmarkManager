@@ -613,6 +613,8 @@ export function Inspector() {
       setStatus("Bookmark created");
       await reloadAll();
       const idx = state.bookmarks.findIndex((b) => b.id === newId);
+      const createdBm = idx >= 0 ? state.bookmarks[idx] : undefined;
+      const generatedTitle = !title ? (createdBm?.title ?? "") : null;
       if (idx >= 0) setState("selectedIndex", idx);
 
       if (!hadThumbnail || !savedIconUri || !title || !notes) {
@@ -622,20 +624,26 @@ export function Inspector() {
           .then(async (meta) => {
             if (state.dbSession !== reqSession) return;
             const currentBm = state.bookmarks.find((b) => b.id === newId);
-            if (!currentBm) return;
-            const currentNotes = currentBm.notes;
-            const nextTitle = currentBm.title.trim() ? currentBm.title : meta.title || "";
+            const baseTitle = currentBm ? currentBm.title : title;
+            const baseUrl = currentBm ? currentBm.url : url;
+            const baseFolderId = currentBm ? currentBm.folderId : folderId;
+            const currentNotes = currentBm ? currentBm.notes : notes;
+            const canReplaceTitle =
+              !title &&
+              Boolean(meta.title) &&
+              (!currentBm || (generatedTitle !== null && currentBm.title === generatedTitle));
+            const nextTitle = canReplaceTitle ? (meta.title ?? baseTitle) : baseTitle;
             const shouldFillNotes = !currentNotes.trim() && Boolean(meta.description);
             const nextNotes = shouldFillNotes ? (meta.description ?? "") : currentNotes;
             const nextIcon = savedIconUri ?? meta.iconUri;
             const nextCover = hadThumbnail ? savedThumbnailUri : meta.coverUri;
-            if (!nextCover && !meta.iconUri && nextTitle === currentBm.title && !shouldFillNotes) {
+            if (!nextCover && !meta.iconUri && !canReplaceTitle && !shouldFillNotes) {
               return;
             }
             const updatePayload: UpdateBookmarkInput = {
               title: nextTitle,
-              url: currentBm.url,
-              folderId: currentBm.folderId,
+              url: baseUrl,
+              folderId: baseFolderId,
               iconUri: nextIcon,
               thumbnailUri: nextCover,
             };
@@ -655,8 +663,8 @@ export function Inspector() {
                 hasThumbnail: Boolean(nextCover) || prev.hasThumbnail,
               }));
             }
-            if (selectedBookmark()?.id === newId) {
-              if (!title && meta.title) setTitleInput(meta.title);
+            if (state.inspectorMode === "edit" && selectedBookmark()?.id === newId) {
+              if (canReplaceTitle && meta.title) setTitleInput(meta.title);
               if (shouldFillNotes) setNotesInput(nextNotes);
               if (nextCover) {
                 setCoverUri(nextCover);
