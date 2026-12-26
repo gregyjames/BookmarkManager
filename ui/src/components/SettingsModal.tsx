@@ -123,7 +123,11 @@ export function SettingsModal() {
   };
 
   createEffect(() => {
-    if (!settingsModalOpen() || activeTab() !== "extension") return;
+    if (!settingsModalOpen() || activeTab() !== "extension") {
+      setShowToken(false);
+      setCopied(false);
+      return;
+    }
     setBridgeLoading(true);
     setBridgeError(null);
     tauri
