@@ -1,0 +1,48 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": {
+    "includes": [
+      "ui/src/**/*.ts",
+      "ui/src/**/*.tsx",
+      "ui/src/**/*.css",
+      "ui/styles.css",
+      "ui/styles/**/*.css",
+      "vite.config.ts",
+      "extension/**/*.js",
+      "extension/**/*.css",
+      "!ui/src/sylva-scene.ts",
+      "!ui/dist/**",
+      "!ui/shaders/**",
+      "!target/**",
+      "!gen/**",
+      "!node_modules/**"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100,
+    "lineEnding": "lf"
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "css": {
+    "formatter": {
+      "enabled": true
+    },
+    "linter": {
+      "enabled": true
+    }
+  }
+}

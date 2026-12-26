@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      app_release_created: ${{ steps.release.outputs.release_created }}
+      app_release_id: ${{ steps.release.outputs.id }}
+      app_tag_name: ${{ steps.release.outputs.tag_name }}
+      ext_release_created: ${{ steps.release.outputs['extension--release_created'] }}
+      ext_release_id: ${{ steps.release.outputs['extension--id'] }}
+      ext_tag_name: ${{ steps.release.outputs['extension--tag_name'] }}
+      ext_version: ${{ steps.release.outputs['extension--version'] }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+
+  release-app:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.app_release_created }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.app_tag_name }}
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build frontend
+        run: bun run build:ui
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "evermark"
+
+      - name: Build app and upload release assets
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: "."
+          releaseId: ${{ needs.release-please.outputs.app_release_id }}
+
+  publish-app-release:
+    needs: [release-please, release-app]
+    if: ${{ needs.release-please.outputs.app_release_created }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish app release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases/${{ needs.release-please.outputs.app_release_id }}" \
+            --method PATCH \
+            -F draft=false \
+            -f name="Evermark ${{ needs.release-please.outputs.app_tag_name }}"
+
+  release-extension:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.ext_release_created }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.ext_tag_name }}
+
+      - name: Setup Task
+        uses: arduino/setup-task@v3
+
+      - name: Package browser extensions
+        run: task ext:package
+
+      - name: Upload browser extension assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.release-please.outputs.ext_tag_name }}" evermark-firefox-extension.zip evermark-chrome-extension.zip --clobber
+
+      - name: Publish extension release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases/${{ needs.release-please.outputs.ext_release_id }}" \
+            --method PATCH \
+            -F draft=false \
+            -f name="Evermark Clipper v${{ needs.release-please.outputs.ext_version }}"
