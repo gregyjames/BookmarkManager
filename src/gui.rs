@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -169,13 +170,164 @@ impl DbSession {
     }
 }
 
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+struct AutoLockState {
+    minutes: AtomicU64,
+    last_activity_ms: AtomicU64,
+    stop: AtomicBool,
+}
+
+impl AutoLockState {
+    fn new(default_minutes: u64) -> Self {
+        Self {
+            minutes: AtomicU64::new(default_minutes),
+            last_activity_ms: AtomicU64::new(unix_now_ms()),
+            stop: AtomicBool::new(false),
+        }
+    }
+
+    fn set_minutes(&self, minutes: u64) {
+        self.minutes.store(minutes, Ordering::SeqCst);
+        self.record_activity();
+    }
+
+    fn minutes(&self) -> u64 {
+        self.minutes.load(Ordering::SeqCst)
+    }
+
+    fn record_activity(&self) {
+        self.last_activity_ms.store(unix_now_ms(), Ordering::SeqCst);
+    }
+
+    fn last_activity_ms(&self) -> u64 {
+        self.last_activity_ms.load(Ordering::SeqCst)
+    }
+
+    fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+fn evaluate_auto_lock(
+    now_ms: u64,
+    last_tick_ms: u64,
+    last_activity_ms: u64,
+    auto_lock_minutes: u64,
+) -> Option<&'static str> {
+    if auto_lock_minutes == 0 {
+        return None;
+    }
+    if now_ms.saturating_sub(last_tick_ms) > 30_000 {
+        return Some("Locked after system sleep.");
+    }
+    if now_ms.saturating_sub(last_activity_ms) >= auto_lock_minutes.saturating_mul(60_000) {
+        return Some("Locked due to inactivity.");
+    }
+    None
+}
+
+fn lock_session_if_unlocked(
+    session: &Arc<Mutex<DbSession>>,
+    flusher: &FlushCoordinator,
+) -> Result<(DbInfo, bool), String> {
+    flusher.with_io_and_session(session, |io_guard, session| {
+        let was_unlocked = matches!(session.mode, DbMode::EncryptedUnlocked { .. });
+        if was_unlocked {
+            FlushCoordinator::flush_locked(io_guard, session)?;
+            session.mode = DbMode::EncryptedLocked;
+            let new_epoch = session.advance_epoch();
+            io_guard.fence_epoch(new_epoch);
+        }
+        Ok((session.info(), was_unlocked))
+    })
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultLockedEvent {
+    info: DbInfo,
+    reason: String,
+}
+
+fn spawn_auto_lock_worker(
+    app: tauri::AppHandle,
+    session: Arc<Mutex<DbSession>>,
+    flusher: FlushCoordinator,
+    auto_lock: Arc<AutoLockState>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("evermark-autolock".to_string())
+        .spawn(move || {
+            let mut last_tick_ms = unix_now_ms();
+            while !auto_lock.is_stopped() {
+                std::thread::sleep(Duration::from_secs(5));
+                if auto_lock.is_stopped() {
+                    break;
+                }
+                let now_ms = unix_now_ms();
+                let reason = evaluate_auto_lock(
+                    now_ms,
+                    last_tick_ms,
+                    auto_lock.last_activity_ms(),
+                    auto_lock.minutes(),
+                );
+                last_tick_ms = now_ms;
+                let Some(reason) = reason else {
+                    continue;
+                };
+                let is_unlocked = session
+                    .lock()
+                    .map(|guard| matches!(guard.mode, DbMode::EncryptedUnlocked { .. }))
+                    .unwrap_or(false);
+                if !is_unlocked {
+                    continue;
+                }
+                match lock_session_if_unlocked(&session, &flusher) {
+                    Ok((info, true)) => {
+                        let _ = app.emit(
+                            "vault-locked",
+                            VaultLockedEvent {
+                                info,
+                                reason: reason.to_string(),
+                            },
+                        );
+                    }
+                    Ok((_, false)) => {}
+                    Err(err) => {
+                        eprintln!("auto-lock flush failed: {err}");
+                        let seq = flusher.record_flush_error();
+                        let _ = app.emit(
+                            "vault-flush-status",
+                            FlushStatusEvent {
+                                seq,
+                                error: Some(err),
+                                recovered: false,
+                            },
+                        );
+                    }
+                }
+            }
+        });
+}
+
 struct AppState {
     session: Arc<Mutex<DbSession>>,
     flusher: FlushCoordinator,
     bridge_token: String,
+    auto_lock: Arc<AutoLockState>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DbInfo {
     path: String,
@@ -366,22 +518,23 @@ fn unlock_database(state: State<'_, AppState>, passphrase: String) -> Result<DbI
     if dirty {
         session.schedule_flush_if_encrypted();
     }
+    state.auto_lock.record_activity();
     Ok(session.info())
 }
 
 #[tauri::command]
 fn lock_database(state: State<'_, AppState>) -> Result<DbInfo, String> {
-    state
-        .flusher
-        .with_io_and_session(&state.session, |io_guard, session| {
-            if matches!(session.mode, DbMode::EncryptedUnlocked { .. }) {
-                FlushCoordinator::flush_locked(io_guard, session)?;
-                session.mode = DbMode::EncryptedLocked;
-                let new_epoch = session.advance_epoch();
-                io_guard.fence_epoch(new_epoch);
-            }
-            Ok(session.info())
-        })
+    lock_session_if_unlocked(&state.session, &state.flusher).map(|(info, _)| info)
+}
+
+#[tauri::command]
+fn set_auto_lock_minutes(state: State<'_, AppState>, minutes: u64) {
+    state.auto_lock.set_minutes(minutes);
+}
+
+#[tauri::command]
+fn record_activity(state: State<'_, AppState>) {
+    state.auto_lock.record_activity();
 }
 
 #[tauri::command]
@@ -430,6 +583,7 @@ fn encrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
             };
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
+            state.auto_lock.record_activity();
             Ok(session.info())
         })
 }
@@ -471,6 +625,7 @@ fn decrypt_database(state: State<'_, AppState>, passphrase: String) -> Result<Db
             session.mode = DbMode::Plain { conn };
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
+            state.auto_lock.record_activity();
             Ok(session.info())
         })
 }
@@ -528,6 +683,7 @@ fn change_passphrase(
             }
             let new_epoch = session.advance_epoch();
             io_guard.record_direct_write(path, session.dirty_gen, new_epoch);
+            state.auto_lock.record_activity();
             Ok(session.info())
         })
 }
@@ -1153,6 +1309,7 @@ pub fn launch_gui(db_path: Option<String>) {
         None => (String::new(), DbMode::Unopened),
     };
     let flusher = FlushCoordinator::new();
+    let auto_lock = Arc::new(AutoLockState::new(15));
     let session = Arc::new(Mutex::new(DbSession {
         path,
         mode,
@@ -1166,9 +1323,13 @@ pub fn launch_gui(db_path: Option<String>) {
     let session_for_bridge = Arc::clone(&session);
     let session_for_icons = Arc::clone(&session);
     let session_for_setup = Arc::clone(&session);
+    let session_for_autolock = Arc::clone(&session);
     let session_for_exit = Arc::clone(&session);
     let flusher_for_setup = flusher.clone();
+    let flusher_for_autolock = flusher.clone();
     let flusher_for_exit = flusher.clone();
+    let auto_lock_for_setup = Arc::clone(&auto_lock);
+    let auto_lock_for_exit = Arc::clone(&auto_lock);
     let allow_exit_without_flush = Arc::new(AtomicBool::new(false));
     let exit_dialog_open = Arc::new(AtomicBool::new(false));
     let token_for_bridge = bridge_token.clone();
@@ -1224,6 +1385,7 @@ pub fn launch_gui(db_path: Option<String>) {
             session,
             flusher,
             bridge_token,
+            auto_lock,
         })
         .setup(move |app| {
             setup_tray(app)?;
@@ -1231,6 +1393,12 @@ pub fn launch_gui(db_path: Option<String>) {
             flusher_for_setup.spawn_worker(session_for_setup, move |err| {
                 let _ = app_for_flush.emit("vault-flush-status", err);
             });
+            spawn_auto_lock_worker(
+                app.handle().clone(),
+                session_for_autolock,
+                flusher_for_autolock,
+                auto_lock_for_setup,
+            );
             bridge::spawn_bridge(app.handle().clone(), session_for_bridge, token_for_bridge);
             Ok(())
         })
@@ -1242,6 +1410,8 @@ pub fn launch_gui(db_path: Option<String>) {
             pick_and_create_database,
             unlock_database,
             lock_database,
+            set_auto_lock_minutes,
+            record_activity,
             encrypt_database,
             decrypt_database,
             change_passphrase,
@@ -1322,6 +1492,7 @@ pub fn launch_gui(db_path: Option<String>) {
                 }
             }
             tauri::RunEvent::Exit => {
+                auto_lock_for_exit.stop();
                 if let Ok(mut session) = session_for_exit.lock() {
                     session.begin_shutdown();
                 }
@@ -1340,6 +1511,58 @@ pub fn launch_gui(db_path: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evaluate_auto_lock_handles_disabled_active_inactivity_and_sleep() {
+        assert_eq!(evaluate_auto_lock(1_000_000, 995_000, 0, 0), None);
+        assert_eq!(evaluate_auto_lock(100_000, 95_000, 50_000, 15), None);
+        assert_eq!(
+            evaluate_auto_lock(1_000_000, 995_000, 100_000, 15),
+            Some("Locked due to inactivity.")
+        );
+        assert_eq!(
+            evaluate_auto_lock(1_000_000, 960_000, 999_000, 15),
+            Some("Locked after system sleep.")
+        );
+    }
+
+    #[test]
+    fn lock_session_if_unlocked_flushes_and_locks_encrypted_session() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "bookmarks_autolock_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base_dir);
+        fs::create_dir_all(&base_dir).unwrap();
+        let db_path = base_dir.join("vault.db");
+        let path_str = db_path.to_string_lossy().into_owned();
+
+        let flusher = FlushCoordinator::new();
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        let derived_key = crypto::DerivedKey::derive_new("autolock-pass").unwrap();
+        let session = Arc::new(Mutex::new(DbSession::new_encrypted_for_test(
+            path_str,
+            conn,
+            "autolock-pass",
+            derived_key,
+            flusher.signal(),
+        )));
+
+        session.lock().unwrap().schedule_flush_if_encrypted();
+        let (info, was_unlocked) = lock_session_if_unlocked(&session, &flusher).unwrap();
+        assert!(was_unlocked);
+        assert!(info.encrypted);
+        assert!(info.locked);
+
+        let (_, was_unlocked_again) = lock_session_if_unlocked(&session, &flusher).unwrap();
+        assert!(!was_unlocked_again);
+
+        let raw = fs::read(&db_path).unwrap();
+        let _ = crypto::decrypt_bytes_with_key(&raw, "autolock-pass").unwrap();
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
 
     #[test]
     fn tray_template_icon_decodes_as_44x44_rgba_with_transparency() {
