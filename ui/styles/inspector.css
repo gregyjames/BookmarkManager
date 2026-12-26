@@ -566,6 +566,12 @@
   gap: 8px;
 }
 
+.insp-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .insp-section-title {
   display: inline-flex;
   align-items: center;
@@ -925,6 +931,57 @@
 .linked-bookmark-item:hover .linked-bookmark-remove,
 .linked-bookmark-item:focus-within .linked-bookmark-remove {
   opacity: 1;
+}
+
+.suggested-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.suggested-links-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.suggested-link-reason {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suggested-link-add {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease;
+}
+
+.suggested-link-add:hover {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+.suggested-link-add:active {
+  transform: scale(0.94);
 }
 
 /* Footer */

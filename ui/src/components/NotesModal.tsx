@@ -188,6 +188,7 @@ export function NotesModal() {
       setStatus("Saved notes");
     }
     bumpLinksRevision();
+    void refreshBookmarks().catch(() => {});
     setSaving(false);
     setNotesModalOpen(false);
     return true;
