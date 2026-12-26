@@ -722,6 +722,26 @@
   text-decoration: underline;
 }
 
+.insp-notes-preview a[href^="evermark://bookmark/"][data-link-state="trashed"] {
+  background: var(--row-hover);
+  color: var(--muted);
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.insp-notes-preview a[href^="evermark://bookmark/"][data-link-state="missing"] {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  text-decoration: line-through;
+  cursor: pointer;
+}
+
+.insp-notes-preview a[href^="evermark://bookmark/"][data-link-state="missing"]:hover {
+  border-color: var(--muted);
+  color: var(--ink);
+}
+
 .insp-notes-preview blockquote {
   margin: 0 0 0.5em;
   padding: 1px 0 1px 10px;

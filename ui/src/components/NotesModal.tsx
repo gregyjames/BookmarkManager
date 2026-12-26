@@ -1,5 +1,11 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
-import { parseBookmarkLinkHref, renderMarkdown, toggleTaskAtIndex } from "../markdown";
+import {
+  extractBookmarkLinkIds,
+  parseBookmarkLinkHref,
+  renderMarkdown,
+  toggleTaskAtIndex,
+  unlinkBookmarkInMarkdown,
+} from "../markdown";
 import {
   bumpLinksRevision,
   jumpToBookmark,
@@ -13,6 +19,7 @@ import {
   state,
 } from "../store";
 import { tauri } from "../tauri";
+import type { BookmarkLinkState } from "../types";
 import { MOD_KEY } from "../utils";
 import { Icon } from "./Icon";
 import { MarkdownEditor, type MarkdownEditorHandle } from "./MarkdownEditor";
@@ -24,10 +31,12 @@ export function NotesModal() {
   let previewRef: HTMLDivElement | undefined;
   let scrollSource: "editor" | "preview" | null = null;
   let scrollUnlockTimer: ReturnType<typeof setTimeout> | null = null;
+  let linkStatusSeq = 0;
 
   const [mode, setMode] = createSignal<NotesViewMode>("split");
   const [value, setValue] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  const [linkStates, setLinkStates] = createSignal<Record<string, BookmarkLinkState>>({});
 
   const isCreate = () => state.inspectorMode === "create";
   const isOpen = () => notesModalOpen() && (isCreate() || selectedBookmark() != null);
@@ -72,6 +81,30 @@ export function NotesModal() {
     setTimeout(() => {
       if (untrack(mode) !== "preview") editorHandle?.focus();
     }, 0);
+  });
+
+  createEffect(() => {
+    const _gen = state.dbGeneration;
+    const _trash = state.trashCount;
+    const open = isOpen();
+    const ids = extractBookmarkLinkIds(value());
+    if (!open || ids.length === 0) {
+      linkStatusSeq += 1;
+      setLinkStates({});
+      return;
+    }
+    const seq = ++linkStatusSeq;
+    const reqSession = state.dbSession;
+    tauri
+      .getBookmarkLinkStatuses(ids)
+      .then((statuses) => {
+        if (seq === linkStatusSeq && state.dbSession === reqSession) {
+          setLinkStates(statuses);
+        }
+      })
+      .catch(() => {
+        if (seq === linkStatusSeq) setLinkStates({});
+      });
   });
 
   const lockScrollSource = (source: "editor" | "preview") => {
@@ -177,6 +210,21 @@ export function NotesModal() {
     e.preventDefault();
     const bmId = parseBookmarkLinkHref(href);
     if (bmId != null) {
+      const linkState = linkStates()[String(bmId)];
+      if (linkState === "trashed") {
+        setStatus("Linked bookmark is in Trash — restore it to open");
+        return;
+      }
+      if (linkState === "missing") {
+        const next = unlinkBookmarkInMarkdown(value(), bmId);
+        if (next !== value()) {
+          setValue(next);
+          setStatus("Removed dead link from note");
+        } else {
+          setStatus("Linked bookmark was permanently deleted");
+        }
+        return;
+      }
       void (async () => {
         await saveAndClose();
         await jumpToBookmark(bmId);
@@ -402,7 +450,10 @@ export function NotesModal() {
                   onClick={handlePreviewClick}
                   innerHTML={
                     value().trim()
-                      ? renderMarkdown(value(), { interactiveTasks: true })
+                      ? renderMarkdown(value(), {
+                          interactiveTasks: true,
+                          linkStates: linkStates(),
+                        })
                       : '<p class="notes-preview-empty">Nothing to preview yet.</p>'
                   }
                 />

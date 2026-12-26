@@ -1,7 +1,13 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { parseBookmarkLinkHref, renderMarkdown } from "../markdown";
+import {
+  extractBookmarkLinkIds,
+  parseBookmarkLinkHref,
+  renderMarkdown,
+  unlinkBookmarkInMarkdown,
+} from "../markdown";
 import {
   armDeleteConfirm,
+  bumpLinksRevision,
   canGoBack,
   canGoForward,
   copySelectedUrl,
@@ -23,7 +29,7 @@ import {
   thumbnailCache,
 } from "../store";
 import { tauri } from "../tauri";
-import type { LinkedBookmarkRow, UpdateBookmarkInput } from "../types";
+import type { BookmarkLinkState, LinkedBookmarkRow, UpdateBookmarkInput } from "../types";
 import {
   allFolderPaths,
   domainFromUrl,
@@ -84,6 +90,8 @@ export function Inspector() {
   const [fetchingMeta, setFetchingMeta] = createSignal(false);
   const [fetchingDesc, setFetchingDesc] = createSignal(false);
   const [linkedBookmarks, setLinkedBookmarks] = createSignal<LinkedBookmarkRow[]>([]);
+  const [noteLinkStates, setNoteLinkStates] = createSignal<Record<string, BookmarkLinkState>>({});
+  let noteLinkStatusSeq = 0;
   const [linkQuery, setLinkQuery] = createSignal("");
   const [linkFocused, setLinkFocused] = createSignal(false);
   const [linkCandidates, setLinkCandidates] = createSignal<LinkedBookmarkRow[]>([]);
@@ -284,6 +292,31 @@ export function Inspector() {
     setLinkCandidates([]);
     setLinkActiveIndex(0);
     void loadLinksFor(bm.id);
+  });
+
+  createEffect(() => {
+    const _gen = state.dbGeneration;
+    const _rev = linksRevision();
+    const _trash = state.trashCount;
+    const create = isCreate();
+    const ids = extractBookmarkLinkIds(notesInput());
+    if (create || ids.length === 0) {
+      noteLinkStatusSeq += 1;
+      setNoteLinkStates({});
+      return;
+    }
+    const seq = ++noteLinkStatusSeq;
+    const reqSession = state.dbSession;
+    tauri
+      .getBookmarkLinkStatuses(ids)
+      .then((statuses) => {
+        if (seq === noteLinkStatusSeq && state.dbSession === reqSession) {
+          setNoteLinkStates(statuses);
+        }
+      })
+      .catch(() => {
+        if (seq === noteLinkStatusSeq) setNoteLinkStates({});
+      });
   });
 
   createEffect(() => {
@@ -1405,6 +1438,25 @@ export function Inspector() {
                     e.preventDefault();
                     const bmId = parseBookmarkLinkHref(href);
                     if (bmId != null) {
+                      const linkState = noteLinkStates()[String(bmId)];
+                      if (linkState === "trashed") {
+                        setStatus("Linked bookmark is in Trash — restore it to open");
+                        return;
+                      }
+                      if (linkState === "missing") {
+                        const next = unlinkBookmarkInMarkdown(notesInput(), bmId);
+                        if (next !== notesInput()) {
+                          setNotesInput(next);
+                          void saveEditPatch({ notes: next }, "Removed dead link from note").then(
+                            (ok) => {
+                              if (ok) bumpLinksRevision();
+                            },
+                          );
+                        } else {
+                          setStatus("Linked bookmark was permanently deleted");
+                        }
+                        return;
+                      }
                       void jumpToBookmark(bmId);
                       return;
                     }
@@ -1424,7 +1476,7 @@ export function Inspector() {
                 }}
                 innerHTML={
                   notesInput().trim()
-                    ? renderMarkdown(notesInput())
+                    ? renderMarkdown(notesInput(), { linkStates: noteLinkStates() })
                     : '<p class="notes-preview-empty">Add personal notes…</p>'
                 }
               />

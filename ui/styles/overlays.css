@@ -896,6 +896,26 @@ select:focus-visible {
   text-decoration: underline;
 }
 
+.notes-preview a[href^="evermark://bookmark/"][data-link-state="trashed"] {
+  background: var(--row-hover);
+  color: var(--muted);
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.notes-preview a[href^="evermark://bookmark/"][data-link-state="missing"] {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  text-decoration: line-through;
+  cursor: pointer;
+}
+
+.notes-preview a[href^="evermark://bookmark/"][data-link-state="missing"]:hover {
+  border-color: var(--muted);
+  color: var(--ink);
+}
+
 .notes-preview blockquote {
   margin: 0 0 0.65em;
   padding: 2px 0 2px 12px;
