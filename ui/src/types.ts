@@ -44,6 +44,16 @@ export interface BookmarkRow {
   tags: string[];
 }
 
+export interface LinkedBookmarkRow {
+  id: number;
+  title: string;
+  url: string;
+  domain: string;
+  iconId: number | null;
+  iconUri: string | null;
+  deletedAt: number | null;
+}
+
 export interface OverviewData {
   totalCount: number;
   unfiledCount: number;

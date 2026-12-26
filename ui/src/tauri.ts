@@ -6,6 +6,7 @@ import type {
   DbInfo,
   ExportStats,
   ImportStats,
+  LinkedBookmarkRow,
   OverviewData,
   PageMetadata,
   UpdateBookmarkInput,
@@ -40,6 +41,14 @@ export const tauri = {
   emptyTrash: () => invoke<number>("empty_trash"),
   addTag: (bookmarkId: number, tag: string) => invoke<void>("add_tag", { bookmarkId, tag }),
   removeTag: (bookmarkId: number, tag: string) => invoke<void>("remove_tag", { bookmarkId, tag }),
+  getBookmarkLinks: (bookmarkId: number) =>
+    invoke<LinkedBookmarkRow[]>("get_bookmark_links", { bookmarkId }),
+  addBookmarkLink: (bookmarkId: number, targetBookmarkId: number) =>
+    invoke<void>("add_bookmark_link", { bookmarkId, targetBookmarkId }),
+  removeBookmarkLink: (bookmarkId: number, targetBookmarkId: number) =>
+    invoke<void>("remove_bookmark_link", { bookmarkId, targetBookmarkId }),
+  searchLinkableBookmarks: (bookmarkId: number, query: string, limit?: number) =>
+    invoke<LinkedBookmarkRow[]>("search_linkable_bookmarks", { bookmarkId, query, limit }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   fetchIconForUrl: (url: string) => invoke<string>("fetch_icon_for_url", { url }),
   pickIconFile: () => invoke<string | null>("pick_icon_file"),

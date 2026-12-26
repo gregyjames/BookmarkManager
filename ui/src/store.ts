@@ -120,6 +120,23 @@ export const [themeMode, setThemeMode] = createSignal<ThemeMode>(
 export const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
 export const [flushErrorMessage, setFlushErrorMessage] = createSignal<string | null>(null);
 export const [dropOverlayOpen, setDropOverlayOpen] = createSignal(false);
+export const [navBackStack, setNavBackStack] = createSignal<number[]>([]);
+export const [navForwardStack, setNavForwardStack] = createSignal<number[]>([]);
+export const [scrollSelectedSeq, setScrollSelectedSeq] = createSignal(0);
+
+export function canGoBack(): boolean {
+  return navBackStack().length > 0;
+}
+
+export function canGoForward(): boolean {
+  return navForwardStack().length > 0;
+}
+
+export function clearNavHistory(): void {
+  navJumpSeq += 1;
+  setNavBackStack([]);
+  setNavForwardStack([]);
+}
 
 export const thumbnailCache = new Map<number, string | null>();
 export function clearThumbnailCache(): void {
@@ -130,6 +147,7 @@ let statusTimer: ReturnType<typeof setTimeout> | null = null;
 let deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshSeq = 0;
 let overviewSeq = 0;
+let navJumpSeq = 0;
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let lastActivityAt = Date.now();
 let isLocking = false;
@@ -367,11 +385,103 @@ export async function copySelectedUrl(): Promise<void> {
   }
 }
 
+export async function jumpToBookmark(
+  targetId: number,
+  options?: { recordHistory?: boolean },
+): Promise<"ok" | "not_found" | "aborted"> {
+  const seq = ++navJumpSeq;
+  const fromId = selectedBookmark()?.id ?? null;
+  const reqSession = state.dbSession;
+
+  if (fromId === targetId) {
+    setState({
+      inspectorMode: "edit",
+      iconPopoverOpen: false,
+      coverPopoverOpen: false,
+    });
+    setScrollSelectedSeq((s) => s + 1);
+    return "ok";
+  }
+
+  let idx = state.bookmarks.findIndex((b) => b.id === targetId);
+  if (idx < 0) {
+    setState(
+      "filter",
+      reconcile({ collection: { type: "all" }, query: "", tags: [], domain: null }),
+    );
+    try {
+      await refreshBookmarks();
+    } catch (err) {
+      if (seq === navJumpSeq && state.dbSession === reqSession) {
+        setStatus(`Navigation failed: ${err}`);
+      }
+      return "aborted";
+    }
+    if (seq !== navJumpSeq || state.dbSession !== reqSession) return "aborted";
+    idx = state.bookmarks.findIndex((b) => b.id === targetId);
+  }
+
+  if (idx < 0) {
+    setStatus("Linked bookmark not found");
+    return "not_found";
+  }
+
+  if (options?.recordHistory !== false && fromId != null) {
+    setNavBackStack((prev) => [...prev, fromId].slice(-50));
+    setNavForwardStack([]);
+  }
+
+  batch(() => {
+    setState({
+      selectedIndex: idx,
+      inspectorMode: "edit",
+      iconPopoverOpen: false,
+      coverPopoverOpen: false,
+    });
+    resetDeleteConfirm();
+    setScrollSelectedSeq((s) => s + 1);
+  });
+  return "ok";
+}
+
+export async function navigateBack(): Promise<void> {
+  const back = navBackStack();
+  if (back.length === 0) return;
+  const targetId = back[back.length - 1];
+  const currentId = selectedBookmark()?.id ?? null;
+  const reqSession = state.dbSession;
+  const result = await jumpToBookmark(targetId, { recordHistory: false });
+  if (result === "aborted" || state.dbSession !== reqSession) return;
+  setNavBackStack((prev) =>
+    prev.length > 0 && prev[prev.length - 1] === targetId ? prev.slice(0, -1) : prev,
+  );
+  if (result === "ok" && currentId != null && currentId !== targetId) {
+    setNavForwardStack((prev) => [...prev, currentId].slice(-50));
+  }
+}
+
+export async function navigateForward(): Promise<void> {
+  const fwd = navForwardStack();
+  if (fwd.length === 0) return;
+  const targetId = fwd[fwd.length - 1];
+  const currentId = selectedBookmark()?.id ?? null;
+  const reqSession = state.dbSession;
+  const result = await jumpToBookmark(targetId, { recordHistory: false });
+  if (result === "aborted" || state.dbSession !== reqSession) return;
+  setNavForwardStack((prev) =>
+    prev.length > 0 && prev[prev.length - 1] === targetId ? prev.slice(0, -1) : prev,
+  );
+  if (result === "ok" && currentId != null && currentId !== targetId) {
+    setNavBackStack((prev) => [...prev, currentId].slice(-50));
+  }
+}
+
 export function clearUiForLock(): void {
   refreshSeq += 1;
   overviewSeq += 1;
   cancelSearchDebounce();
   clearThumbnailCache();
+  clearNavHistory();
   setNotesModalOpen(false);
   setState("dbSession", (s) => s + 1);
   setState({
@@ -424,6 +534,7 @@ export async function onDatabaseSwitched(info: DbInfo, verb: string): Promise<vo
       selectedIndex: 0,
     });
     setExpandedFolders(new Set<number>());
+    clearNavHistory();
     setNotesModalOpen(false);
     setState("dbSession", (s) => s + 1);
     resetDeleteConfirm();

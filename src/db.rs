@@ -70,6 +70,18 @@ pub struct BookmarkRow {
     pub tags: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedBookmarkRow {
+    pub id: i64,
+    pub title: String,
+    pub url: String,
+    pub domain: String,
+    pub icon_id: Option<i64>,
+    pub icon_uri: Option<String>,
+    pub deleted_at: Option<i64>,
+}
+
 fn deserialize_patch_opt<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -225,8 +237,17 @@ pub fn init_db_with_dirty(conn: &Connection) -> Result<bool, AppError> {
             PRIMARY KEY (bookmark_id, tag_id)
         ) WITHOUT ROWID;
 
+        CREATE TABLE IF NOT EXISTS bookmark_links (
+            source_id  INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+            target_id  INTEGER NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (source_id, target_id),
+            CHECK (source_id < target_id)
+        ) WITHOUT ROWID;
+
         CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
-        CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_id ON bookmarks(folder_id);",
+        CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_id ON bookmarks(folder_id);
+        CREATE INDEX IF NOT EXISTS idx_bookmark_links_target_id ON bookmark_links(target_id);",
     )?;
 
     let mut migrated = false;
@@ -1159,6 +1180,152 @@ pub fn remove_tag_from_bookmark(
     prune_orphans(conn)?;
     let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
     Ok(())
+}
+
+fn normalize_link_pair(a: i64, b: i64) -> Result<(i64, i64), AppError> {
+    if a == b {
+        return Err(AppError::InvalidInput(
+            "Cannot link a bookmark to itself".to_string(),
+        ));
+    }
+    Ok((a.min(b), a.max(b)))
+}
+
+pub fn list_bookmark_links(
+    conn: &Connection,
+    bookmark_id: i64,
+) -> Result<Vec<LinkedBookmarkRow>, AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.title, b.url, b.domain,
+                CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END,
+                i.url, b.deleted_at
+         FROM bookmark_links bl
+         JOIN bookmarks b ON b.id = CASE
+             WHEN bl.source_id = ?1 THEN bl.target_id
+             ELSE bl.source_id
+         END
+         LEFT JOIN icons i ON i.id = b.icon_id
+         WHERE (bl.source_id = ?1 OR bl.target_id = ?1)
+           AND b.deleted_at IS NULL
+         ORDER BY bl.created_at DESC, b.title COLLATE NOCASE ASC, b.id ASC",
+    )?;
+    let rows = stmt.query_map([bookmark_id], |row| {
+        Ok(LinkedBookmarkRow {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            url: row.get(2)?,
+            domain: row.get(3)?,
+            icon_id: row.get(4)?,
+            icon_uri: row.get(5)?,
+            deleted_at: row.get(6)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+pub fn add_bookmark_link(
+    conn: &Connection,
+    bookmark_id: i64,
+    other_bookmark_id: i64,
+) -> Result<(), AppError> {
+    let (source_id, target_id) = normalize_link_pair(bookmark_id, other_bookmark_id)?;
+    let active_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM bookmarks WHERE id IN (?1, ?2) AND deleted_at IS NULL",
+        params![source_id, target_id],
+        |r| r.get(0),
+    )?;
+    if active_count != 2 {
+        return Err(AppError::InvalidInput(
+            "Both bookmarks must exist and not be in Trash".to_string(),
+        ));
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO bookmark_links (source_id, target_id, created_at)
+         VALUES (?1, ?2, ?3)",
+        params![source_id, target_id, now_micros()],
+    )?;
+    Ok(())
+}
+
+pub fn remove_bookmark_link(
+    conn: &Connection,
+    bookmark_id: i64,
+    other_bookmark_id: i64,
+) -> Result<(), AppError> {
+    if bookmark_id == other_bookmark_id {
+        return Ok(());
+    }
+    let (source_id, target_id) = normalize_link_pair(bookmark_id, other_bookmark_id)?;
+    conn.execute(
+        "DELETE FROM bookmark_links WHERE source_id = ?1 AND target_id = ?2",
+        params![source_id, target_id],
+    )?;
+    Ok(())
+}
+
+pub fn search_linkable_bookmarks(
+    conn: &Connection,
+    bookmark_id: i64,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<LinkedBookmarkRow>, AppError> {
+    let max_results = limit.clamp(1, 50);
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.to_lowercase())
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.title, b.url, b.domain,
+                CASE WHEN i.data IS NOT NULL THEN b.icon_id ELSE NULL END,
+                i.url, b.deleted_at
+         FROM bookmarks b
+         LEFT JOIN icons i ON i.id = b.icon_id
+         WHERE b.deleted_at IS NULL
+           AND b.id != ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM bookmark_links bl
+               WHERE (bl.source_id = ?1 AND bl.target_id = b.id)
+                  OR (bl.target_id = ?1 AND bl.source_id = b.id)
+           )
+         ORDER BY COALESCE(b.last_modified, b.date_added, 0) DESC,
+                  b.title COLLATE NOCASE ASC,
+                  b.id ASC",
+    )?;
+    let rows = stmt.query_map([bookmark_id], |row| {
+        Ok(LinkedBookmarkRow {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            url: row.get(2)?,
+            domain: row.get(3)?,
+            icon_id: row.get(4)?,
+            icon_uri: row.get(5)?,
+            deleted_at: row.get(6)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let item = row?;
+        if !terms.is_empty() {
+            let title_l = item.title.to_lowercase();
+            let url_l = item.url.to_lowercase();
+            let domain_l = item.domain.to_lowercase();
+            if !terms
+                .iter()
+                .all(|term| title_l.contains(term) || url_l.contains(term) || domain_l.contains(term))
+            {
+                continue;
+            }
+        }
+        out.push(item);
+        if out.len() >= max_results {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 fn now_micros() -> i64 {
@@ -3254,5 +3421,99 @@ mod tests {
         let purged = purge_expired_trash(&conn, TRASH_RETENTION_DAYS).unwrap();
         assert_eq!(purged, 1);
         assert_eq!(count_trashed_bookmarks(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn bookmark_links_crud_trash_and_search() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+
+        let mk = |title: &str, url: &str| {
+            create_bookmark(
+                &conn,
+                &CreateBookmarkInput {
+                    title: title.to_string(),
+                    url: url.to_string(),
+                    folder_id: None,
+                    notes: None,
+                    icon_uri: None,
+                    thumbnail_uri: None,
+                    tags: vec![],
+                },
+            )
+            .unwrap()
+        };
+
+        let a = mk("Rust Book", "https://doc.rust-lang.org/book/");
+        let b = mk("SQLite Docs", "https://www.sqlite.org/docs.html");
+        let c = mk("Tauri Guide", "https://tauri.app/start/");
+        let d = mk("Alpha Notes", "https://example.org/alpha");
+
+        // Self-link is rejected.
+        assert!(matches!(
+            add_bookmark_link(&conn, a, a),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        // Missing bookmark is rejected.
+        assert!(matches!(
+            add_bookmark_link(&conn, a, 999_999),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        // Symmetric add and duplicate idempotency.
+        add_bookmark_link(&conn, b, a).unwrap();
+        add_bookmark_link(&conn, a, b).unwrap();
+        let links_a = list_bookmark_links(&conn, a).unwrap();
+        let links_b = list_bookmark_links(&conn, b).unwrap();
+        assert_eq!(links_a.len(), 1);
+        assert_eq!(links_a[0].id, b);
+        assert_eq!(links_b.len(), 1);
+        assert_eq!(links_b[0].id, a);
+
+        // Search excludes self and already-linked bookmarks, matches title/domain/url, respects limit.
+        let all_candidates = search_linkable_bookmarks(&conn, a, "", 10).unwrap();
+        let cand_ids: Vec<i64> = all_candidates.iter().map(|r| r.id).collect();
+        assert!(!cand_ids.contains(&a));
+        assert!(!cand_ids.contains(&b));
+        assert!(cand_ids.contains(&c));
+        assert!(cand_ids.contains(&d));
+
+        let limited = search_linkable_bookmarks(&conn, a, "", 1).unwrap();
+        assert_eq!(limited.len(), 1);
+
+        let by_domain = search_linkable_bookmarks(&conn, a, "tauri.app", 10).unwrap();
+        assert_eq!(by_domain.len(), 1);
+        assert_eq!(by_domain[0].id, c);
+
+        // Soft-deleting a linked bookmark hides it from active links and search; restore brings it back.
+        delete_bookmark(&conn, b).unwrap();
+        assert!(list_bookmark_links(&conn, a).unwrap().is_empty());
+        assert!(matches!(
+            add_bookmark_link(&conn, c, b),
+            Err(AppError::InvalidInput(_))
+        ));
+        delete_bookmark(&conn, d).unwrap();
+        let after_trash = search_linkable_bookmarks(&conn, a, "", 10).unwrap();
+        assert_eq!(after_trash.len(), 1);
+        assert_eq!(after_trash[0].id, c);
+
+        restore_bookmark(&conn, b).unwrap();
+        let restored_links = list_bookmark_links(&conn, a).unwrap();
+        assert_eq!(restored_links.len(), 1);
+        assert_eq!(restored_links[0].id, b);
+
+        // Remove from the opposite side works.
+        remove_bookmark_link(&conn, a, b).unwrap();
+        assert!(list_bookmark_links(&conn, a).unwrap().is_empty());
+        assert!(list_bookmark_links(&conn, b).unwrap().is_empty());
+
+        // Permanent delete cascades bookmark_links rows.
+        add_bookmark_link(&conn, a, c).unwrap();
+        permanently_delete_bookmark(&conn, c).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bookmark_links", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }

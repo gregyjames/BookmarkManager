@@ -1,9 +1,14 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { renderMarkdown } from "../markdown";
 import {
   armDeleteConfirm,
+  canGoBack,
+  canGoForward,
   copySelectedUrl,
+  jumpToBookmark,
   loadOverview,
+  navigateBack,
+  navigateForward,
   openUrl,
   refreshBookmarks,
   reloadAll,
@@ -16,16 +21,36 @@ import {
   thumbnailCache,
 } from "../store";
 import { tauri } from "../tauri";
-import type { UpdateBookmarkInput } from "../types";
+import type { LinkedBookmarkRow, UpdateBookmarkInput } from "../types";
 import {
   allFolderPaths,
   domainFromUrl,
   formatDate,
   isAllowedMediaUri,
+  MOD_KEY,
   monogramChar,
   resolveBookmarkIconSrc,
 } from "../utils";
 import { Icon } from "./Icon";
+
+function LinkBookmarkIcon(props: { item: LinkedBookmarkRow }) {
+  const [failed, setFailed] = createSignal(false);
+  const iconSrc = () => resolveBookmarkIconSrc(props.item, state.dbGeneration);
+  createEffect(() => {
+    iconSrc();
+    setFailed(false);
+  });
+  return (
+    <span class="linked-bookmark-icon">
+      <Show
+        when={!failed() && iconSrc()}
+        fallback={<span>{monogramChar(props.item.domain, props.item.title)}</span>}
+      >
+        {(src) => <img src={src()} alt="" onError={() => setFailed(true)} />}
+      </Show>
+    </span>
+  );
+}
 
 export function Inspector() {
   let titleRef: HTMLInputElement | undefined;
@@ -49,8 +74,21 @@ export function Inspector() {
   const [fetchingCover, setFetchingCover] = createSignal(false);
   const [fetchingMeta, setFetchingMeta] = createSignal(false);
   const [fetchingDesc, setFetchingDesc] = createSignal(false);
+  const [linkedBookmarks, setLinkedBookmarks] = createSignal<LinkedBookmarkRow[]>([]);
+  const [linkQuery, setLinkQuery] = createSignal("");
+  const [linkFocused, setLinkFocused] = createSignal(false);
+  const [linkCandidates, setLinkCandidates] = createSignal<LinkedBookmarkRow[]>([]);
+  const [linkActiveIndex, setLinkActiveIndex] = createSignal(0);
   let metaFetchSeq = 0;
+  let linkLoadSeq = 0;
+  let loadedLinksBookmarkId: number | null = null;
+  let linkSearchSeq = 0;
+  let linkSearchTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAutofilledUrl = "";
+
+  onCleanup(() => {
+    if (linkSearchTimer != null) clearTimeout(linkSearchTimer);
+  });
 
   const isOpen = () =>
     state.inspectorMode !== "closed" &&
@@ -167,6 +205,138 @@ export function Inspector() {
     activeIconSrc();
     setIconFailed(false);
   });
+
+  const loadLinksFor = async (bookmarkId: number) => {
+    const seq = ++linkLoadSeq;
+    const reqSession = state.dbSession;
+    try {
+      const links = await tauri.getBookmarkLinks(bookmarkId);
+      if (
+        seq === linkLoadSeq &&
+        state.dbSession === reqSession &&
+        state.inspectorMode === "edit" &&
+        selectedBookmark()?.id === bookmarkId
+      ) {
+        setLinkedBookmarks(links);
+      }
+    } catch {
+      if (seq === linkLoadSeq) setLinkedBookmarks([]);
+    }
+  };
+
+  createEffect(() => {
+    const _gen = state.dbGeneration;
+    const create = isCreate();
+    const bm = selectedBookmark();
+    if (create || !bm || bm.deletedAt != null) {
+      linkLoadSeq += 1;
+      loadedLinksBookmarkId = null;
+      linkSearchSeq += 1;
+      if (linkSearchTimer != null) {
+        clearTimeout(linkSearchTimer);
+        linkSearchTimer = null;
+      }
+      setLinkedBookmarks([]);
+      setLinkQuery("");
+      setLinkCandidates([]);
+      setLinkActiveIndex(0);
+      return;
+    }
+    if (loadedLinksBookmarkId !== bm.id) {
+      setLinkedBookmarks([]);
+      loadedLinksBookmarkId = bm.id;
+    }
+    setLinkQuery("");
+    setLinkCandidates([]);
+    setLinkActiveIndex(0);
+    void loadLinksFor(bm.id);
+  });
+
+  createEffect(() => {
+    const focused = linkFocused();
+    const query = linkQuery();
+    const create = isCreate();
+    const bm = selectedBookmark();
+    if (linkSearchTimer != null) {
+      clearTimeout(linkSearchTimer);
+      linkSearchTimer = null;
+    }
+    if (!focused || create || !bm || bm.deletedAt != null) {
+      linkSearchSeq += 1;
+      setLinkCandidates([]);
+      setLinkActiveIndex(0);
+      return;
+    }
+    const targetId = bm.id;
+    const reqSession = state.dbSession;
+    const seq = ++linkSearchSeq;
+    setLinkCandidates([]);
+    setLinkActiveIndex(0);
+    linkSearchTimer = setTimeout(() => {
+      linkSearchTimer = null;
+      tauri
+        .searchLinkableBookmarks(targetId, query, 8)
+        .then((rows) => {
+          if (
+            seq === linkSearchSeq &&
+            state.dbSession === reqSession &&
+            state.inspectorMode === "edit" &&
+            selectedBookmark()?.id === targetId
+          ) {
+            setLinkCandidates(rows);
+            setLinkActiveIndex(0);
+          }
+        })
+        .catch(() => {
+          if (seq === linkSearchSeq) setLinkCandidates([]);
+        });
+    }, 120);
+  });
+
+  const addLinkTo = async (candidate: LinkedBookmarkRow) => {
+    const bm = selectedBookmark();
+    if (!bm || isCreate()) return;
+    const bmId = bm.id;
+    const reqSession = state.dbSession;
+    try {
+      await tauri.addBookmarkLink(bmId, candidate.id);
+      if (
+        state.dbSession !== reqSession ||
+        state.inspectorMode !== "edit" ||
+        selectedBookmark()?.id !== bmId
+      ) {
+        return;
+      }
+      setLinkQuery("");
+      setLinkCandidates([]);
+      setLinkActiveIndex(0);
+      setStatus("Linked bookmark");
+      await loadLinksFor(bmId);
+    } catch (err) {
+      setStatus(`Link failed: ${err}`);
+    }
+  };
+
+  const removeLinkFrom = async (targetId: number) => {
+    const bm = selectedBookmark();
+    if (!bm || isCreate()) return;
+    const bmId = bm.id;
+    const reqSession = state.dbSession;
+    try {
+      await tauri.removeBookmarkLink(bmId, targetId);
+      if (
+        state.dbSession !== reqSession ||
+        state.inspectorMode !== "edit" ||
+        selectedBookmark()?.id !== bmId
+      ) {
+        return;
+      }
+      setLinkedBookmarks((prev) => prev.filter((item) => item.id !== targetId));
+      setStatus("Removed link");
+    } catch (err) {
+      setStatus(`Unlink failed: ${err}`);
+    }
+  };
 
   const saveEditPatch = async (
     overrides: Partial<UpdateBookmarkInput> = {},
@@ -423,22 +593,48 @@ export function Inspector() {
           <span id="inspector-heading" class="section-heading">
             {isCreate() ? "NEW BOOKMARK" : "INSPECTOR"}
           </span>
-          <button
-            id="btn-close-inspector"
-            class="folder-act-btn"
-            type="button"
-            aria-label="Close inspector"
-            onClick={() => {
-              setState({
-                inspectorMode: "closed",
-                iconPopoverOpen: false,
-                coverPopoverOpen: false,
-              });
-              resetDeleteConfirm();
-            }}
-          >
-            <Icon id="ic-x" class="ico ico-sm" />
-          </button>
+          <div class="inspector-header-actions">
+            <Show when={!isCreate() && (canGoBack() || canGoForward())}>
+              <button
+                id="btn-nav-back"
+                class="folder-act-btn inspector-nav-btn"
+                type="button"
+                disabled={!canGoBack()}
+                aria-label="Back to previous bookmark"
+                title={`Back (${MOD_KEY}[)`}
+                onClick={() => void navigateBack()}
+              >
+                <Icon id="ic-arrow-left" class="ico ico-sm" />
+              </button>
+              <button
+                id="btn-nav-forward"
+                class="folder-act-btn inspector-nav-btn"
+                type="button"
+                disabled={!canGoForward()}
+                aria-label="Forward to next bookmark"
+                title={`Forward (${MOD_KEY}])`}
+                onClick={() => void navigateForward()}
+              >
+                <Icon id="ic-arrow-right" class="ico ico-sm" />
+              </button>
+            </Show>
+            <button
+              id="btn-close-inspector"
+              class="folder-act-btn"
+              type="button"
+              aria-label="Close inspector"
+              onClick={() => {
+                setState({
+                  inspectorMode: "closed",
+                  iconPopoverOpen: false,
+                  coverPopoverOpen: false,
+                });
+                resetDeleteConfirm();
+              }}
+            >
+              <Icon id="ic-x" class="ico ico-sm" />
+            </button>
+          </div>
         </div>
 
         <div class="cover-section">
@@ -1013,6 +1209,105 @@ export function Inspector() {
               </For>
             </div>
           </div>
+
+          <Show when={!isCreate() && selectedBookmark()?.deletedAt == null}>
+            <div class="field-group">
+              <label class="field-label" for="insp-link-input">
+                RELATED
+              </label>
+              <div
+                class="link-input-wrap"
+                onFocusIn={() => setLinkFocused(true)}
+                onFocusOut={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setLinkFocused(false);
+                  }
+                }}
+              >
+                <input
+                  id="insp-link-input"
+                  class="field-input"
+                  type="text"
+                  placeholder="Link a bookmark…"
+                  autocomplete="off"
+                  spellcheck={false}
+                  aria-label="Link a bookmark"
+                  value={linkQuery()}
+                  onInput={(e) => setLinkQuery(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    const cands = linkCandidates();
+                    if (e.key === "ArrowDown" && cands.length > 0) {
+                      e.preventDefault();
+                      setLinkActiveIndex((idx) => (idx + 1) % cands.length);
+                    } else if (e.key === "ArrowUp" && cands.length > 0) {
+                      e.preventDefault();
+                      setLinkActiveIndex((idx) => (idx - 1 + cands.length) % cands.length);
+                    } else if (e.key === "Enter" && cands.length > 0) {
+                      e.preventDefault();
+                      const chosen = cands[linkActiveIndex()] ?? cands[0];
+                      if (chosen) void addLinkTo(chosen);
+                    } else if (e.key === "Escape" && linkFocused()) {
+                      e.stopPropagation();
+                      setLinkFocused(false);
+                      setLinkCandidates([]);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+                <Show when={linkFocused() && linkCandidates().length > 0}>
+                  <div id="link-suggestions" class="link-suggestions" role="listbox">
+                    <For each={linkCandidates()}>
+                      {(cand, idx) => (
+                        <button
+                          type="button"
+                          class="link-suggestion"
+                          classList={{ active: idx() === linkActiveIndex() }}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => void addLinkTo(cand)}
+                        >
+                          <LinkBookmarkIcon item={cand} />
+                          <span class="linked-bookmark-text">
+                            <span class="linked-bookmark-title">{cand.title || cand.url}</span>
+                            <span class="linked-bookmark-domain">{cand.domain}</span>
+                          </span>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
+              <Show when={linkedBookmarks().length > 0}>
+                <div id="insp-links" class="linked-bookmarks">
+                  <For each={linkedBookmarks()}>
+                    {(link) => (
+                      <div class="linked-bookmark-item">
+                        <button
+                          type="button"
+                          class="linked-bookmark-main"
+                          onClick={() => void jumpToBookmark(link.id)}
+                        >
+                          <LinkBookmarkIcon item={link} />
+                          <span class="linked-bookmark-text">
+                            <span class="linked-bookmark-title">{link.title || link.url}</span>
+                            <span class="linked-bookmark-domain">{link.domain}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          class="linked-bookmark-remove"
+                          aria-label="Remove link"
+                          title="Remove link"
+                          onClick={() => void removeLinkFrom(link.id)}
+                        >
+                          <Icon id="ic-x" class="ico ico-sm" />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+          </Show>
         </div>
 
         <div class="inspector-footer">

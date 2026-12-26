@@ -23,10 +23,13 @@ import {
   isNotesModalVisible,
   lockVault,
   markUserActivity,
+  navigateBack,
+  navigateForward,
   openCreateMode,
   openUrl,
   reloadAll,
   resetDeleteConfirm,
+  scrollSelectedSeq,
   selectedBookmark,
   setDropOverlayOpen,
   setState,
@@ -54,6 +57,20 @@ export function App() {
 
   createEffect(() => {
     syncSylvaBackdrop(sylvaRef ?? null, welcomeOpen(), authMode() != null);
+  });
+
+  createEffect(() => {
+    const seq = scrollSelectedSeq();
+    if (seq === 0) return;
+    requestAnimationFrame(() => {
+      if (!listContainerRef || state.selectedIndex < 0) return;
+      const target = computeScrollTopForIndex(
+        state.selectedIndex,
+        listContainerRef.scrollTop,
+        listContainerRef.clientHeight,
+      );
+      if (target != null) listContainerRef.scrollTop = target;
+    });
   });
 
   onMount(() => {
@@ -107,6 +124,17 @@ export function App() {
         return;
       }
       if (inInput) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key === "[") {
+        e.preventDefault();
+        void navigateBack();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "]") {
+        e.preventDefault();
+        void navigateForward();
+        return;
+      }
 
       const scrollRowIntoView = (index: number) => {
         if (!listContainerRef) return;
