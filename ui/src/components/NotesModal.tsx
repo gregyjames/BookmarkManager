@@ -59,9 +59,7 @@ export function NotesModal() {
   createEffect(() => {
     if (!isOpen()) return;
     const handleModalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && document.querySelector(".cm-tooltip-autocomplete")) {
-        return;
-      }
+      if (e.defaultPrevented) return;
       if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) {
         e.preventDefault();
         e.stopPropagation();
@@ -132,22 +130,22 @@ export function NotesModal() {
     editorHandle?.setScrollRatio(previewRef.scrollTop / max);
   };
 
-  const saveAndClose = async () => {
-    if (saving()) return;
+  const saveAndClose = async (): Promise<boolean> => {
+    if (saving()) return false;
     const trimmed = value().trim();
     if (isCreate()) {
       setState("draft", "notes", trimmed);
       setNotesModalOpen(false);
-      return;
+      return true;
     }
     const bm = selectedBookmark();
     if (!bm) {
       setNotesModalOpen(false);
-      return;
+      return false;
     }
     if (trimmed === bm.notes) {
       setNotesModalOpen(false);
-      return;
+      return true;
     }
     const reqSession = state.dbSession;
     const targetId = bm.id;
@@ -162,13 +160,13 @@ export function NotesModal() {
     } catch (err) {
       setStatus(`Failed to save notes: ${err}`);
       setSaving(false);
-      return;
+      return false;
     }
 
     if (state.dbSession !== reqSession) {
       setSaving(false);
       setNotesModalOpen(false);
-      return;
+      return false;
     }
 
     if (state.filter.query.trim()) {
@@ -192,6 +190,7 @@ export function NotesModal() {
     bumpLinksRevision();
     setSaving(false);
     setNotesModalOpen(false);
+    return true;
   };
 
   const handlePreviewClick = (e: MouseEvent) => {
@@ -225,9 +224,12 @@ export function NotesModal() {
         }
         return;
       }
+      const reqSession = state.dbSession;
       void (async () => {
-        await saveAndClose();
-        await jumpToBookmark(bmId);
+        const saved = await saveAndClose();
+        if (saved && state.dbSession === reqSession) {
+          await jumpToBookmark(bmId);
+        }
       })();
       return;
     }
