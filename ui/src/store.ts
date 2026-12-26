@@ -684,7 +684,15 @@ export async function lockVault(reason?: string): Promise<void> {
   }
 }
 
-let confirmedSettings: AppSettings = appSettings();
+const DEFAULT_BACKEND_SETTINGS: AppSettings = {
+  theme: "system",
+  autoLockMinutes: 15,
+  lockOnSleep: true,
+  keepRunningInTray: true,
+  hideDockWhenClosed: true,
+  trayClickOpensMenu: true,
+};
+let confirmedSettings: AppSettings = { ...DEFAULT_BACKEND_SETTINGS };
 let settingsRev = 0;
 let settingsSaveChain: Promise<void> = Promise.resolve();
 
