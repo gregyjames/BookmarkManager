@@ -1,6 +1,9 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -207,14 +210,30 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), AppError> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("bookmarks.db");
-    let tmp_path = parent.join(format!(".{file_name}.tmp"));
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.{}.{}.tmp", std::process::id(), seq));
 
-    {
-        let mut file = File::create(&tmp_path)?;
-        file.write_all(data)?;
-        file.sync_all()?;
+    let write_res = {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&tmp_path).and_then(|mut file| {
+            file.write_all(data)?;
+            file.sync_all()
+        })
+    };
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
-    fs::rename(&tmp_path, path)?;
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -590,5 +609,42 @@ mod tests {
             .query_row("PRAGMA freelist_count;", [], |r| r.get(0))
             .unwrap();
         assert_eq!(freelist_compacted, 0);
+    }
+
+    #[test]
+    fn atomic_write_replaces_file_with_0o600_and_cleans_up_on_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "bookmarks_atomic_write_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let target = dir.join("vault.db");
+        atomic_write(&target, b"first").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        atomic_write(&target, b"second").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"second");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Rename fails when target is an existing directory; no .tmp should remain.
+        let bad_target = dir.join("dir_target");
+        fs::create_dir_all(&bad_target).unwrap();
+        assert!(atomic_write(&bad_target, b"data").is_err());
+
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
