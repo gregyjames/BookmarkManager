@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { renderMarkdown } from "../markdown";
+import { parseBookmarkLinkHref, renderMarkdown } from "../markdown";
 import {
   armDeleteConfirm,
   canGoBack,
   canGoForward,
   copySelectedUrl,
   jumpToBookmark,
+  linksRevision,
   loadOverview,
   navigateBack,
   navigateForward,
@@ -258,6 +259,7 @@ export function Inspector() {
 
   createEffect(() => {
     const _gen = state.dbGeneration;
+    const _rev = linksRevision();
     const create = isCreate();
     const bm = selectedBookmark();
     if (create || !bm || bm.deletedAt != null) {
@@ -1401,6 +1403,11 @@ export function Inspector() {
                   if (anchor) {
                     const href = anchor.getAttribute("href");
                     e.preventDefault();
+                    const bmId = parseBookmarkLinkHref(href);
+                    if (bmId != null) {
+                      void jumpToBookmark(bmId);
+                      return;
+                    }
                     if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
                       void openUrl(href);
                     }
@@ -1550,18 +1557,28 @@ export function Inspector() {
                         <LinkBookmarkIcon item={link} />
                         <span class="linked-bookmark-text">
                           <span class="linked-bookmark-title">{link.title || link.url}</span>
-                          <span class="linked-bookmark-domain">{link.domain}</span>
+                          <span class="linked-bookmark-meta">
+                            <span class="linked-bookmark-domain">{link.domain}</span>
+                            <Show when={link.inNote}>
+                              <span class="linked-bookmark-badge">In note</span>
+                            </Show>
+                            <Show when={link.mentionedBy}>
+                              <span class="linked-bookmark-badge">Backlink</span>
+                            </Show>
+                          </span>
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        class="linked-bookmark-remove"
-                        aria-label="Remove link"
-                        title="Remove link"
-                        onClick={() => void removeLinkFrom(link.id)}
-                      >
-                        <Icon id="ic-x" class="ico ico-sm" />
-                      </button>
+                      <Show when={link.isManual}>
+                        <button
+                          type="button"
+                          class="linked-bookmark-remove"
+                          aria-label="Remove link"
+                          title="Remove link"
+                          onClick={() => void removeLinkFrom(link.id)}
+                        >
+                          <Icon id="ic-x" class="ico ico-sm" />
+                        </button>
+                      </Show>
                     </div>
                   )}
                 </For>

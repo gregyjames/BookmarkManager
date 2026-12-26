@@ -1,6 +1,8 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
-import { renderMarkdown, toggleTaskAtIndex } from "../markdown";
+import { parseBookmarkLinkHref, renderMarkdown, toggleTaskAtIndex } from "../markdown";
 import {
+  bumpLinksRevision,
+  jumpToBookmark,
   notesModalOpen,
   openUrl,
   refreshBookmarks,
@@ -48,6 +50,9 @@ export function NotesModal() {
   createEffect(() => {
     if (!isOpen()) return;
     const handleModalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && document.querySelector(".cm-tooltip-autocomplete")) {
+        return;
+      }
       if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key === "Enter")) {
         e.preventDefault();
         e.stopPropagation();
@@ -151,6 +156,7 @@ export function NotesModal() {
       }
       setStatus("Saved notes");
     }
+    bumpLinksRevision();
     setSaving(false);
     setNotesModalOpen(false);
   };
@@ -169,6 +175,14 @@ export function NotesModal() {
     if (!anchor) return;
     const href = anchor.getAttribute("href");
     e.preventDefault();
+    const bmId = parseBookmarkLinkHref(href);
+    if (bmId != null) {
+      void (async () => {
+        await saveAndClose();
+        await jumpToBookmark(bmId);
+      })();
+      return;
+    }
     if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
       void openUrl(href);
     }
@@ -341,6 +355,15 @@ export function NotesModal() {
                 <button
                   type="button"
                   class="notes-tool-btn"
+                  aria-label="Link bookmark"
+                  title="Link bookmark ([[)"
+                  onClick={() => editorHandle?.insertBookmarkLinkTrigger()}
+                >
+                  <Icon id="ic-bookmark" class="ico ico-sm" />
+                </button>
+                <button
+                  type="button"
+                  class="notes-tool-btn"
                   aria-label="Horizontal rule"
                   title="Horizontal rule"
                   onClick={() => editorHandle?.insertBlock("\n---\n")}
@@ -357,6 +380,13 @@ export function NotesModal() {
                   onChange={setValue}
                   onSaveAndClose={() => void saveAndClose()}
                   onScrollRatio={handleEditorScrollRatio}
+                  searchBookmarks={(q) =>
+                    tauri.searchNoteLinkBookmarks(
+                      isCreate() ? null : (selectedBookmark()?.id ?? null),
+                      q,
+                      8,
+                    )
+                  }
                   handleRef={(handle) => {
                     editorHandle = handle;
                   }}
