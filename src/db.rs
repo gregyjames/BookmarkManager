@@ -2558,6 +2558,34 @@ fn load_bookmark_row(
     } else {
         String::new()
     };
+    let link_count = if deleted_at.is_some() {
+        0
+    } else {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT other_id) FROM (
+                 SELECT CASE WHEN bl.source_id = ?1 THEN bl.target_id ELSE bl.source_id END AS other_id
+                 FROM bookmark_links bl
+                 JOIN bookmarks b1 ON b1.id = bl.source_id AND b1.deleted_at IS NULL
+                 JOIN bookmarks b2 ON b2.id = bl.target_id AND b2.deleted_at IS NULL
+                 WHERE bl.source_id = ?1 OR bl.target_id = ?1
+                 UNION
+                 SELECT nl.to_id AS other_id
+                 FROM bookmark_note_links nl
+                 JOIN bookmarks b1 ON b1.id = nl.from_id AND b1.deleted_at IS NULL
+                 JOIN bookmarks b2 ON b2.id = nl.to_id AND b2.deleted_at IS NULL
+                 WHERE nl.from_id = ?1
+                 UNION
+                 SELECT nl.from_id AS other_id
+                 FROM bookmark_note_links nl
+                 JOIN bookmarks b1 ON b1.id = nl.from_id AND b1.deleted_at IS NULL
+                 JOIN bookmarks b2 ON b2.id = nl.to_id AND b2.deleted_at IS NULL
+                 WHERE nl.to_id = ?1
+             )",
+            [id],
+            |r| r.get(0),
+        )?;
+        count as usize
+    };
     Ok(BookmarkRow {
         id,
         folder_id,
@@ -2572,7 +2600,7 @@ fn load_bookmark_row(
         date_added,
         last_modified,
         deleted_at,
-        link_count: 0,
+        link_count,
         tags,
     })
 }
@@ -4526,6 +4554,15 @@ Good: [End](evermark://bookmark/15)
         let all = query_bookmarks(&conn, &BookmarkFilter::default()).unwrap();
         let row_a = all.iter().find(|r| r.id == a).unwrap();
         assert_eq!(row_a.link_count, 1);
+        assert_eq!(find_bookmark_by_id(&conn, a).unwrap().unwrap().link_count, 1);
+        assert_eq!(
+            find_bookmark_by_url(&conn, "https://doc.rust-lang.org/book/")
+                .unwrap()
+                .unwrap()
+                .link_count,
+            1
+        );
+        assert_eq!(find_bookmark_by_id(&conn, trashed).unwrap().unwrap().link_count, 0);
 
         // is:linked / is:unlinked / has:broken-links
         let linked = query_bookmarks(
