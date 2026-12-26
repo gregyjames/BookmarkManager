@@ -62,6 +62,7 @@ export function Inspector() {
   const [linkActiveIndex, setLinkActiveIndex] = createSignal(0);
   let metaFetchSeq = 0;
   let linkLoadSeq = 0;
+  let loadedLinksBookmarkId: number | null = null;
   let linkSearchSeq = 0;
   let linkSearchTimer: ReturnType<typeof setTimeout> | null = null;
   let lastAutofilledUrl = "";
@@ -210,6 +211,7 @@ export function Inspector() {
     const bm = selectedBookmark();
     if (create || !bm || bm.deletedAt != null) {
       linkLoadSeq += 1;
+      loadedLinksBookmarkId = null;
       linkSearchSeq += 1;
       if (linkSearchTimer != null) {
         clearTimeout(linkSearchTimer);
@@ -220,6 +222,10 @@ export function Inspector() {
       setLinkCandidates([]);
       setLinkActiveIndex(0);
       return;
+    }
+    if (loadedLinksBookmarkId !== bm.id) {
+      setLinkedBookmarks([]);
+      loadedLinksBookmarkId = bm.id;
     }
     setLinkQuery("");
     setLinkCandidates([]);
@@ -245,6 +251,8 @@ export function Inspector() {
     const targetId = bm.id;
     const reqSession = state.dbSession;
     const seq = ++linkSearchSeq;
+    setLinkCandidates([]);
+    setLinkActiveIndex(0);
     linkSearchTimer = setTimeout(() => {
       linkSearchTimer = null;
       tauri
@@ -269,15 +277,22 @@ export function Inspector() {
   const addLinkTo = async (candidate: LinkedBookmarkRow) => {
     const bm = selectedBookmark();
     if (!bm || isCreate()) return;
+    const bmId = bm.id;
     const reqSession = state.dbSession;
     try {
-      await tauri.addBookmarkLink(bm.id, candidate.id);
-      if (state.dbSession !== reqSession) return;
+      await tauri.addBookmarkLink(bmId, candidate.id);
+      if (
+        state.dbSession !== reqSession ||
+        state.inspectorMode !== "edit" ||
+        selectedBookmark()?.id !== bmId
+      ) {
+        return;
+      }
       setLinkQuery("");
       setLinkCandidates([]);
       setLinkActiveIndex(0);
       setStatus("Linked bookmark");
-      await loadLinksFor(bm.id);
+      await loadLinksFor(bmId);
     } catch (err) {
       setStatus(`Link failed: ${err}`);
     }
@@ -286,10 +301,17 @@ export function Inspector() {
   const removeLinkFrom = async (targetId: number) => {
     const bm = selectedBookmark();
     if (!bm || isCreate()) return;
+    const bmId = bm.id;
     const reqSession = state.dbSession;
     try {
-      await tauri.removeBookmarkLink(bm.id, targetId);
-      if (state.dbSession !== reqSession) return;
+      await tauri.removeBookmarkLink(bmId, targetId);
+      if (
+        state.dbSession !== reqSession ||
+        state.inspectorMode !== "edit" ||
+        selectedBookmark()?.id !== bmId
+      ) {
+        return;
+      }
       setLinkedBookmarks((prev) => prev.filter((item) => item.id !== targetId));
       setStatus("Removed link");
     } catch (err) {
@@ -1217,10 +1239,8 @@ export function Inspector() {
                             type="button"
                             class="link-suggestion"
                             classList={{ active: idx() === linkActiveIndex() }}
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              void addLinkTo(cand);
-                            }}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => void addLinkTo(cand)}
                           >
                             <span class="linked-bookmark-icon">
                               <Show
